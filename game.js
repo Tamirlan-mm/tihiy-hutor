@@ -467,6 +467,7 @@ function buildWater() {
   drops.userData = { t: 9, v: Array.from({ length: n }, () => [0, 0, 0]), o: new THREE.Vector3() }; drops.visible = false; scene.add(drops);
 }
 function splash(x, z) {
+  if (AC.pouring()) return;   // из лейки уже льётся своя струя (actions.js)
   const d = drops.userData; d.t = 0; d.o.set(x, 0, z); drops.visible = true;
   const p = drops.geometry.attributes.position.array;
   for (let i = 0; i < d.v.length; i++) { p[i * 3] = x + rand(-0.4, 0.4); p[i * 3 + 1] = rand(1.1, 1.5); p[i * 3 + 2] = z + rand(-0.4, 0.4); d.v[i] = [rand(-0.4, 0.4), rand(-0.5, 0.5), rand(-0.4, 0.4)]; }
