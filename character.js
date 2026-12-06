@@ -327,6 +327,10 @@ export const ACTIONS = {
 const OLD = { PickUp: 'pickup', Punch: 'chop', Idle: 'pet', Victory: 'cheer', SitDown: 'sit', Walk_Carry: 'carry' };
 export const kindFromOld = name => ACTIONS[name] ? name : (OLD[name] || 'pickup');
 
+// слой действий (actions.js): сценарии поз, IK рук, реквизит и эффекты поверх клипов
+let LAYER = null;
+export function setActionLayer(l) { LAYER = l; }
+export const playerInternals = () => PL;
 const PL = { inst: null, mode: 'loco', act: null, carry: false, idleT: 0, nextVar: 9, variant: null, fp: false, props: {}, propF: {}, onStep: null, stepT: -1, stepClip: null, seat: null, lie: null, turn: null };
 export function setPlayer(inst) {
   PL.inst = inst; PL.mode = 'loco'; PL.act = null; PL.seat = PL.lie = null; PL.variant = null; PL.idleT = 0; PL.props = {};
@@ -447,18 +451,23 @@ export function playAction(kind, opts = {}) {
   const cd = clip.duration, from = (def.from || 0) * cd, len = (def.len ?? ((def.to ?? 1) - (def.from || 0))) * cd;
   let speed = def.speed || 1; if (opts.dur) speed = len / opts.dur;
   const loop = opts.loop ?? def.loop ?? false;
-  const D = len / speed;
-  play(i, def.clip, { fade: 0.18, restart: true, loop: loop || !!def.len, speed, from });
+  // сценарные действия (def.D): клип — только основа (стойка, присед), движение рук и реквизит — в actions.js
+  const D = def.D ? (opts.dur || def.D) : len / speed;
+  if (def.D) play(i, def.clip, { fade: def.fade ?? 0.3, loop: true, speed: 1 });
+  else play(i, def.clip, { fade: 0.18, restart: true, loop: loop || !!def.len, speed, from });
   PL.mode = 'action'; PL.variant = null;
   PL.act = { kind, loop, t: 0, D, hitAt: (def.hit ?? 0.5) * D, hit: false, onHit: opts.onHit, onDone: opts.onDone, prop: opts.prop === false ? null : def.prop };
-  hideProps(); if (PL.act.prop) showProp(PL.act.prop, true);
-  if (opts.face) faceTo(opts.face.x, opts.face.z);
+  hideProps();
+  if (opts.face) faceTo(opts.face.x, opts.face.z, def.D ? 0.25 : 0.18);
+  if (LAYER) PL.act.dir = LAYER.start(kind, PL.act, opts) || null;
+  if (PL.act.prop && !(PL.act.dir && PL.act.dir.ownProps)) showProp(PL.act.prop, true);
   return D;
 }
 export function stopAction() { if (PL.mode === 'action') endAction(false); }
 function endAction(silent) {
   const a = PL.act; if (!a) return;
   PL.act = null; PL.mode = 'loco'; hideProps();
+  if (a.dir && a.dir.end) a.dir.end(silent);
   if (!silent) play(PL.inst, PL.carry ? 'carry' : 'idle', { fade: 0.25 });
   if (a.onDone) a.onDone();
 }
@@ -549,6 +558,7 @@ export function updatePlayer(dt) {
     const k = Math.min(1, dt / Math.max(0.01, PL.turn.t)); g.rotation.y += d * k; PL.turn.t -= dt; if (PL.turn.t <= 0 || Math.abs(d) < 0.01) { g.rotation.y = PL.turn.want; PL.turn = null; }
   }
   updateCharacter(i, dt);
+  if (LAYER) LAYER.update(dt, PL);
   if (PL.mode === 'action') {
     const a = PL.act; a.t += dt;
     if (!a.hit && a.t >= a.hitAt) { a.hit = true; if (a.onHit) a.onHit(); }

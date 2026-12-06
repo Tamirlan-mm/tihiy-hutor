@@ -1,0 +1,416 @@
+import * as THREE from 'three';
+import * as CH from './character.js';
+import * as FX from './actionfx.js';
+import * as PR from './props.js';
+
+/* =================================================================
+   Слой действий героя. Клип библиотеки даёт основу (стойка, присед,
+   дыхание), а здесь поверх него по ключам строится само движение:
+   наклон корпуса, взгляд, руки через IK к точкам хвата реквизита.
+   Реквизит живёт в мире (а не в кулаке) — его траекторию задаём
+   сами, а кисти «приклеиваются» к рукояти. Так хват всегда точный.
+   ================================================================= */
+let G = null;          // контекст игры (scene, make, bedPos, ...)
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, k) => a + (b - a) * k;
+const rand = (a, b) => a + Math.random() * (b - a);
+
+/* ---------- кривые ---------- */
+export const EASE = {
+  lin: t => t,
+  io: t => t < 0.5 ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t),
+  sio: t => 0.5 - 0.5 * Math.cos(Math.PI * t),
+  in: t => t * t, in3: t => t * t * t,
+  out: t => 1 - (1 - t) * (1 - t), out3: t => 1 - Math.pow(1 - t, 3),
+  back: t => 1 + 2.70158 * Math.pow(t - 1, 3) + 1.70158 * Math.pow(t - 1, 2),
+  hold: () => 0,
+};
+// ключи: [[время, значение(число|массив), кривая подхода]]; возвращает значение в момент t
+export function key(keys, t, out) {
+  if (t <= keys[0][0]) return copyV(keys[0][1], out);
+  for (let i = 1; i < keys.length; i++) {
+    const k1 = keys[i]; if (t > k1[0]) continue;
+    const k0 = keys[i - 1], u = (t - k0[0]) / Math.max(1e-6, k1[0] - k0[0]), e = (EASE[k1[2] || 'sio'])(u);
+    return mixV(k0[1], k1[1], e, out);
+  }
+  return copyV(keys[keys.length - 1][1], out);
+}
+function copyV(a, out) { if (typeof a === 'number') return a; out = out || []; for (let i = 0; i < a.length; i++) out[i] = a[i]; return out; }
+function mixV(a, b, e, out) { if (typeof a === 'number') return a + (b - a) * e; out = out || []; for (let i = 0; i < a.length; i++) out[i] = a[i] + (b[i] - a[i]) * e; return out; }
+
+/* ---------- скелет игрока: наклоны и IK ---------- */
+const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion(), _qi = new THREE.Quaternion();
+const _a = V(), _b = V(), _c = V(), _d = V(), _e = V(), _t = V(), _n = V(), _m4 = new THREE.Matrix4();
+const BONES = ['Body', 'Hips', 'Abdomen', 'Torso', 'Neck', 'Head', 'ShoulderL', 'ShoulderR', 'UpperArmL', 'UpperArmR', 'LowerArmL', 'LowerArmR', 'FistL', 'FistR', 'FistL_end', 'FistR_end'];
+class Rig {
+  constructor(inst) {
+    this.i = inst; this.b = {};
+    for (const n of BONES) this.b[n] = inst.obj.getObjectByName(n);
+    this.o = V(); this.yaw = 0; this.cs = 1; this.sn = 0;
+  }
+  frame() { const g = this.i.g; this.o.copy(g.position); this.yaw = g.rotation.y; this.cs = Math.cos(this.yaw); this.sn = Math.sin(this.yaw); g.updateMatrixWorld(true); }
+  // локальные координаты персонажа: x — вправо, y — вверх, z — вперёд
+  W(x, y, z, out = V()) { return out.set(this.o.x - this.cs * x + this.sn * z, this.o.y + y, this.o.z + this.sn * x + this.cs * z); }
+  dirW(x, y, z, out = V()) { return out.set(-this.cs * x + this.sn * z, y, this.sn * x + this.cs * z); }
+  toL(p, out = V()) { const dx = p.x - this.o.x, dz = p.z - this.o.z; return out.set(-this.cs * dx + this.sn * dz, p.y - this.o.y, this.sn * dx + this.cs * dz); }
+  get right() { return this.dirW(1, 0, 0, V()); }
+  pos(n, out = V()) { return out.setFromMatrixPosition(this.b[n].matrixWorld); }
+  // повернуть кость в мировой системе: Δ·Q
+  rotW(bone, dq) {
+    bone.parent.getWorldQuaternion(_q2);
+    bone.getWorldQuaternion(_q3);
+    _q3.premultiply(dq);
+    bone.quaternion.copy(_q2.invert().multiply(_q3));
+    bone.updateMatrixWorld(true);
+  }
+  setWorldQ(bone, q, w = 1) {
+    bone.parent.getWorldQuaternion(_q2); bone.getWorldQuaternion(_q3);
+    _q3.slerp(q, w); bone.quaternion.copy(_q2.invert().multiply(_q3)); bone.updateMatrixWorld(true);
+  }
+  // наклоны корпуса (рад): lean — вперёд, twist — влево, side — вправо
+  spine(lean, twist, side, w = 1) {
+    if (!w) return;
+    const L = this.dirW(-1, 0, 0, _a), U = _b.set(0, 1, 0), F = this.dirW(0, 0, 1, _c);
+    const parts = [['Hips', 0.25], ['Abdomen', 0.35], ['Torso', 0.4]];
+    for (const [n, k] of parts) {
+      _q.setFromAxisAngle(L, lean * k * w);
+      if (twist) _q.multiply(_qi.setFromAxisAngle(U, twist * k * w));
+      if (side) _q.multiply(_qi.setFromAxisAngle(F, side * k * w));
+      this.rotW(this.b[n], _q);
+    }
+  }
+  // голова смотрит на точку (доля w); шея берёт треть
+  look(p, w = 1) {
+    if (!p || w <= 0) return;
+    for (const [n, k] of [['Neck', 0.35], ['Head', 0.65]]) {
+      const bone = this.b[n]; const hp = this.pos('Head', _a);
+      const want = _b.copy(p).sub(hp).normalize();
+      // «вперёд» головы — направление лица персонажа, с учётом текущего наклона
+      bone.getWorldQuaternion(_q3);
+      const fwd = this.dirW(0, 0, 1, _c).applyQuaternion(_qi.copy(this.headRest || _qi.identity()));
+      const cur = _d.copy(fwd);
+      const curH = this.b.Head.getWorldQuaternion(_q2);
+      cur.copy(this.faceFwd).applyQuaternion(curH);
+      _q.setFromUnitVectors(cur, want);
+      _q.slerp(_qi.identity(), 1 - clamp(w * k * 1.2, 0, 1));
+      this.rotW(bone, _q);
+    }
+  }
+  // IK двух звеньев: запястье в точку T (мировые), локоть тянется к pole
+  ik(side, T, pole, w = 1) {
+    if (w <= 0) return;
+    const U = this.b['UpperArm' + side], Lo = this.b['LowerArm' + side], F = this.b['Fist' + side];
+    const A = this.pos('UpperArm' + side, _a), B = this.pos('LowerArm' + side, _b), C = this.pos('Fist' + side, _c);
+    const l1 = A.distanceTo(B), l2 = B.distanceTo(C);
+    const tgt = _t.copy(T); const dv = _d.copy(tgt).sub(A); let dist = dv.length();
+    const mx = (l1 + l2) * 0.999, mn = Math.abs(l1 - l2) + 1e-4;
+    if (dist > mx) { dv.multiplyScalar(mx / dist); dist = mx; tgt.copy(A).add(dv); }
+    if (dist < mn) { dv.multiplyScalar(mn / Math.max(dist, 1e-5)); dist = mn; tgt.copy(A).add(dv); }
+    const dir = dv.normalize();
+    const pl = _n.copy(pole).sub(A); pl.addScaledVector(dir, -pl.dot(dir));
+    if (pl.lengthSq() < 1e-8) pl.set(0, -1, 0).addScaledVector(dir, -dir.y); pl.normalize();
+    const a = (l1 * l1 - l2 * l2 + dist * dist) / (2 * dist), h = Math.sqrt(Math.max(0, l1 * l1 - a * a));
+    const E = _e.copy(A).addScaledVector(dir, a).addScaledVector(pl, h);
+    // плечо
+    _q.setFromUnitVectors(B.sub(A).normalize(), E.clone().sub(A).normalize());
+    _q.slerp(_qi.identity(), 1 - w); this.rotW(U, _q);
+    // предплечье
+    const B2 = this.pos('LowerArm' + side, _b), C2 = this.pos('Fist' + side, _c);
+    const tw = _d.copy(A).addScaledVector(tgt.clone().sub(A), 1);   // цель (с учётом обрезки по длине)
+    const want = _a.copy(tw).sub(B2).normalize();
+    _q.setFromUnitVectors(C2.sub(B2).normalize(), want);
+    _q.slerp(_qi.identity(), 1 - w); this.rotW(Lo, _q);
+    void F;
+  }
+  // кисть: «пальцы» (ось Y кости) вдоль fingers, ось хвата (gripAxis кости) вдоль рукояти axis
+  hand(side, fingers, axis, w = 1) {
+    if (w <= 0) return;
+    const y = _a.copy(fingers).normalize(), z = _b.copy(axis); z.addScaledVector(y, -z.dot(y)).normalize();
+    const x = _c.crossVectors(y, z);
+    _m4.makeBasis(x, y, z); _q.setFromRotationMatrix(_m4);
+    _q.multiply(this.gripFix);             // поправка: какая ось кулака идёт вдоль рукояти
+    this.setWorldQ(this.b['Fist' + side], _q, w);
+  }
+}
+
+/* ---------- состояние слоя ---------- */
+let rig = null, rigInst = null;
+const pose = { w: 0 };
+function ensureRig(PL) {
+  if (rigInst !== PL.inst) {
+    rigInst = PL.inst; rig = new Rig(PL.inst);
+    calibrate(rig);
+  }
+  return rig;
+}
+// по позе покоя узнаём, куда у кости головы «лицо», и как повернуть кулак, чтобы рукоять шла сквозь него
+function calibrate(r) {
+  const inst = r.i, saved = inst.obj.position.clone();
+  r.frame();
+  const hq = r.b.Head.getWorldQuaternion(new THREE.Quaternion());
+  r.faceFwd = r.dirW(0, 0, 1).applyQuaternion(hq.clone().invert()).normalize();
+  // у кулака: ось Y — к костяшкам; ось хвата — та, что в позе покоя смотрит вперёд (большой палец)
+  const fq = r.b.FistR.getWorldQuaternion(new THREE.Quaternion());
+  const ax = { x: V(1, 0, 0).applyQuaternion(fq), z: V(0, 0, 1).applyQuaternion(fq) };
+  const f = r.dirW(0, 0, 1);
+  const kx = ax.x.dot(f), kz = ax.z.dot(f);
+  // hand(): строим базис (x, y=пальцы, z=рукоять). Если ось хвата у кости — X, переставляем
+  r.gripFix = Math.abs(kz) >= Math.abs(kx) ? new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), kz >= 0 ? 0 : Math.PI)
+    : new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), kx >= 0 ? -Math.PI / 2 : Math.PI / 2);
+  inst.obj.position.copy(saved);
+}
+
+/* ---------- сценарии ---------- */
+const SCRIPTS = {};
+let cur = null;        // текущий сценарий
+let lookT = null, lookW = 0;    // взгляд на цель вне действий
+export const layer = {
+  start(kind, act, opts) {
+    const PL = CH.playerInternals(); ensureRig(PL);
+    if (cur && cur.stop) cur.stop(true);
+    const S = SCRIPTS[kind]; if (!S) { cur = null; return null; }
+    rig.frame();
+    cur = S(act, opts || {}, rig) || null;
+    if (cur) { cur.kind = kind; cur.t = 0; cur.ownProps = true; cur.end = silent => { if (cur && cur.stop) cur.stop(silent); cur = null; }; }
+    return cur;
+  },
+  update(dt, PL) {
+    if (!PL.inst) return;
+    const r = ensureRig(PL); r.frame();
+    if (cur && PL.mode === 'action') { cur.t += dt; cur.update(dt, r, cur.t); }
+    else idleLook(dt, r, PL);
+    FX.update(dt, G && G.camera);
+    for (let i = loose.length - 1; i >= 0; i--) if (loose[i](dt) === false) loose.splice(i, 1);
+  },
+};
+// независимые «хвосты» анимаций (полено улетает в поленницу уже после действия)
+const loose = [];
+export const after = fn => loose.push(fn);
+
+// вне действий: голова слегка поворачивается к ближайшей вещи, с которой можно что-то сделать
+function idleLook(dt, r, PL) {
+  const want = PL.mode === 'loco' && G && G.target ? G.target() : null;
+  lookW += ((want ? 0.55 : 0) - lookW) * Math.min(1, dt * 4);
+  if (want) { lookT = lookT || V(); lookT.lerp(_e.set(want.x, want.y ?? 0.6, want.z), lookT.lengthSq() ? Math.min(1, dt * 6) : 1); }
+  if (lookT && lookW > 0.01) {
+    // только если цель перед героем (не выворачиваем шею)
+    const l = r.toL(lookT, _d); const ang = Math.atan2(l.x, l.z);
+    const k = lookW * clamp(1 - (Math.abs(ang) - 1.1) / 0.5, 0, 1);
+    if (k > 0.01) r.look(lookT, k);
+  }
+}
+
+/* ---------- инициализация ---------- */
+export function initActions(ctx) {
+  G = ctx;
+  FX.init(ctx.scene);
+  CH.setActionLayer(layer);
+  ctx.scene.add(world);
+  setupChop();
+  FX.setPixelScale(ctx.renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(ctx.camera.fov / 2))));
+}
+export function resize(h) { if (G) FX.setPixelScale(h / (2 * Math.tan(THREE.MathUtils.degToRad(G.camera.fov / 2)))); }
+const world = new THREE.Group(); world.name = 'actions';
+
+/* =================================================================
+   ДРОВА: топор в колоде → вынуть → поставить полено → замах над
+   правым плечом → быстрый удар → полено раскалывается, щепки →
+   топор остаётся в колоде, половинки улетают в поленницу
+   ================================================================= */
+let AXE = null, CHOP = null;
+const axeRest = { p: V(), q: new THREE.Quaternion() };
+function setupChop() {
+  CHOP = G.CHOP; if (!CHOP) return;
+  AXE = PR.axe(); world.add(AXE);
+  // прячем топор из пака, ставим свой: лезвие в срезе колоды, рукоять вверх-наружу
+  G.scene.traverse(o => { const c = o.children && o.children[0]; if (o.isGroup && c && /^Axe/.test(c.name) && Math.hypot(o.position.x - CHOP.x, o.position.z - CHOP.z) < 1.6) { o.visible = false; o.userData.replaced = true; } });
+  const dirOut = V(1, 0, 0.35).normalize();   // в сторону тропинки
+  placeAxeEmbedded(V(CHOP.x + 0.12, 0.5, CHOP.z + 0.05), dirOut, 0.5);
+  // колода: подходим ближе (у чиби короткие руки)
+  for (const c of G.colliders) if (Math.abs(c.x - CHOP.x) < 1e-3 && Math.abs(c.z - CHOP.z) < 1e-3) c.r = 0.34;
+  const it = G.inter.find(i => i.id === 'chop');
+  if (it) it.spot = (px, pz) => { const dx = px - CHOP.x, dz = pz - CHOP.z, l = Math.hypot(dx, dz) || 1, R = 0.74; return { x: CHOP.x + dx / l * R, z: CHOP.z + dz / l * R, fx: CHOP.x, fz: CHOP.z }; };
+}
+// топор воткнут в срез: точка кромки p, рукоять наклонена от вертикали к dirOut на угол tilt
+function placeAxeEmbedded(p, dirOut, tilt) {
+  const up = V(0, 1, 0).multiplyScalar(Math.cos(tilt)).addScaledVector(dirOut, Math.sin(tilt)).normalize();   // ось рукояти
+  const edge = V(0, -1, 0).addScaledVector(up, up.y).normalize().negate().negate();   // лезвие — вниз, поперёк рукояти
+  edge.copy(V(0, -1, 0)).addScaledVector(up, -V(0, -1, 0).dot(up)).normalize();
+  setAxe(AXE, p, up, edge, 0.04);
+  axeRest.p.copy(AXE.position); axeRest.q.copy(AXE.quaternion);
+}
+// поставить топор так, чтобы кромка была в точке p (с заглублением dig), рукоять вдоль up, лезвие вдоль edge
+function setAxe(ax, p, up, edgeDir, dig = 0) {
+  const y = _a.copy(up).normalize(), z = _b.copy(edgeDir); z.addScaledVector(y, -z.dot(y)).normalize(); const x = _c.crossVectors(y, z);
+  ax.quaternion.setFromRotationMatrix(_m4.makeBasis(x, y, z));
+  const e = ax.userData.edge; // кромка в системе топора
+  ax.position.copy(p).addScaledVector(z, dig).sub(_d.copy(e).applyQuaternion(ax.quaternion));
+}
+// точка на рукояти топора (s — от торца, м) в мировых
+const axePt = (s, out = V()) => out.set(0, s, 0).applyQuaternion(AXE.quaternion).add(AXE.position);
+
+// топор в руках: середина хвата M (лок.), угол рукояти phi (рад, 0 — вперёд горизонтально, π/2 — вверх), разворот yaw вбок и наклон roll
+function axeInHands(r, M, phi, yaw, roll) {
+  const hd = r.dirW(Math.sin(yaw) * Math.cos(phi), Math.sin(phi), Math.cos(yaw) * Math.cos(phi), V()).normalize();
+  let ed = r.dirW(-Math.sin(yaw) * Math.sin(phi), Math.cos(phi), -Math.cos(yaw) * Math.sin(phi), V()).negate();
+  if (roll) ed.applyAxisAngle(hd, roll);
+  const ud = AXE.userData, mid = (ud.gripL + ud.gripR) / 2;
+  const y = hd, z = ed.addScaledVector(y, -ed.dot(y)).normalize(), x = V().crossVectors(y, z);
+  AXE.quaternion.setFromRotationMatrix(_m4.makeBasis(x, y, z));
+  AXE.position.copy(r.W(M[0], M[1], M[2])).addScaledVector(y, -mid);
+}
+
+SCRIPTS.chop = (act, opts, r) => {
+  if (!AXE) return null;
+  const D = act.D, c = V(CHOP.x, 0.5, CHOP.z);
+  const logObj = PR.log(0.1, 0.3); world.add(logObj); logObj.visible = false;
+  const lc = r.toL(c);                         // центр колоды в системе героя
+  const dz = Math.hypot(lc.x, lc.z);
+  // кромка в момент удара — по верху полена, конец — в колоде
+  const hitY = 0.5 + 0.3, embedY = 0.5 - 0.035;
+  // ключевые моменты (сек)
+  const T = { reach: 0.35, grab: 0.5, out: 0.75, logIn: 0.62, logSet: 1.15, grip: 1.35, top: 1.75, holdEnd: 1.92, impact: 2.05, stop: 2.13, embed: 2.24, release: 2.5, end: D - 0.15 };
+  act.hitAt = T.impact;           // событие игры (звук, +полено) — в кадр удара
+  const s = { split: false, axeFree: false, logPlaced: false };
+  const startQ = AXE.quaternion.clone(), startP = AXE.position.clone();
+  const handleGrip = axePt(AXE.userData.gripR);
+  const rgL = r.toL(handleGrip);
+  // поза топора в руках по ключам: [M(x,y,z), phi, yaw, roll]
+  const contactPose = pc => {     // M и phi так, чтобы кромка была в точке pc (лок.)
+    const ud = AXE.userData, mid = (ud.gripL + ud.gripR) / 2;
+    let best = null;
+    for (let phi = -0.8; phi <= 0.6; phi += 0.02) {
+      const hd = V(0, Math.sin(phi), Math.cos(phi)), ed = V(0, -Math.cos(phi), Math.sin(phi));
+      const M = V(pc.x, pc.y, pc.z).addScaledVector(hd, -(ud.edge.y - mid)).addScaledVector(ed, -ud.edge.z);
+      const score = Math.abs(M.y - 0.9) + Math.abs(M.z - 0.32) * 1.5;
+      if (!best || score < best.s) best = { s: score, M: [M.x, M.y, M.z], phi };
+    }
+    return best;
+  };
+  const hitP = contactPose(V(0, hitY, dz)), embP = contactPose(V(0, embedY, dz));
+  const K = {
+    M: [[T.out, [0.22, 0.85, 0.3]], [T.grip, [0.16, 0.8, 0.32]], [T.top, [0.2, 1.26, 0.18], 'io'], [T.holdEnd, [0.21, 1.3, 0.16], 'out'],
+        [T.impact, hitP.M, 'in3'], [T.stop, [hitP.M[0], hitP.M[1] - 0.02, hitP.M[2]], 'lin'], [T.embed, embP.M, 'out'], [T.release, embP.M]],
+    phi: [[T.out, 1.25], [T.grip, 1.0], [T.top, 2.45, 'io'], [T.holdEnd, 2.55, 'out'], [T.impact, hitP.phi, 'in3'], [T.stop, hitP.phi - 0.03, 'lin'], [T.embed, embP.phi, 'out'], [T.release, embP.phi]],
+    yaw: [[T.out, 0.25], [T.grip, 0.1], [T.top, 0.55, 'io'], [T.holdEnd, 0.6], [T.impact, 0, 'in3'], [T.release, 0]],
+    roll: [[T.out, 0], [T.top, 0.35], [T.impact, 0, 'in3'], [T.release, 0]],
+    lean: [[0, 0], [T.reach, 0.35], [T.grab, 0.4], [T.out, 0.05, 'out'], [T.logIn, 0.15], [T.logSet, 0.45], [T.grip, 0.1], [T.top, -0.22, 'io'], [T.holdEnd, -0.26], [T.impact, 0.42, 'in3'], [T.embed, 0.55, 'out'], [T.release, 0.5], [T.end, 0]],
+    twist: [[0, 0], [T.reach, -0.2], [T.out, -0.1], [T.logSet, 0.15], [T.grip, 0], [T.top, -0.35, 'io'], [T.holdEnd, -0.4], [T.impact, 0.05, 'in3'], [T.release, 0], [T.end, 0]],
+    w: [[0, 0], [0.22, 1, 'out'], [T.release + 0.05, 1], [T.end, 0, 'io']],
+    // правая рука: тянется к рукояти и держит её, после удара отпускает
+    wR: [[0, 0], [0.25, 1, 'out'], [T.release, 1], [T.end - 0.1, 0, 'io']],
+    // левая: несёт полено, потом берётся за топор
+    wL: [[0, 0], [T.logIn - 0.1, 0.0], [T.logIn, 1, 'out'], [T.release, 1], [T.end - 0.1, 0, 'io']],
+  };
+  const tmp = [], up = V(0, 1, 0);
+  const logP0 = [-0.32, 0.78, 0.3];
+  return {
+    update(dt, r, t) {
+      r.frame();
+      const w = key(K.w, t);
+      r.spine(key(K.lean, t), key(K.twist, t), 0, w);
+      // --- топор ---
+      if (t < T.grab) { AXE.position.copy(startP); AXE.quaternion.copy(startQ); }
+      else if (t < T.out) {
+        // рывок: из колоды вверх, кромка выходит из среза
+        const k = EASE.back(clamp((t - T.grab) / (T.out - T.grab), 0, 1));
+        const M = key(K.M, T.out, tmp);
+        axeInHands(r, M, key(K.phi, T.out), key(K.yaw, T.out), 0);
+        const q1 = AXE.quaternion.clone(), p1 = AXE.position.clone();
+        AXE.quaternion.copy(startQ).slerp(q1, k); AXE.position.copy(startP).lerp(p1, k);
+        if (!s.axeFree && t > T.grab + 0.06) { s.axeFree = true; FX.chips(axePt(AXE.userData.edge.y, V()), V(0, 0, 0), 5); G.sfx && G.sfx('wood_drop', 0.25); }
+      } else {
+        axeInHands(r, key(K.M, t, tmp), key(K.phi, t), key(K.yaw, t), key(K.roll, t));
+      }
+      // --- полено ---
+      if (t >= T.logIn && !s.logPlaced) {
+        logObj.visible = true;
+        const k = clamp((t - T.logIn) / (T.logSet - T.logIn), 0, 1), e = EASE.sio(k);
+        const a = r.W(logP0[0], logP0[1], logP0[2]), b = V(c.x, 0.5, c.z);
+        logObj.position.lerpVectors(a, b, e); logObj.position.y += Math.sin(e * Math.PI) * 0.12 - 0.15 * (1 - e) * 0;
+        logObj.rotation.set(0, r.yaw, (1 - e) * 0.5);
+        const pop = clamp((t - T.logIn) / 0.18, 0, 1); const sq = pop < 1 ? EASE.back(pop) : 1;
+        logObj.scale.set(sq, sq * (1 + 0.15 * Math.sin(pop * Math.PI)), sq);
+        if (k >= 1) { s.logPlaced = true; logObj.position.copy(b); logObj.rotation.set(0, r.yaw, 0); logObj.scale.setScalar(1); FX.dust(V(c.x, 0.52, c.z), 4, '#cbb08a', 0.1); G.sfx && G.sfx('wood_drop', 0.35); }
+      }
+      // --- удар: раскол ---
+      if (!s.split && t >= T.impact) { s.split = true; splitLog(logObj, r, c); shake(0.06); }
+      // --- руки ---
+      const pole = side => r.W(side === 'R' ? 0.55 : -0.55, 0.45, -0.25);
+      const wR = key(K.wR, t), wL = key(K.wL, t);
+      // правая: до хвата — к рукояти в колоде; потом — по рукояти
+      let pR;
+      if (t < T.grab) { pR = V().lerpVectors(r.W(0.25, 0.75, 0.25), handleGrip, EASE.sio(clamp(t / T.grab, 0, 1))); }
+      else pR = axePt(AXE.userData.gripR, V());
+      const hd = V(0, 1, 0).applyQuaternion(AXE.quaternion);
+      r.ik('R', pR.addScaledVector(gripOffset('R', r, hd), 1), pole('R'), wR * w);
+      if (t >= T.grab) r.hand('R', handFingers('R', r, hd), hd, wR * w);
+      // левая: полено → рукоять
+      let pL;
+      if (!s.logPlaced && t < T.logSet) pL = logObj.visible ? logObj.position.clone().add(r.dirW(-0.12, 0.17, -0.02)) : r.W(-0.3, 0.7, 0.2);
+      else if (t < T.grip) { const k = EASE.sio(clamp((t - T.logSet) / (T.grip - T.logSet), 0, 1)); pL = V().lerpVectors(V(c.x, 0.5, c.z).add(r.dirW(-0.12, 0.25, -0.05)), axePt(AXE.userData.gripL), k); }
+      else pL = axePt(AXE.userData.gripL, V());
+      r.ik('L', pL.addScaledVector(gripOffset('L', r, hd), t >= T.grip ? 1 : 0), pole('L'), wL * w);
+      if (t >= T.grip) r.hand('L', handFingers('L', r, hd), hd, wL * w);
+      // взгляд: на колоду / полено
+      r.look(V(c.x, 0.7, c.z), w * 0.8);
+      // после удара — топор остаётся в колоде
+      if (t >= T.release) { axeRest.p.copy(AXE.position); axeRest.q.copy(AXE.quaternion); }
+    },
+    stop() {
+      if (!s.split) { splitLog(logObj, rig, c); }
+      AXE.position.copy(axeRest.p); AXE.quaternion.copy(axeRest.q);
+      // если топор так и не воткнулся (прервали) — вернуть в исходное место колоды
+    },
+  };
+};
+// где запястье относительно точки хвата: кулак обхватывает рукоять, запястье — чуть «назад» от пальцев
+function handFingers(side, r, hd) {
+  // пальцы — поперёк рукояти, от плеча к рукояти
+  const sh = r.pos('UpperArm' + side, V()), p = r.pos('Fist' + side, V());
+  const f = p.sub(sh); f.addScaledVector(hd, -f.dot(hd)); if (f.lengthSq() < 1e-6) f.set(0, -1, 0); return f.normalize();
+}
+function gripOffset(side, r, hd) { return handFingers(side, r, hd).multiplyScalar(-0.055); }
+
+function splitLog(logObj, r, c) {
+  if (!logObj.visible) { logObj.removeFromParent(); return; }
+  const halves = logObj.userData.halves, right = r.dirW(1, 0, 0);
+  FX.chips(V(c.x, 0.8, c.z), V(0, 0, 0), 14);
+  FX.dust(V(c.x, 0.55, c.z), 5, '#d6c09a', 0.14);
+  logObj.updateMatrixWorld(true);
+  const pile = V(CHOP.x - 1.15, 0.45, CHOP.z - 0.9);
+  halves.forEach((h, i) => {
+    const wp = h.getWorldPosition(V()), wq = h.getWorldQuaternion(new THREE.Quaternion());
+    world.attach(h);
+    const s = h.userData.s;             // +1 — половинка по +X лок. системы полена
+    const out = V(1, 0, 0).applyQuaternion(wq).multiplyScalar(s);
+    const st = { v: out.clone().multiplyScalar(1.1).add(V(0, 1.2, 0)), ax: V(0, 0, 1).applyQuaternion(wq), ang: 0, w: -s * 7, t: 0, land: false, q0: wq.clone(), p: wp.clone() };
+    after(dt => {
+      st.t += dt;
+      if (!st.land) {
+        st.v.y -= 9.8 * dt; st.p.addScaledVector(st.v, dt); st.ang += st.w * dt;
+        const outR = Math.hypot(st.p.x - CHOP.x, st.p.z - CHOP.z), floor = outR < 0.48 ? 0.5 : 0;
+        if (st.p.y < floor + 0.02 && st.v.y < 0) { if (floor > 0) { st.v.y *= -0.2; st.v.addScaledVector(out, 0.8); } else { st.p.y = 0.02; st.land = true; st.landT = st.t; FX.dust(st.p, 3, '#cbb894', 0.1); } }
+        h.position.copy(st.p); h.quaternion.copy(_q.setFromAxisAngle(st.ax, Math.max(-1.55, Math.min(1.55, st.ang)))).multiply(st.q0);
+      } else if (st.t - st.landT > 0.55 + i * 0.12) {
+        // в поленницу: прыжок по дуге и «впитывание»
+        if (!st.fly) st.fly = { t: 0, from: h.position.clone(), q: h.quaternion.clone() };
+        st.fly.t += dt; const k = clamp(st.fly.t / 0.55, 0, 1), e = EASE.sio(k);
+        h.position.lerpVectors(st.fly.from, pile, e); h.position.y += Math.sin(k * Math.PI) * 0.7;
+        const sc = k < 0.8 ? 1 : 1 - (k - 0.8) / 0.2; h.scale.setScalar(Math.max(0.01, sc));
+        if (k >= 1) { h.removeFromParent(); FX.dust(pile, 2, '#cbb894', 0.08); return false; }
+      }
+    });
+  });
+  logObj.removeFromParent();
+}
+
+/* ---------- лёгкая тряска камеры ---------- */
+let shakeA = 0, shakeT = 0;
+export function shake(a) { shakeA = Math.max(shakeA, a); shakeT = 0; }
+export function cameraOffset(dt, out) {
+  if (shakeA <= 0.001) return out.set(0, 0, 0);
+  shakeT += dt; shakeA *= Math.exp(-dt * 14);
+  return out.set(Math.sin(shakeT * 61) * shakeA, Math.sin(shakeT * 47 + 1) * shakeA, Math.sin(shakeT * 53 + 2) * shakeA * 0.6);
+}
