@@ -480,11 +480,11 @@ export function animalPost(an, dt, walking) {
   g.updateMatrixWorld(true);
   const ry = g.rotation.y, F = V(Math.sin(ry), 0, Math.cos(ry)), pitchAx = V().crossVectors(_up, F).normalize();
   // --- что делаем ---
-  x.pet = Math.max(0, x.pet - dt); x.eat = Math.max(0, x.eat - dt);
+  x.pet = Math.max(0, x.pet - dt); x.eat = Math.max(0, x.eat - dt); x.wag = Math.max(0, (x.wag || 0) - dt);
   if (!walking) { x.grazeT -= dt; if (x.grazeT <= 0) { x.graze = x.graze ? 0 : 1; x.grazeT = x.graze ? rand(4, 8) : rand(8, 18); } }
   else { x.graze = 0; }
   const near = P ? Math.hypot(P.position.x - g.position.x, P.position.z - g.position.z) : 99;
-  const wantLook = (x.pet > 0 || (near < 3.2 && !walking && !x.eat)) ? 1 : 0;
+  const wantLook = (x.pet > 0 || (near < 3.2 && !walking && !x.eat && !x.wag)) ? 1 : 0;
   const wantGraze = x.eat > 0 ? 1 : (x.pet > 0 || wantLook ? 0 : x.graze);
   x.look += (wantLook - x.look) * Math.min(1, dt * 3);
   x.grazeW += (wantGraze - x.grazeW) * Math.min(1, dt * (wantGraze ? 1.6 : 2.4));
@@ -511,7 +511,7 @@ export function animalPost(an, dt, walking) {
   // --- хвост: лёгкие взмахи, при ласке — виляет ---
   x.flick -= dt; if (x.flick <= 0) { x.flick = rand(2.5, 7); x.flickA = 1; }
   x.flickA = Math.max(0, x.flickA - dt * 1.2);
-  const wag = x.pet > 0 ? Math.min(1, x.pet * 2) : 0;
+  const wag = Math.max(x.pet > 0 ? Math.min(1, x.pet * 2) : 0, x.wag > 0 ? Math.min(0.6, x.wag) : 0);
   x.tail += dt * (5 + wag * 9);
   const amp = 0.08 + x.flickA * 0.45 + wag * 0.5;
   for (let i = 0; i < 4; i++) rotBoneW(tails[i], _up, Math.sin(x.tail - i * 0.7) * amp * 0.35);
@@ -878,7 +878,7 @@ SCRIPTS.milk = (act, opts, r) => {
     lean: [[0, 0], [0.4, 0.35, 'out'], [T.put, 0.5], [T.sq0, 0.4], [T.up, 0.4], [T.end, 0]],
   };
   const s = { fill: 0, n: 0, last: -1 };
-  if (an._x) an._x.pet = D * 0.6;
+  if (an._x) an._x.wag = D;
   return {
     update(dt, r, t) {
       const w = key(K.w, t);
@@ -927,6 +927,7 @@ CAN.collect = o => !!(o.target && o.target.animal);
 SCRIPTS.collect = (act, opts, r) => {
   const an = opts.target.animal, D = act.D, k = an.rec.k, sheep = k === 'sheep';
   const tool = sheep ? PR.shears() : null; if (tool) { world.add(tool); tool.scale.setScalar(0.001); }
+  const TS = 1.5;   // ножницы крупнее — чтобы читались на фоне шерсти
   const g = an.a.g;
   // стрижём бок: три точки вдоль бока на нашей стороне; свинья — трюфель из земли у пятачка
   const ry = g.rotation.y, lxP = (r.o.x - g.position.x) * Math.cos(ry) - (r.o.z - g.position.z) * Math.sin(ry);
@@ -940,7 +941,7 @@ SCRIPTS.collect = (act, opts, r) => {
     lean: [[0, 0], [0.4, sheep ? 0.25 : 0.5, 'out'], [D - 0.45, sheep ? 0.25 : 0.45], [T.end, 0]],
   };
   const s = { snips: 0, item: null, dug: false };
-  if (an._x) an._x.pet = D * 0.5;
+  if (an._x) an._x.wag = D;
   return {
     update(dt, r, t) {
       const w = key(K.w, t);
@@ -950,7 +951,7 @@ SCRIPTS.collect = (act, opts, r) => {
       if (sheep) {
         // ножницы: три прохода, на каждом — щёлк-щёлк и клочья шерсти
         const sc = t < D - 0.45 ? popScale(t, 0.05) : Math.max(0.001, 1 - EASE.in(clamp((t - D + 0.45) / 0.25, 0, 1)));
-        tool.scale.setScalar(sc);
+        tool.scale.setScalar(sc * TS);
         const seg = clamp((t - T.reach) / ((D - 0.6 - T.reach) / 3), 0, 2.999), i = Math.floor(seg), u = seg - i;
         const p = V().lerpVectors(pts[Math.min(i, 2)], pts[Math.min(i + 1, 2)], i < 2 ? EASE.sio(u) * 0.5 : 0);
         const reachK = EASE.sio(clamp(t / T.reach, 0, 1));
@@ -958,7 +959,7 @@ SCRIPTS.collect = (act, opts, r) => {
         const open = 0.5 + 0.5 * Math.sin(t * 22);
         tool.userData.setOpen(open);
         tool.position.copy(hp); tool.quaternion.setFromUnitVectors(V(0, 1, 0), V().copy(p).sub(r.W(0, 0.9, 0)).normalize());
-        if (t > T.reach && Math.floor(t * 22 / Math.PI) !== s.snips) { s.snips = Math.floor(t * 22 / Math.PI); if (s.snips % 2 === 0) FX.wool(V().copy(p).add(V(0, 0.02, 0)), 1); }
+        if (t > T.reach && Math.floor(t * 22 / Math.PI) !== s.snips) { s.snips = Math.floor(t * 22 / Math.PI); if (s.snips % 2 === 0) FX.wool(V().copy(p).add(V(0, 0.02, 0)), 2); }
         r.ik('R', hp.clone().add(V(0, 0.03, 0)).addScaledVector(V().copy(r.o).sub(p).setY(0).normalize(), 0.05), r.W(0.6, 0.35, -0.2), w);
         r.hand('R', V().copy(p).sub(hp).add(V(0, -0.2, 0)), side, w * 0.6);
         // левая придерживает шерсть рядом

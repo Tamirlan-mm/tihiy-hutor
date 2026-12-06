@@ -113,7 +113,7 @@ export function bucket() {
 // Ножницы для стрижки: два лезвия на оси, раскрываются через setOpen(0..1)
 export function shears() {
   const g = new THREE.Group(); g.name = 'prop_shears';
-  const steel = M('#b9c0c5', { m: 0.45, r: 0.4 }), grip = M('#a33b2c');
+  const steel = M('#8f979c', { m: 0.45, r: 0.4 }), grip = M('#c0392b');
   const mk = s => { const h = new THREE.Group(); part(h, new THREE.BoxGeometry(0.012, 0.15, 0.025), steel, 0, 0.1, 0); part(h, new THREE.TorusGeometry(0.03, 0.009, 4, 8), grip, 0, -0.03, 0, 0, Math.PI / 2, 0); h.rotation.x = s * 0.06; g.add(h); return h; };
   const a = mk(1), b = mk(-1);
   g.userData = { setOpen(k) { a.rotation.x = 0.06 + k * 0.35; b.rotation.x = -0.06 - k * 0.35; } };

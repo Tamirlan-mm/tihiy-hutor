@@ -609,7 +609,8 @@ function standSpot(t, kind) {
     const an = t.animal, g = an.a.g, ry = g.rotation.y, dx = px - g.position.x, dz = pz - g.position.z;
     let lx = dx * Math.cos(ry) - dz * Math.sin(ry), lz = dx * Math.sin(ry) + dz * Math.cos(ry);
     if (kind === 'feed') { lx = Math.sign(lx || 1) * 0.45; lz = 1; }            // кормим у морды
-    else if (kind === 'milk' || kind === 'collect') { lx = Math.sign(lx || 1); lz = Math.sign(lz || 1) * 0.12; }   // доим сбоку, у вымени
+    else if (kind === 'milk') { lx = Math.sign(lx || 1); lz = -0.3; }               // доим сбоку, у вымени (задняя половина)
+    else if (kind === 'collect') { lx = Math.sign(lx || 1); lz = Math.sign(lz || 1) * 0.12; }
     else if (kind === 'pet') { lx = Math.sign(lx || 1); lz = 0.05; }               // гладим сбоку, по спине
     const l = Math.hypot(lx, lz) || 1;
     const a = an.hw + 0.38, b = an.hl + 0.3, ux = lx / l, uz = lz / l, r = 1 / Math.sqrt((ux / a) ** 2 + (uz / b) ** 2);
