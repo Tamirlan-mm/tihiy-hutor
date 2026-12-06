@@ -851,7 +851,7 @@ function updateLight(hOverride) {
   sun.position.copy(center).addScaledVector(sd, 50); sun.target.position.copy(center);
   sun.color.copy(sc); sun.intensity = pal('sunI') * (1 - rainK * 0.6);
   hemi.color.copy(pal('hemiS')); hemi.groundColor.copy(pal('hemiG')); hemi.intensity = pal('hemiI') * (1 - rainK * 0.15);
-  renderer.toneMappingExposure = pal('exp') + rainK * 0.08;
+  renderer.toneMappingExposure = pal('exp') + rainK * 0.08 + (IN.inside ? 0.12 : 0);
   stars.material.opacity = (1 - dayF) * (1 - rainK) * 0.9;
   const night = 1 - dayF;
   lantern.intensity = night * 9; lanternGlow.material.color.setRGB(1, 0.75, 0.4).multiplyScalar(0.4 + night * 0.8);
@@ -1072,7 +1072,7 @@ function updateCamera(dt, pp) {
   }
   const want = _lookT.set(pp.x + Math.sin(camYaw) * Math.cos(camPitch) * camDist, pp.y + Math.sin(camPitch) * camDist + 1, pp.z + Math.cos(camYaw) * Math.cos(camPitch) * camDist);
   camPos.lerp(want, 1 - Math.exp(-dt * 5)); camLook.lerp(_lookT.set(pp.x, pp.y + 1.1, pp.z), 1 - Math.exp(-dt * 8));
-  const gy = groundY(camPos.x, camPos.z) + 0.3; if (camPos.y < gy) camPos.y = gy;   // камера не уходит под землю
+  const gy = (IN.inside ? 0 : groundY(camPos.x, camPos.z)) + 0.3; if (camPos.y < gy) camPos.y = gy;   // камера не уходит под землю (комната дома стоит далеко, где рельеф — горы)
   camera.position.copy(camPos); camera.lookAt(camLook);
 }
 $('bView').onclick = () => { sfx('click', 0.3); setFirstPerson(!firstPerson); };
