@@ -93,7 +93,7 @@ const sky = new THREE.Mesh(new THREE.SphereGeometry(200, 32, 16), new THREE.Shad
       float s = max(dot(normalize(vP), normalize(sunDir)), 0.);
       c = mix(c, mix(hor, vec3(1.), .18), exp(-abs(h) * 14.) * .55);           // светлая дымка у горизонта
       c += sunCol * (pow(s, 600.) * 2.5 + pow(s, 12.) * .25 + pow(s, 3.) * .08 * exp(-max(h, 0.) * 4.));
-      c = mix(c, hor, smoothstep(.0, -.08, h));                                // ниже горизонта — цвет тумана
+      c = mix(c, hor, 1. - smoothstep(-.08, 0., h));                                // ниже горизонта — цвет тумана
       gl_FragColor = vec4(c, 1.); }`,
 }));
 sky.renderOrder = -1; scene.add(sky);
