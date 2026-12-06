@@ -10,7 +10,7 @@ import { buildDecor } from './decor.js';
 import * as AC from './actions.js';   // движения героя в действиях: IK рук, реквизит, эффекты
 import { initInterior } from './interior.js';
 import { initPost, QUALITY, QUALITY_NAME } from './post.js';
-import { stylize, lightWindows, updateStyle } from './style.js';
+import { stylize, lightWindows, updateStyle, NEAR_FADE } from './style.js';
 import { initAmbient } from './ambient.js';
 import { buildMenuPath } from './menucam.js';
 import { initShadowProxies } from './shadows.js';
@@ -1153,6 +1153,7 @@ function frameInner() {
   sky.position.copy(camera.position); stars.position.copy(camera.position);
   updateLight(); updateWorld(dt, ENV); decor.update(dt, ENV);
   IN.frame(dt);   // в доме: свой свет, срез стен, камин, печь
+  { const on = !firstPerson && !IN.inside; NEAR_FADE.set(on ? 2.6 : 0, on ? 1.1 : 0, 0, 0); }   // кроны и стены у самой камеры растворяются
   updateStyle(dt, ENV); amb.update(dt, ENV);   // туман, окна, пылинки, листья, дым, лучи…
   styleT -= dt; if (styleT < 0) { styleT = 3; stylize(scene); }   // новые предметы (урожай, мебель) — в общий стиль
   // костёр

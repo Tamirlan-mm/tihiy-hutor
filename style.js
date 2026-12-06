@@ -17,11 +17,15 @@ export const GROUND_FOG = new THREE.Vector4(0, 1.8, 0, 0);
 GROUND_FOG.clone = () => GROUND_FOG;
 const RIM = new THREE.Vector4(0.3, 0, 0, 0);   // x — сила контрового света неба
 RIM.clone = () => RIM;
+// то, что вплотную к камере (крона, стена), растворяется сеткой точек, чтобы не закрывать героя: x — радиус, y — где исчезает полностью
+export const NEAR_FADE = new THREE.Vector4(0, 0, 0, 0);
+NEAR_FADE.clone = () => NEAR_FADE;
 
 THREE.UniformsLib.fog.uGroundFog = { value: GROUND_FOG };
+THREE.UniformsLib.fog.uNearFade = { value: NEAR_FADE };
 for (const k in THREE.ShaderLib) {
   const u = THREE.ShaderLib[k].uniforms;
-  if (u && u.fogColor) u.uGroundFog = { value: GROUND_FOG };
+  if (u && u.fogColor) { u.uGroundFog = { value: GROUND_FOG }; u.uNearFade = { value: NEAR_FADE }; }
   if (u && u.hemisphereLights) u.uRim = { value: RIM };
 }
 
@@ -34,6 +38,7 @@ THREE.ShaderChunk.fog_vertex = `#ifdef USE_FOG
 THREE.ShaderChunk.fog_pars_fragment = `#ifdef USE_FOG
 	uniform vec3 fogColor;
 	uniform vec4 uGroundFog;
+	uniform vec4 uNearFade;
 	varying float vFogDepth;
 	varying vec3 vFogW;
 	#ifdef FOG_EXP2
@@ -47,6 +52,11 @@ THREE.ShaderChunk.fog_pars_fragment = `#ifdef USE_FOG
 		return mix( mix( gfHash( i ), gfHash( i + vec2( 1., 0. ) ), f.x ), mix( gfHash( i + vec2( 0., 1. ) ), gfHash( i + vec2( 1., 1. ) ), f.x ), f.y ); }
 #endif`;
 THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
+	if ( uNearFade.x > 0. && vFogDepth < uNearFade.x ) {
+		float nfT = clamp( ( vFogDepth - uNearFade.y ) / ( uNearFade.x - uNearFade.y ), 0., 1. );
+		float nfN = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( .06711056, .00583715 ) ) ) );
+		if ( nfN > nfT ) discard;
+	}
 	#ifdef FOG_EXP2
 		float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );
 	#else
