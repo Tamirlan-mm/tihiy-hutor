@@ -389,7 +389,10 @@ function keepOutOfWater(dt) {
     if (validPos(p.x, prevPos.z)) p.z = prevPos.z; else if (validPos(prevPos.x, p.z)) p.x = prevPos.x; else { p.x = prevPos.x; p.z = prevPos.z; }
   }
   prevPos = { x: p.x, z: p.z };
-  const want = onDock(p.x, p.z) ? DECK_Y : 0; p.y += (want - p.y) * Math.min(1, dt * 14);
+  // высоту трогаем только у самой воды и на мостках: иначе тянули бы к земле героя на лавке и в кровати
+  const dock = onDock(p.x, p.z);
+  if (!dock && !inPond(p.x, p.z, -1.2)) return;
+  const want = dock ? DECK_Y : 0; p.y += (want - p.y) * Math.min(1, dt * 14);
 }
 
 /* ---------- рыбалка ---------- */

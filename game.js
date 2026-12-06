@@ -314,7 +314,7 @@ function buildWorld() {
   fireMesh = make('Bonfire_Lit', { s: 2.6, x: FIRE.x, z: FIRE.z, shadow: false });
   fireMesh.traverse(m => { if (m.isMesh) [].concat(m.material).forEach(mt => { if (mt.name === 'Fire') mt.visible = false; }); });   // белые «шипы» заменяет живое пламя
   fire = createFire(scene, FIRE.x, FIRE.z, { ash: 2.1 });
-  make('Bench_1', { s: K, x: FIRE.x, z: FIRE.z + 2, r: Math.PI }); make('Bench_1', { s: K, x: FIRE.x - 2.1, z: FIRE.z + 0.2, r: Math.PI / 2 });   // сиденьем к огню, как и первая
+  make('Bench_1', { s: K, x: FIRE.x, z: FIRE.z + 2, r: 0 }); make('Bench_1', { s: K, x: FIRE.x - 2.1, z: FIRE.z + 0.2, r: -Math.PI / 2 });   // спинкой от огня: сидящий смотрит на костёр
   colliders.push({ x: FIRE.x - 0.55, z: FIRE.z + 2.05, r: 0.42 }, { x: FIRE.x + 0.55, z: FIRE.z + 2.05, r: 0.42 }, { x: FIRE.x - 2.15, z: FIRE.z - 0.35, r: 0.42 }, { x: FIRE.x - 2.15, z: FIRE.z + 0.75, r: 0.42 });
   make('WoodLog', { s: 0.3, x: FIRE.x + 2.1, z: FIRE.z - 0.3, r: 0.4 });
   fireLight = new THREE.PointLight(0xff9a3c, 0, 14, 1.5); fireLight.position.set(FIRE.x, 1.1, FIRE.z); scene.add(fireLight);
@@ -525,13 +525,19 @@ function bedAct(i) {
   });
   if (!b.w) return doAction('PickUp', 0.8, () => { S.water--; b.w = true; X.watered(b); splash(p.x, p.z); sfx('water_2', 0.45); progress('water'); refreshBed(i); updateBar(); });
 }
+const ROOT_SINK = { carrot: [0, 0.12, 0.3, 0.36] };   // доля высоты модели под землёй по стадиям
 function refreshBed(i) {
   const o = bedObjs[i], b = S.bed[i]; const vis = i < S.beds;
   o.soil.visible = vis;
   const key = vis && b.c ? b.c + b.st : '';
   if (o.key !== key) {
     o.holder.clear(); o.key = key;
-    if (key) { const m = make(CROPS[b.c].model + '_' + (b.st + 1), { s: 0.55, noAdd: true }); m.rotation.y = i * 1.3; o.holder.add(m); o.holder.userData.pop = 0; }
+    if (key) {
+      const name = CROPS[b.c].model + '_' + (b.st + 1), m = make(name, { s: 0.55, noAdd: true }); m.rotation.y = i * 1.3;
+      // корнеплод сидит в земле: над грядкой — ботва и «плечики»
+      const sink = (ROOT_SINK[b.c] || [])[b.st] || 0; if (sink && T[name]) m.position.y = -T[name].sy * 0.55 * sink;
+      o.holder.add(m); o.holder.userData.pop = 0;
+    }
   }
   soilMat[i].color.set(b.w ? '#5a3e26' : '#8a6440');
   X.bedDeco(i);
@@ -574,6 +580,24 @@ function animalAct(an) {
   });
   return doAction('Idle', 0.6, () => { an.heart = 1.2; animalCall(an.rec.k, g.x, g.z, { pet: true }); popAt(g.x, 1.8, g.z, '♥'); r.petted = true; progress('pet'); });
 }
+const ANIMAL_WALK = 0.5;   // м/с — неспешный шаг по загону
+// скорость опорного копыта в клипе WalkSlow (м/с при timeScale 1) — меряем один раз на вид животного
+function walkGroundSpeed(a) {
+  const src = a.src; if (src.userData.walkGS !== undefined) return src.userData.walkGS;
+  const act = a.acts.WalkSlow; if (!act) return (src.userData.walkGS = 0);
+  const g = a.g, prev = a.mixer._actions.map(x => [x, x.enabled, x.time, x.getEffectiveWeight(), x.isRunning()]);
+  a.mixer.stopAllAction(); act.reset(); act.setEffectiveWeight(1); act.play();
+  const dur = act.getClip().duration, N = 48, feet = ['FrontFootL', 'FrontFootR', 'BackFootL', 'BackFootR'], tr = {}, bones = {};
+  a.obj.traverse(o => { if (o.isBone && feet.includes(o.name)) { bones[o.name] = o; tr[o.name] = []; } });
+  const inv = new THREE.Matrix4(), v = new THREE.Vector3();
+  for (let k = 0; k <= N; k++) { act.time = dur * k / N; a.mixer.update(0); g.updateMatrixWorld(true); inv.copy(g.matrixWorld).invert(); for (const f in bones) { bones[f].getWorldPosition(v).applyMatrix4(inv); tr[f].push([v.y, v.z]); } }
+  const sp = [];
+  for (const f in tr) { const ys = tr[f].map(p => p[0]), mn = Math.min(...ys), mx = Math.max(...ys); for (let k = 0; k < N; k++) if (tr[f][k][0] < mn + (mx - mn) * 0.2) sp.push((tr[f][k][1] - tr[f][k + 1][1]) / (dur / N)); }
+  sp.sort((x, y) => x - y);
+  a.mixer.stopAllAction(); a.cur = null;
+  for (const [x, en, t, w, run] of prev) if (run) { x.reset(); x.time = t; x.setEffectiveWeight(w); x.enabled = en; x.play(); a.cur = x; }
+  return (src.userData.walkGS = sp.length ? Math.max(0.1, sp[sp.length >> 1] * g.scale.x) : 0);
+}
 function updateAnimals(dt, gdt) {
   for (const an of animals) {
     const { a, rec } = an; a.mixer.update(dt); groundAnimated(a);
@@ -581,15 +605,30 @@ function updateAnimals(dt, gdt) {
     const g = a.g; const canWalk = !!a.acts.WalkSlow;
     an.wait -= dt;
     if (an.hold > 0) {   // с животным что-то делают: стоит спокойно, никуда не уходит
-      an.hold -= dt; play(a, 'Idle'); an.tx = g.position.x; an.tz = g.position.z;
+      an.hold -= dt; play(a, 'Idle', 0.4); an.tx = g.position.x; an.tz = g.position.z; an.v = 0;
       continue;
     }
     const dx = an.tx - g.position.x, dz = an.tz - g.position.z, dist = Math.hypot(dx, dz);
-    if (dist > 0.15 && canWalk) {
-      play(a, 'WalkSlow'); a.acts.WalkSlow.timeScale = (a.acts.WalkSlow.getClip().userData || {}).speedK || 1; const sp = 0.55 * dt; g.position.x += dx / dist * sp; g.position.z += dz / dist * sp;
-      const want = Math.atan2(dx, dz); g.rotation.y += Math.atan2(Math.sin(want - g.rotation.y), Math.cos(want - g.rotation.y)) * Math.min(1, dt * 3);
+    // идём только вперёд, куда смотрим: сначала разворот на месте шагом, потом путь; разгон и остановка плавные,
+    // темп шагов — по скорости, чтобы копыта не скользили
+    const going = dist > 0.15 && canWalk;
+    let turn = 0;
+    if (going) {
+      const want = Math.atan2(dx, dz), d = Math.atan2(Math.sin(want - g.rotation.y), Math.cos(want - g.rotation.y));
+      turn = Math.sign(d) * Math.min(Math.abs(d), dt * 1.1); g.rotation.y += turn;
+      const align = Math.max(0, Math.cos(d)), slow = Math.min(1, dist / 0.8);
+      an.vWant = ANIMAL_WALK * align * align * (0.35 + 0.65 * slow);
+    } else an.vWant = 0;
+    an.v = (an.v || 0) + ((an.vWant || 0) - (an.v || 0)) * Math.min(1, dt * 1.8);
+    if (an.v > 0.004) { g.position.x += Math.sin(g.rotation.y) * an.v * dt; g.position.z += Math.cos(g.rotation.y) * an.v * dt; }
+    g.position.x = clamp(g.position.x, PEN.x - PEN.hw + 0.9, PEN.x + PEN.hw - 0.9); g.position.z = clamp(g.position.z, PEN.z - PEN.hd + 0.9, PEN.z + PEN.hd - 0.9);
+    const stepping = canWalk && (an.v > 0.06 || (going && Math.abs(turn) > dt * 0.3));
+    if (stepping) {
+      play(a, 'WalkSlow', 0.45);
+      const gs = walkGroundSpeed(a) || 0.68;
+      a.acts.WalkSlow.timeScale = clamp(Math.max(an.v, Math.abs(turn) / dt * 0.25) / gs, 0.35, 1.4);
     } else {
-      play(a, 'Idle');
+      play(a, 'Idle', 0.5);
       if (an.wait < 0) {
         an.wait = rand(5, 14);
         if (canWalk) { an.tx = PEN.x + rand(-PEN.hw + 1.3, PEN.hw - 1.3); an.tz = PEN.z + rand(-PEN.hd + 1.3, PEN.hd - 1.3); }
@@ -1104,9 +1143,18 @@ function updateCamera(dt, pp) {
 const _shk = new THREE.Vector3();
 $('bView').onclick = () => { sfx('click', 0.3); setFirstPerson(!firstPerson); };
 
-function frame() {
-  try { frameInner(); } catch (e) { window.__err = String(e.stack || e); console.error(e); }
+// не больше 60 кадров в секунду: на экранах 120–165 Гц браузер зовёт кадр в 2–3 раза чаще,
+// а спокойной игре лишние кадры не нужны — видеокарта отдыхает (?fps=0 — без ограничения)
+const FPS_CAP = (() => { const m = /[?&]fps=(\d+)/.exec(location.search); return m ? +m[1] : 60; })();
+let lastFrameAt = 0;
+function frame(now) {
   requestAnimationFrame(frame);
+  if (FPS_CAP > 0 && lastFrameAt) {
+    const iv = 1000 / FPS_CAP, since = now - lastFrameAt;
+    if (since < iv - 2) return;                       // рано — пропускаем этот вызов
+    lastFrameAt = since > iv * 3 ? now : lastFrameAt + iv * Math.max(1, Math.floor((since + 2) / iv));   // ровный шаг без дрейфа
+  } else lastFrameAt = now;
+  try { frameInner(); } catch (e) { window.__err = String(e.stack || e); console.error(e); }
 }
 let menuAng = 0.4;
 const MENU_HOUR = 18.75;   // в меню — золотой час

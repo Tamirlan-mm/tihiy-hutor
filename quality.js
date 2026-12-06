@@ -23,9 +23,9 @@ const KEY = 'tihiy-hutor-quality';
 const DPR = typeof devicePixelRatio === 'number' ? devicePixelRatio : 1;
 
 export const PRESETS = {
-  high:   { label: 'высокая', pixelRatio: 2,   minPixelRatio: 1,    shadows: true,  shadowSize: 2048, shadowSoft: true,  shadowEvery: 1, maxShadowEvery: 2, density: 1 },
-  medium: { label: 'средняя', pixelRatio: 1.5, minPixelRatio: 1,    shadows: true,  shadowSize: 1024, shadowSoft: false, shadowEvery: 2, maxShadowEvery: 3, density: 0.5 },
-  low:    { label: 'низкая',  pixelRatio: 1,   minPixelRatio: 0.75, shadows: false, shadowSize: 1024, shadowSoft: false, shadowEvery: 4, maxShadowEvery: 4, density: 0.5 },
+  high:   { label: 'высокая', pixelRatio: 2,   minPixelRatio: 1,    shadows: true,  shadowSize: 2048, shadowSoft: true,  shadowEvery: 2, maxShadowEvery: 3, density: 1, budget: 3.0e6 },
+  medium: { label: 'средняя', pixelRatio: 1.5, minPixelRatio: 1,    shadows: true,  shadowSize: 1024, shadowSoft: false, shadowEvery: 2, maxShadowEvery: 3, density: 0.5, budget: 1.8e6 },
+  low:    { label: 'низкая',  pixelRatio: 1,   minPixelRatio: 0.75, shadows: false, shadowSize: 1024, shadowSoft: false, shadowEvery: 4, maxShadowEvery: 4, density: 0.5, budget: 1.1e6 },
 };
 export const defaultLevel = () => (isTouch ? 'medium' : 'high');
 let level = defaultLevel();
@@ -49,7 +49,13 @@ export function setQuality(l) {
 /** Подключить к рендереру (и солнцу с тенью). Ставит pixelRatio, тип и размер карты теней. */
 export function initQuality(renderer, sun) { R = renderer; SUN = sun; apply(false); return getQuality(); }
 
-function capPR(p) { return Math.min(DPR, p); }
+// бюджет пикселей: на больших экранах с высокой плотностью не рисуем 4–5 млн точек — FXAA и MSAA
+// сглаживают, а глаз разницы между 3 и 5 млн почти не видит (видеокарта — видит)
+export function budgetPR(level0 = level) {
+  const b = (PRESETS[level0] || PRESETS.high).budget || 3e6, px = Math.max(1, (typeof innerWidth === 'number' ? innerWidth * innerHeight : 1e6));
+  return Math.max(0.5, Math.sqrt(b / px));
+}
+function capPR(p) { return Math.min(DPR, p, budgetPR()); }
 function apply(runtime) {
   if (!R) return;
   const q = PRESETS[level];

@@ -477,6 +477,46 @@ function rotBoneW(b, axis, ang) {
   _M3.multiplyMatrices(_M2, b.matrixWorld); _M3.premultiply(_M1);
   _M3.decompose(_pp, b.quaternion, _ss); b.updateMatrixWorld(true);
 }
+// кончик голени в её локальных осях — по позе привязки (где копыто стоит ровно на конце ноги)
+const LEGS = ['FrontL', 'FrontR', 'BackL', 'BackR'];
+const _la = V(), _lb = V(), _lc = V(), _lt = V(), _ln = V(), _lq = new THREE.Quaternion();
+function legRest(an) {
+  const src = an.a.src; if (src.userData.legTips !== undefined) return src.userData.legTips;
+  let sk = null; an.a.obj.traverse(o => { if (!sk && o.isSkinnedMesh) sk = o.skeleton; });
+  const tips = {};
+  if (sk) for (const L of LEGS) {
+    const side = L.slice(-1), part = L.slice(0, -1);
+    const iLow = sk.bones.findIndex(b => b.name === part + 'LowLeg' + side), iFoot = sk.bones.findIndex(b => b.name === part + 'Foot' + side);
+    if (iLow < 0 || iFoot < 0) continue;
+    const lowBind = new THREE.Matrix4().copy(sk.boneInverses[iLow]).invert(), footBind = new THREE.Matrix4().copy(sk.boneInverses[iFoot]).invert();
+    const fp = V().setFromMatrixPosition(footBind);
+    tips[L] = fp.applyMatrix4(sk.boneInverses[iLow]);   // в осях голени
+    void lowBind;
+  }
+  return (src.userData.legTips = Object.keys(tips).length ? tips : null);
+}
+function legIK(an) {
+  const tips = legRest(an); if (!tips) return;
+  for (const L in tips) {
+    const side = L.slice(-1), part = L.slice(0, -1);
+    const up = bone(an, part + 'UpLeg' + side), low = bone(an, part + 'LowLeg' + side), foot = an.a.obj.getObjectByName(part + 'Foot' + side);
+    if (!up || !low || !foot) continue;
+    _la.setFromMatrixPosition(up.matrixWorld); _lb.setFromMatrixPosition(low.matrixWorld);
+    _lc.copy(tips[L]).applyMatrix4(low.matrixWorld); _lt.setFromMatrixPosition(foot.matrixWorld);
+    const l1 = _la.distanceTo(_lb), l2 = _lb.distanceTo(_lc); if (l1 < 1e-5 || l2 < 1e-5) continue;
+    const d = clamp(_la.distanceTo(_lt), Math.abs(l1 - l2) + 1e-4, (l1 + l2) * 0.999);
+    // 1) колено: угол так, чтобы от бедра до кончика было ровно d
+    const ba = V().subVectors(_la, _lb).normalize(), bc = V().subVectors(_lc, _lb).normalize();
+    const cur = Math.acos(clamp(ba.dot(bc), -1, 1)), want = Math.acos(clamp((l1 * l1 + l2 * l2 - d * d) / (2 * l1 * l2), -1, 1));
+    _ln.crossVectors(ba, bc); if (_ln.lengthSq() < 1e-10) _ln.set(1, 0, 0).transformDirection(an.a.g.matrixWorld); _ln.normalize();
+    rotBoneW(low, _ln, want - cur);
+    // 2) бедро: довернуть всю ногу, чтобы кончик смотрел на копыто
+    _lc.copy(tips[L]).applyMatrix4(low.matrixWorld);
+    const ac = V().subVectors(_lc, _la).normalize(), at = V().subVectors(_lt, _la).normalize();
+    const ang = Math.acos(clamp(ac.dot(at), -1, 1));
+    if (ang > 1e-4) { _ln.crossVectors(ac, at).normalize(); rotBoneW(up, _ln, ang); }
+  }
+}
 export const TUNE = { graze: { cow: 1.6, sheep: 1.3, pig: 0.9, horse: 1.6 }, parts: [0.35, 0.45, 0.2] };
 const ANIM_LOOK = { cow: 1, sheep: 1, pig: 0.8, horse: 1 };
 export function animalPost(an, dt, walking) {
@@ -486,6 +526,9 @@ export function animalPost(an, dt, walking) {
   const neck = bone(an, 'Neck'), head = bone(an, 'Head'), shoulders = bone(an, 'Shoulders'), tails = [1, 2, 3, 4].map(i => bone(an, 'Tail' + i));
   g.updateMatrixWorld(true);
   const ry = g.rotation.y, F = V(Math.sin(ry), 0, Math.cos(ry)), pitchAx = V().crossVectors(_up, F).normalize();
+  // --- ноги: двухзвенный IK до кости-копыта (в исходной анимации копыта ведут «цели», а голени до них
+  //     не дотягиваются — без этого копыта растягиваются в длинные полосы) ---
+  legIK(an);
   // --- что делаем ---
   x.pet = Math.max(0, x.pet - dt); x.eat = Math.max(0, x.eat - dt); x.wag = Math.max(0, (x.wag || 0) - dt);
   if (!walking) { x.grazeT -= dt; if (x.grazeT <= 0) { x.graze = x.graze ? 0 : 1; x.grazeT = x.graze ? rand(4, 8) : rand(8, 18); } }
@@ -719,8 +762,11 @@ SCRIPTS.water = (act, opts, r) => {
       const gR = can.position.clone();
       const hd = V(0, 0, 1).transformDirection(can.matrixWorld);
       grip(r, 'R', gR, hd, r.W(0.6, 0.4, -0.2), w * clamp(t / 0.15, 0, 1), 1);
-      const body = can.localToWorld(V(-0.11, -0.2, 0.0));
-      r.ik('L', body, r.W(-0.6, 0.3, -0.2), w * 0.85 * clamp((t - 0.2) / 0.3, 0, 1) * (1 - clamp((t - T.pourEnd) / 0.3, 0, 1)));
+      // левая — ладонью под донышко, пальцы вдоль лейки к носику (а не кулаком в бок корпуса)
+      const wL = w * 0.85 * clamp((t - 0.2) / 0.3, 0, 1) * (1 - clamp((t - T.pourEnd) / 0.3, 0, 1));
+      const under = can.localToWorld(V(-0.03, -0.33, -0.07));
+      r.ik('L', under, r.W(-0.6, 0.3, -0.2), wL);
+      r.hand('L', V(0, 0, 1).transformDirection(can.matrixWorld), V(1, 0, 0).transformDirection(can.matrixWorld), wL * 0.9);
       r.look(V(ws.x, ws.y + 0.1, ws.z), w * 0.8);
     },
     stop() { can.removeFromParent(); pour = false; },
@@ -1184,7 +1230,7 @@ function blanket(dt, r, PL) {
   const hip = r.pos('Body', V()), head = r.pos('Head', V());
   const ax = V(head.x - hip.x, 0, head.z - hip.z); if (ax.lengthSq() < 1e-6) ax.set(Math.sin(r.yaw), 0, Math.cos(r.yaw)); ax.normalize();
   const top = V().copy(hip).addScaledVector(ax, 0.3);
-  BL.position.set(top.x, hip.y + 0.07, top.z);
+  BL.position.set(top.x, hip.y + 0.01, top.z);
   BL.rotation.set(0, Math.atan2(ax.x, ax.z), 0);
   BL.scale.set(1, 1, Math.max(0.01, EASE.out(blK) * 1.15));
 }

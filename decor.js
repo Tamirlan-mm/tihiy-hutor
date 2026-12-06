@@ -184,7 +184,9 @@ export function buildDecor(ctx) {
   }
 
   /* ---------- указатель на развилке ---------- */
-  buildSignpost(scene, -1.3, -0.75, [['Лавка', -0.45, 1.3], ['Колодец', 2.2, 1.58], ['Костёр', 1.25, 1.86], ['Загон', -0.1, 2.14]]);
+  // стрелки — по направлению на сами места (угол платы: atan2(-dz, dx))
+  { const SX = -1.3, SZ = -0.75, ang = (x, z) => Math.atan2(-(z - SZ), x - SX);
+    buildSignpost(scene, SX, SZ, [['Лавка', ang(6, 4.8), 1.3], ['Колодец', ang(-2.5, -9.5), 1.58], ['Костёр', ang(-3, 6.5), 1.86], ['Загон', ang(15.5, -8), 2.14]]); }
   col(-1.3, -0.75, 0.15);
 
   /* ---------- фонари вдоль главной тропы ---------- */
@@ -285,7 +287,8 @@ function buildSignpost(scene, x, z, boards) {
     const face = new THREE.MeshStandardMaterial({ map: t, roughness: 1 });
     const shape = new THREE.Shape(); shape.moveTo(0, -0.13); shape.lineTo(0.95, -0.13); shape.lineTo(1.13, 0); shape.lineTo(0.95, 0.13); shape.lineTo(0, 0.13); shape.closePath();
     const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.04, bevelEnabled: false });
-    { const p = geo.attributes.position, uv = geo.attributes.uv; for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / 1.13, (p.getY(i) + 0.13) / 0.26); }
+    // лицевая сторона (z = глубина) читается как есть, обратная (z = 0) — тоже слева направо, а не зеркально
+    { const p = geo.attributes.position, uv = geo.attributes.uv; for (let i = 0; i < p.count; i++) { const u = p.getX(i) / 1.13; uv.setXY(i, p.getZ(i) < 0.02 ? 1 - u : u, (p.getY(i) + 0.13) / 0.26); } }
     const b = new THREE.Mesh(geo, [face, wood]); b.position.set(0, y, -0.02); b.rotation.y = ang; b.castShadow = true;
     const arm = new THREE.Group(); arm.add(b); arm.position.x = 0; g.add(arm);
   }

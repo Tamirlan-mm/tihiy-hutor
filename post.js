@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { budgetPR } from './quality.js';
 import { FullScreenQuad } from './lib/addons/postprocessing/Pass.js';
 
 /* =================================================================
@@ -139,7 +140,7 @@ export function initPost({ renderer, scene, camera, isTouch }) {
   function applyQuality() {
     cfg = LEVELS[quality];
     const cap = isTouch ? Math.min(cfg.pr, 1.5) : cfg.pr;
-    renderer.setPixelRatio(Math.min(devicePixelRatio, cap));
+    renderer.setPixelRatio(Math.min(devicePixelRatio, cap, budgetPR(quality)));
     renderer.setSize(innerWidth, innerHeight, false);
     fin.defines = { FXAA: '' }; if (cfg.bloom) fin.defines.BLOOM = '';
     fin.needsUpdate = true;

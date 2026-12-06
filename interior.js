@@ -221,7 +221,8 @@ export function initInterior(G) {
       }
       const mesh = new THREE.Mesh(worldUV(mergeGeometries(geos), 1.8), logMat); mesh.castShadow = mesh.receiveShadow = true; mesh.userData.mat = logMat; room.add(mesh);
       // верхний брус
-      const beam = d.axis === 'x' ? box(d.len, 0.16, TH + 0.08, 0, H - 0.08, d.pos, beamMat) : box(TH + 0.08, 0.16, d.len, d.pos, H - 0.08, 0, beamMat);
+      // верх бруса чуть выше стены (и у поперечных — на волос ниже продольных): иначе грани совпадают и мерцают
+      const beam = d.axis === 'x' ? box(d.len, 0.16, TH + 0.08, 0, H - 0.068, d.pos, beamMat) : box(TH + 0.08, 0.16, d.len, d.pos, H - 0.074, 0, beamMat);
       // низкая полоса, которая остаётся, когда стена срезана
       const lg = []; for (const [a0, a1] of wallRects(d.len, holes.filter(h => h.door)).filter(r => r[2] === 0)) { const l = a1 - a0, c = (a0 + a1) / 2; lg.push(d.axis === 'x' ? new THREE.BoxGeometry(l, 0.34, TH).translate(c, 0.17, d.pos) : new THREE.BoxGeometry(TH, 0.34, l).translate(d.pos, 0.17, c)); }
       const low = new THREE.Mesh(worldUV(mergeGeometries(lg), 1.8), logMat); low.visible = false; low.receiveShadow = true; room.add(low);
@@ -338,7 +339,7 @@ export function initInterior(G) {
     I('in_door', 1.8, hd - 0.75, 1.0, () => 'Выйти на улицу', () => true, () => exit());
     I('in_bed', BD.x - 0.5, BD.z + 1.2, 1.0, () => S().min >= 18 * 60 ? 'Лечь спать' : 'Вздремнуть пару часов', () => true, () => bedAct());
     I('in_stove', ST.x + 1.05, ST.z + 0.15, 0.9, () => 'Печь: готовить', () => true, () => openCook(),
-      { spot: () => { const p = L(ST.x + 1.05, ST.z + 0.15), q = L(ST.x + 0.82, ST.z + 0.42); return { x: p.x, z: p.z, fx: q.x, fz: q.z }; } });   // стоим у печи лицом к котелку
+      { spot: () => { const p = L(ST.x + 1.2, ST.z - 0.1), q = L(ST.x + 0.86, ST.z + 0.25); return { x: p.x, z: p.z, fx: q.x, fz: q.z }; } });   // стоим у печи лицом к котелку
     I('in_table', TB.x, TB.z + 1.05, 1.1, () => tableLabel(), () => tableOk(), () => tableAct());
     I('in_chest', BD.x - 1.75, -hd + 1.25, 0.8, () => 'Сундук: дневник и письма', () => true, () => openDiary());
     I('in_fire', FP.x, FP.z + 1.15, 1.0, () => S().house.fire ? 'Погреться у камина' : (S().prod.wood > 0 ? 'Разжечь камин (1 полено)' : 'Нужны дрова для камина'),
@@ -383,12 +384,11 @@ export function initInterior(G) {
     const glowM = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false });
     const glow = new THREE.Mesh(new THREE.CircleGeometry(0.22, 16), glowM); glow.rotation.y = Math.PI / 2; glow.position.set(0.004, 0.72, 0); mouth.add(glow);
     parts.stoveGlow = glowM;
-    box(0.3, 0.06, 0.86, 0.8, 0.55, 0.25, shade, g);        // шесток
+    box(0.44, 0.06, 0.9, 0.88, 0.55, 0.25, shade, g);       // шесток — шире, посуда стоит на нём целиком
     // подпечье с поленьями
     const nich = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.28), dark); nich.rotation.y = Math.PI / 2; nich.position.set(0.667, 0.3, -0.45); g.add(nich);
-    // чугунок и сковородка на шестке
-    parts.stovePot = put('I_Pot_1', { h: 0.2, x: 0.82, z: 0.42, y: 0.58, r: 0.3 }, g);
-    put('I_FryingPan', { h: 0.06, x: 0.82, z: 0.0, y: 0.58, r: 1.2 }, g);
+    // чугунок на шестке, перед устьем
+    parts.stovePot = put('I_Pot_1', { h: 0.2, x: 0.86, z: 0.25, y: 0.58, r: 0.3 }, g);
     // свет — прямо в комнате: скрытый вместе с печью источник сменил бы число ламп и пересобрал шейдеры
     parts.stoveLight = new THREE.PointLight(0xff7a2a, 0, 4.5, 1.5); parts.stoveLight.position.set(ST.x + 1.2, 0.8, ST.z + 0.25); room.add(parts.stoveLight);
     // печь прячется вместе с западной или северной стеной, чтобы не заслоняла комнату
@@ -403,8 +403,8 @@ export function initInterior(G) {
     const wall = k => walls.find(w => w.k === k);
     for (const w of walls) for (const o of [...w.deco.children]) if (o.userData.decor) w.deco.remove(o);
     const wallPut = (k, name, opt) => { const o = put(name, opt, wall(k).deco); o.userData.decor = 1; return o; };
-    if (has('rug')) put('I_Carpet_Round', { s: 0.62, x: FP.x, z: FP.z + 1.45, shadow: false }, decorG).traverse(m => { if (m.isMesh) m.castShadow = false; });
-    if (has('runner')) put('I_Carpet_1', { s: 0.42, x: BD.x - 0.1, z: BD.z + 1.35, r: Math.PI / 2, shadow: false }, decorG).traverse(m => { if (m.isMesh) m.castShadow = false; });
+    if (has('rug')) put('I_Carpet_Round', { s: 0.62, x: FP.x, y: 0.006, z: FP.z + 1.45, shadow: false }, decorG).traverse(m => { if (m.isMesh) m.castShadow = false; });
+    if (has('runner')) put('I_Carpet_1', { s: 0.42, x: BD.x - 0.1, y: 0.008, z: BD.z + 1.35, r: Math.PI / 2, shadow: false }, decorG).traverse(m => { if (m.isMesh) m.castShadow = false; });
     if (has('plant')) { put('I_Houseplant_1', { h: 0.85, x: hw - 0.5, z: hd - 0.5, r: 1 }, decorG); decorCols.push({ x: hw - 0.5, z: hd - 0.5, r: 0.4 }); }
     if (has('vases')) { put('I_Vase_2', { h: 0.42, x: FP.x + 1.4, z: -hd + 0.3 }, decorG); put('I_Vase_4', { h: 0.36, x: FP.x + 1.75, z: -hd + 0.5, r: 1 }, decorG); decorCols.push({ x: FP.x + 1.55, z: -hd + 0.4, r: 0.35 }); }
     if (has('apples')) { put('I_Barrel_Apples', { h: 0.8, x: -hw + 0.45, z: 0.4 }, decorG); decorCols.push({ x: -hw + 0.45, z: 0.4, r: 0.38 }); }
@@ -476,7 +476,7 @@ export function initInterior(G) {
 
   /* ---------------- действия ---------------- */
   // кровать для героя: середина матраса, высота, куда смотрит голова (изголовье у стены, +x), где встать утром
-  const bedSpot = () => { const c = L(parts.BD.x - 0.05, parts.BD.z), w = wakeSpot(); return { x: c.x, z: c.z, y: 0.47, rot: Math.PI / 2, standAt: { x: w.x, z: w.z } }; };
+  const bedSpot = () => { const c = L(parts.BD.x - 0.05, parts.BD.z), w = wakeSpot(); return { x: c.x, z: c.z, y: 0.2, rot: Math.PI / 2, standAt: { x: w.x, z: w.z } }; };
   function bedAct() {
     // сначала лечь под одеяло, потом уже затемнение
     const lay = G.lieDown && parts.BD ? G.lieDown(bedSpot()) : 0;
