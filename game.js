@@ -12,6 +12,7 @@ import { initInterior } from './interior.js';
 import { initPost, QUALITY, QUALITY_NAME } from './post.js';
 import { stylize, lightWindows, updateStyle } from './style.js';
 import { initAmbient } from './ambient.js';
+import { buildMenuPath } from './menucam.js';
 
 /* =================================================================
    Тихий хутор — спокойная 3D-игра про домик и огород.
@@ -1245,7 +1246,7 @@ function updateMenuPreview(dt) {
   CH.updateCharacter(preview, dt);
 }
 // камера в меню: облёт хутора, а при создании героя — крупный план справа от карточки
-const mcPos = new THREE.Vector3(), mcLook = new THREE.Vector3(); let mcInit = false;
+const mcPos = new THREE.Vector3(), mcLook = new THREE.Vector3(); let mcInit = false, menuPath = null, menuT = 150 * 7 / 8;
 function menuCamera(dt) {
   const tp = _lookT, tl = new THREE.Vector3();
   if (menuView === 'new' && preview) {
@@ -1254,7 +1255,8 @@ function menuCamera(dt) {
     tp.set(PREVIEW_AT.x + fx * d, 1.25, PREVIEW_AT.z + fz * d);
     const side = wide ? 0.95 * Math.min(1.6, innerWidth / innerHeight) / 1.6 : 0;
     tl.set(PREVIEW_AT.x - rx * side, wide ? 0.85 : 0.35, PREVIEW_AT.z - rz * side);
-  } else { tp.set(Math.sin(menuAng) * 24 - 2, 9.5, Math.cos(menuAng) * 24 - 3); tl.set(1, 1.2, -3); }
+  } else if (menuPath) { menuT += dt; menuPath.at(menuT, tp, tl, innerWidth > 700 ? 0.1 : 0); }   // пролёт над хутором (menucam.js)
+  else { tp.set(Math.sin(menuAng) * 24 - 2, 9.5, Math.cos(menuAng) * 24 - 3); tl.set(1, 1.2, -3); }
   if (!mcInit) { mcPos.copy(tp); mcLook.copy(tl); mcInit = true; }
   const k = 1 - Math.exp(-dt * 3); mcPos.lerp(tp, k); mcLook.lerp(tl, k);
   camera.position.copy(mcPos); camera.lookAt(mcLook);
@@ -1381,6 +1383,8 @@ async function boot() {
   amb = initAmbient({ scene, camera, renderer, chimney: new THREE.Vector3(HOUSE.x - 0.48, 10.5, HOUSE.z - 2.92), pond: { x: 12, z: 10 } });
   post.onQuality(q => amb.setQuality(q));
   flies.visible = false;   // старые светлячки заменены светящимися из ambient.js
+  const inAmb = o => { for (let p = o; p; p = p.parent) if (p === amb.root) return true; return false; };
+  menuPath = buildMenuPath(scene, { skip: o => o.isSkinnedMesh || inAmb(o) });
   // в меню на фоне — хутор из последнего сохранения (или новый)
   const l = latestSlot(); if (l) { S = l.d; slot = l.n; }
   S.look = CH.normLook(S.look, S.who); await ensureProto(S.look.t);
@@ -1397,7 +1401,7 @@ boot().catch(e => { console.error(e); $('mContinue').style.display = ''; $('mCon
 
 // для отладки
 window.__hutor = { get S() { return S; }, get mode() { return mode; }, get slot() { return slot; }, camera, scene, renderer, get cam() { return { yaw: camYaw, pitch: camPitch, dist: camDist }; }, get target() { return currentTarget && currentTarget.id; }, act, tp(x, z) { P.g.position.set(x, 0, z); }, setMin(m) { S.min = m; }, inter, sleep, P: () => P,
-  CH, PAL, ENV, addAnimal(k) { const rec = { k, fed: false, ready: 0, petted: false }; S.animals.push(rec); spawnAnimal(rec, S.animals.length - 1); return animals[animals.length - 1]; },
+  CH, PAL, ENV, get amb() { return amb; }, get menuPath() { return menuPath; }, setMenuT(t) { menuT = t; mcInit = false; }, addAnimal(k) { const rec = { k, fed: false, ready: 0, petted: false }; S.animals.push(rec); spawnAnimal(rec, S.animals.length - 1); return animals[animals.length - 1]; },
   setCam(yaw, pitch, dist, fp) { if (fp != null) fpPitch = fp; if (yaw != null) camYaw = yaw; if (pitch != null) camPitch = pitch; if (dist != null) camDist = dist; }, setFirstPerson,
   step(n = 1, dt = 1 / 30) { stepDt = dt; try { for (let i = 0; i < n; i++) frameInner(); } finally { stepDt = null; } clk.getDelta(); },
   post, snap(q = 0.8) { post.render(0); return canvas.toDataURL('image/jpeg', q); } };

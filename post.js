@@ -94,7 +94,7 @@ export function initPost({ renderer, scene, camera, isTouch }) {
   const FU = {
     tDiffuse: { value: null }, tBloom: { value: null }, toneMappingExposure: { value: 1 }, uBloom: { value: 0.25 },
     uSat: { value: 1 }, uContrast: { value: 0.08 }, uLift: { value: new THREE.Vector3() }, uGain: { value: new THREE.Vector3(1, 1, 1) },
-    uVig: { value: 0.25 }, uGreen: { value: new THREE.Vector3(0.2, 0.025, 0.04) }, uVigCol: { value: new THREE.Vector3(0.32, 0.26, 0.3) }, uGrain: { value: 0 }, uTime: { value: 0 }, uRes: { value: new THREE.Vector2(1, 1) },
+    uVig: { value: 0.25 }, uGreen: { value: new THREE.Vector3(0.15, 0.022, 0.03) }, uVigCol: { value: new THREE.Vector3(0.32, 0.26, 0.3) }, uGrain: { value: 0 }, uTime: { value: 0 }, uRes: { value: new THREE.Vector2(1, 1) },
   };
   const fin = mk(FINAL, FU);
   const quad = new FullScreenQuad(pre);
@@ -150,7 +150,7 @@ export function initPost({ renderer, scene, camera, isTouch }) {
 
   /* --- цвет по времени суток: env = { dayF, golden, night, rain, inside } --- */
   const G = {
-    day:    { sat: 1.0,  con: 0.10, lift: [0.012, 0.012, 0.03],  gain: [1.035, 1.0, 0.955], vig: 0.22, bloom: 0.2, th: 1.25 },
+    day:    { sat: 1.04,  con: 0.10, lift: [0.012, 0.012, 0.03],  gain: [1.035, 1.0, 0.955], vig: 0.22, bloom: 0.2, th: 1.25 },
     golden: { sat: 1.07, con: 0.10, lift: [0.03, 0.012, 0.045],  gain: [1.08, 0.99, 0.88],   vig: 0.26, bloom: 0.3, th: 1.05 },
     night:  { sat: 0.9,  con: 0.05, lift: [0.012, 0.022, 0.05],  gain: [1.06, 0.99, 0.9],    vig: 0.32, bloom: 0.42, th: 0.7 },
     rain:   { sat: 0.82, con: 0.06, lift: [0.015, 0.02, 0.032],  gain: [0.99, 1.0, 1.02],    vig: 0.24, bloom: 0.22, th: 1.0 },

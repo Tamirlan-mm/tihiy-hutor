@@ -173,7 +173,7 @@ export function initAmbient(ctx) {
           gl_FragColor = vec4(uCol, smoothstep(.35, .85, n) * edge * uOp); }`,
     });
     const grp = new THREE.Group();
-    for (let i = 0; i < 3; i++) { const p = new THREE.Mesh(new THREE.PlaneGeometry(13 - i * 2, 13 - i * 2), mat); p.rotation.x = -Math.PI / 2; p.rotation.z = i; p.position.set(c.x + i * 0.4, 0.18 + i * 0.22, c.z - i * 0.3); p.renderOrder = 3; grp.add(p); }
+    for (let i = 0; i < 3; i++) { const p = new THREE.Mesh(new THREE.PlaneGeometry(11 - i * 1.5, 11 - i * 1.5), mat); p.rotation.x = -Math.PI / 2; p.rotation.z = i; p.position.set(c.x + i * 0.4, 0.18 + i * 0.22, c.z - i * 0.3); p.renderOrder = 3; grp.add(p); }
     root.add(grp);
     return { grp, u };
   }
@@ -337,8 +337,8 @@ export function initAmbient(ctx) {
     }
     // пар над прудом: на рассвете, немного после дождя и ночью
     if (B.mist) {
-      const op = (smooth(4.5, 6, h) * (1 - smooth(8, 9.8, h)) * 0.55 + (env.night || 0) * 0.15 + rain * 0.2);
-      B.mist.grp.visible = op > 0.01; B.mist.u.uOp.value = op; B.mist.u.uCol.value.copy(env.hor).lerp(WHITE, 0.45).multiplyScalar(0.5 + day * 0.5);
+      const op = (smooth(4.5, 6, h) * (1 - smooth(8, 9.8, h)) * 0.3 + (env.night || 0) * 0.1 + rain * 0.12);
+      B.mist.grp.visible = op > 0.01; B.mist.u.uOp.value = op; B.mist.u.uCol.value.copy(env.hor).lerp(WHITE, 0.3).multiplyScalar(0.35 + day * 0.4);
     }
     // круги от капель
     B.splash.m.visible = rain > 0; if (rain > 0) { B.splash.u.uOp.value = 0.22; B.splash.u.uC.value.copy(focus); B.splash.u.uCol.value.copy(env.hor).lerp(WHITE, 0.5).multiplyScalar(0.55 + day * 0.45); }
