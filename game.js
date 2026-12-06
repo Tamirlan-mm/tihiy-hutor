@@ -499,14 +499,13 @@ function updateAnimals(dt, gdt) {
     if (rec.fed === true && rec.ready > 0) rec.ready -= gdt;
     const g = a.g; const canWalk = !!a.acts.WalkSlow;
     an.wait -= dt;
-    if (an.hold > 0) {   // с животным что-то делают: стоит и смотрит на хозяина
+    if (an.hold > 0) {   // с животным что-то делают: стоит спокойно, никуда не уходит
       an.hold -= dt; play(a, 'Idle'); an.tx = g.position.x; an.tz = g.position.z;
-      if (P) { const want = Math.atan2(P.g.position.x - g.position.x, P.g.position.z - g.position.z); g.rotation.y += Math.atan2(Math.sin(want - g.rotation.y), Math.cos(want - g.rotation.y)) * Math.min(1, dt * 2); }
       continue;
     }
     const dx = an.tx - g.position.x, dz = an.tz - g.position.z, dist = Math.hypot(dx, dz);
     if (dist > 0.15 && canWalk) {
-      play(a, 'WalkSlow'); a.acts.WalkSlow.timeScale = a.acts.WalkSlow.getClip().userData.speedK || 1; const sp = 0.55 * dt; g.position.x += dx / dist * sp; g.position.z += dz / dist * sp;
+      play(a, 'WalkSlow'); a.acts.WalkSlow.timeScale = (a.acts.WalkSlow.getClip().userData || {}).speedK || 1; const sp = 0.55 * dt; g.position.x += dx / dist * sp; g.position.z += dz / dist * sp;
       const want = Math.atan2(dx, dz); g.rotation.y += Math.atan2(Math.sin(want - g.rotation.y), Math.cos(want - g.rotation.y)) * Math.min(1, dt * 3);
     } else {
       play(a, 'Idle');
@@ -543,7 +542,7 @@ function actionKind(anim, t) {
 }
 // куда встать и куда смотреть, чтобы работать у края вещи, а не стоять на ней.
 // Другие модули могут задать у точки взаимодействия: spot(px,pz) -> {x,z,fx,fz}, или face:{x,z} + stand (радиус)
-function standSpot(t) {
+function standSpot(t, kind) {
   const px = P.g.position.x, pz = P.g.position.z;
   if (t.spot) return t.spot(px, pz);
   if (t.bed !== undefined) {
@@ -553,7 +552,10 @@ function standSpot(t) {
   }
   if (t.animal) {   // по эллипсу вокруг животного: сбоку ближе, спереди и сзади дальше
     const an = t.animal, g = an.a.g, ry = g.rotation.y, dx = px - g.position.x, dz = pz - g.position.z;
-    const lx = dx * Math.cos(ry) - dz * Math.sin(ry), lz = dx * Math.sin(ry) + dz * Math.cos(ry), l = Math.hypot(lx, lz) || 1;
+    let lx = dx * Math.cos(ry) - dz * Math.sin(ry), lz = dx * Math.sin(ry) + dz * Math.cos(ry);
+    if (kind === 'feed') { lx = Math.sign(lx || 1) * 0.45; lz = 1; }            // кормим у морды
+    else if (kind === 'milk' || kind === 'collect') { lx = Math.sign(lx || 1); lz = Math.sign(lz || 1) * 0.12; }   // доим сбоку, у вымени
+    const l = Math.hypot(lx, lz) || 1;
     const a = an.hw + 0.38, b = an.hl + 0.3, ux = lx / l, uz = lz / l, r = 1 / Math.sqrt((ux / a) ** 2 + (uz / b) ** 2);
     const wx = ux * Math.cos(ry) + uz * Math.sin(ry), wz = -ux * Math.sin(ry) + uz * Math.cos(ry);
     const s = { x: g.position.x + wx * r, z: g.position.z + wz * r }; collide(s);
@@ -570,7 +572,7 @@ function doAction(anim, dur, fn) {
   if (busy > 0 || P.approach || sitting || CH.playerMode() === 'lie') return;
   const t = currentTarget, kind = actionKind(anim, t);
   if (t && t.animal) t.animal.hold = 6;
-  const sp = t ? standSpot(t) : null;
+  const sp = t ? standSpot(t, kind) : null;
   const go = () => startAction(kind, dur, fn, t, sp);
   if (sp && Math.hypot(sp.x - P.g.position.x, sp.z - P.g.position.z) > 0.08) P.approach = { x: sp.x, z: sp.z, t: 0, then: go };
   else go();
