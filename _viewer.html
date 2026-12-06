@@ -1,0 +1,33 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{margin:0;background:#9bb;overflow:hidden}canvas{display:block}#l{position:fixed;left:6px;top:4px;font:14px sans-serif;color:#123}</style>
+<script type="importmap">{"imports":{"three":"./lib/three.module.min.js"}}</script></head><body><div id="l"></div>
+<script type="module">
+import * as THREE from 'three';
+import * as C from './character.js';
+window.THREE = THREE; window.C = C;
+const r = new THREE.WebGLRenderer({ antialias: true }); r.setSize(innerWidth, innerHeight); document.body.appendChild(r.domElement);
+r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.shadowMap.enabled = true;
+const sc = new THREE.Scene(); sc.background = new THREE.Color('#a9c6d6');
+sc.add(new THREE.HemisphereLight(0xcfe6ff, 0x5b6b3a, 1.2)); const d = new THREE.DirectionalLight(0xfff0d8, 2.2); d.position.set(3, 6, 4); d.castShadow = true; sc.add(d);
+const gnd = new THREE.Mesh(new THREE.PlaneGeometry(20, 20), new THREE.MeshStandardMaterial({ color: '#7a9a55', transparent: true, opacity: 0.85 })); gnd.rotation.x = -Math.PI / 2; gnd.receiveShadow = true; sc.add(gnd);
+sc.add(new THREE.GridHelper(20, 40, 0x334422, 0x556644));
+const cam = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.05, 100);
+window.V = { sc, cam, r, insts: [], camT: new THREE.Vector3(0, 0.8, 0), camD: 4, camYaw: 0.5, camPitch: 0.15, paused: false };
+window.setCam = (yaw, pitch, dist, ty) => { Object.assign(V, { camYaw: yaw, camPitch: pitch, camD: dist }); if (ty != null) V.camT.y = ty; };
+window.spawn = async (id, x = 0, look) => { await C.loadAnimLib(); const p = await C.loadTemplate(id); const i = C.createCharacter(p, C.normLook(look || { t: id })); i.g.position.x = x; sc.add(i.g); V.insts.push(i); return i; };
+window.playAll = (name, opts) => V.insts.forEach(i => C.play(i, name, opts));
+window.seek = (t) => { V.insts.forEach(i => { for (const n in i.acts) { i.acts[n].time = t; } C.updateCharacter(i, 0); }); };
+window.clear = () => { V.insts.forEach(i => C.disposeCharacter(i)); V.insts = []; };
+window.sheet = async (names, frac = 0.5, id = 'spiky', gap = 1.3, opts = {}) => {
+  clear(); V.paused = true;
+  for (let k = 0; k < names.length; k++) { const i = await spawn(id, (k - (names.length - 1) / 2) * gap); const a = C.play(i, names[k], { fade: 0 }); a.time = a.getClip().duration * frac; C.updateCharacter(i, 0); if (opts.ry != null) i.g.rotation.y = opts.ry; }
+  const lbl = document.getElementById('l'); lbl.textContent = names.join(' | ') + ' @' + frac;
+};
+const clk = new THREE.Clock();
+function loop() {
+  const dt = Math.min(0.05, clk.getDelta());
+  if (!V.paused) for (const i of V.insts) C.updateCharacter(i, dt);
+  cam.position.set(V.camT.x + Math.sin(V.camYaw) * Math.cos(V.camPitch) * V.camD, V.camT.y + Math.sin(V.camPitch) * V.camD, V.camT.z + Math.cos(V.camYaw) * Math.cos(V.camPitch) * V.camD); cam.lookAt(V.camT);
+  r.render(sc, cam); requestAnimationFrame(loop);
+}
+loop(); window.ready = true;
+</script></body></html>

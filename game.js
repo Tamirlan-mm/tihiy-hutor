@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from './lib/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from './lib/addons/utils/SkeletonUtils.js';
 import { FBXLoader } from './lib/addons/loaders/FBXLoader.js';
+import * as CH from './character.js';
 
 /* =================================================================
    Тихий хутор — спокойная 3D-игра про домик и огород.
@@ -41,7 +42,7 @@ const DAY_START = 6 * 60, MIN_PER_SEC = 2;   // 1 секунда = 2 игров�
 
 const KEY = 'tihiy-hutor-v1';
 const fresh = () => ({
-  v: 1, day: 1, min: DAY_START, coins: 25, who: 'farmer',
+  v: 1, day: 1, min: DAY_START, coins: 25, who: 'farmer', look: null,
   seeds: { carrot: 6, wheat: 4 }, crops: {}, prod: { wood: 0 }, feed: 2,
   water: 0, canCap: 8, beds: 6,
   bed: Array.from({ length: MAX_BEDS }, () => ({ c: null, st: 0, w: false, t: 0 })),
@@ -190,8 +191,10 @@ function makeAnimated(key, h) {
   const mixer = new THREE.AnimationMixer(obj); const acts = {};
   for (const clip of src.animations) acts[clip.name.split('|').pop()] = mixer.clipAction(clip);
   scene.add(g);
-  return { g, mixer, acts, cur: null };
+  return { g, obj, src, mixer, acts, cur: null };
 }
+// нижняя точка модели по текущей смеси клипов — точно на землю (а не по рамке позы покоя)
+function groundAnimated(a) { const y = CH.mixGround(a.acts, a.src); if (y !== null) a.obj.position.y = -y; }
 function play(a, name, fade = 0.25, once = false) {
   const n = a.acts[name]; if (!n || a.cur === n) return;
   n.reset(); n.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat); n.clampWhenFinished = once; n.fadeIn(fade).play();
@@ -443,7 +446,8 @@ function spawnAnimal(rec, idx) {
   const x = PEN.x + rand(-PEN.hw + 1.2, PEN.hw - 1.2), z = PEN.z + rand(-PEN.hd + 1.2, PEN.hd - 1.2);
   a.g.position.set(x, 0, z); a.g.rotation.y = Math.random() * 6.28;
   play(a, 'Idle'); a.mixer.update(Math.random() * 5);
-  const an = { rec, a, tx: x, tz: z, wait: rand(2, 6), idx, heart: 0 };
+  const bs = A[rec.k].userData.box.getSize(new THREE.Vector3()).multiplyScalar(a.g.scale.x);
+  const an = { rec, a, tx: x, tz: z, wait: rand(2, 6), idx, heart: 0, hold: 0, hw: bs.x / 2, hl: bs.z / 2 };
   animals.push(an);
   inter.push({ id: 'an' + idx, animal: an, get x() { return an.a.g.position.x; }, get z() { return an.a.g.position.z; }, r: def.h > 1.2 ? 1.8 : 1.4,
     label: () => animalLabel(an), ok: () => animalOk(an), act: () => animalAct(an) });
@@ -469,10 +473,15 @@ function animalAct(an) {
 }
 function updateAnimals(dt, gdt) {
   for (const an of animals) {
-    const { a, rec } = an; a.mixer.update(dt);
+    const { a, rec } = an; a.mixer.update(dt); groundAnimated(a);
     if (rec.fed === true && rec.ready > 0) rec.ready -= gdt;
     const g = a.g; const canWalk = !!a.acts.WalkSlow;
     an.wait -= dt;
+    if (an.hold > 0) {   // с животным что-то делают: стоит и смотрит на хозяина
+      an.hold -= dt; play(a, 'Idle'); an.tx = g.position.x; an.tz = g.position.z;
+      if (P) { const want = Math.atan2(P.g.position.x - g.position.x, P.g.position.z - g.position.z); g.rotation.y += Math.atan2(Math.sin(want - g.rotation.y), Math.cos(want - g.rotation.y)) * Math.min(1, dt * 2); }
+      continue;
+    }
     const dx = an.tx - g.position.x, dz = an.tz - g.position.z, dist = Math.hypot(dx, dz);
     if (dist > 0.15 && canWalk) {
       play(a, 'WalkSlow'); const sp = 0.55 * dt; g.position.x += dx / dist * sp; g.position.z += dz / dist * sp;
@@ -489,23 +498,122 @@ function updateAnimals(dt, gdt) {
 }
 
 /* ---------------- игрок ---------------- */
-let P = null;          // {a, g}
+let P = null;          // {a: персонаж из character.js, g}
 const input = { x: 0, z: 0 };
 const keys = new Set();
-let busy = 0, busyFn = null, sitting = false, camYaw = 0.6, camDist = 10.5, camPitch = 0.5;
+let busy = 0, busyFn = null, sitting = false, camYaw = 0.6, camDist = 10.5, camPitch = 0.5, firstPerson = false, fpPitch = -0.15;
+const PROTO = {};      // загруженные шаблоны персонажей
+async function ensureProto(id) { return PROTO[id] || (PROTO[id] = await CH.loadTemplate(id)); }
 function makePlayer() {
-  const a = makeAnimated(S.who === 'farmer2' ? 'farmer2' : 'farmer', 1.75);
-  a.g.position.set(HOUSE.x + 1, 0, HOUSE.z + 4.6); a.g.rotation.y = 0.3; play(a, 'Idle');
-  P = { a, g: a.g, vel: 0 };
+  S.look = CH.normLook(S.look, S.who); S.who = CH.templateOf(S.look.t).sex === 'm' ? 'farmer2' : 'farmer';
+  const a = CH.createCharacter(PROTO[S.look.t], S.look); scene.add(a.g);
+  a.g.position.set(HOUSE.x + 1, 0, HOUSE.z + 4.6); a.g.rotation.y = 0.3;
+  CH.setPlayer(a);
+  P = { a, g: a.g, vel: 0, approach: null };
+}
+// что делаем: по старому имени клипа и по цели (грядка, животное, колодец…)
+function actionKind(anim, t) {
+  if (CH.ACTIONS[anim] && !CH.ACTIONS[anim].special) return anim;
+  if (t && t.bed !== undefined) { const b = S.bed[t.bed]; return !b.c ? 'plant' : b.st >= 3 ? 'harvest' : 'water'; }
+  if (t && t.animal) { const r = t.animal.rec, d = ANIMALS[r.k]; if (anim === 'Idle' || !d.product) return 'pet'; if (!r.fed) return 'feed'; return r.k === 'cow' ? 'milk' : 'collect'; }
+  if (t && t.id === 'well') return 'fill';
+  return CH.kindFromOld(anim);
+}
+// куда встать и куда смотреть, чтобы работать у края вещи, а не стоять на ней.
+// Другие модули могут задать у точки взаимодействия: spot(px,pz) -> {x,z,fx,fz}, или face:{x,z} + stand (радиус)
+function standSpot(t) {
+  const px = P.g.position.x, pz = P.g.position.z;
+  if (t.spot) return t.spot(px, pz);
+  if (t.bed !== undefined) {
+    const c = bedPos(t.bed), h = 0.725, m = 0.32, dx = px - c.x, dz = pz - c.z;
+    if (Math.abs(dx) > Math.abs(dz)) return { x: c.x + Math.sign(dx || 1) * (h + m), z: c.z + clamp(dz, -h * 0.5, h * 0.5), fx: c.x, fz: c.z };
+    return { x: c.x + clamp(dx, -h * 0.5, h * 0.5), z: c.z + Math.sign(dz || 1) * (h + m), fx: c.x, fz: c.z };
+  }
+  if (t.animal) {   // по эллипсу вокруг животного: сбоку ближе, спереди и сзади дальше
+    const an = t.animal, g = an.a.g, ry = g.rotation.y, dx = px - g.position.x, dz = pz - g.position.z;
+    const lx = dx * Math.cos(ry) - dz * Math.sin(ry), lz = dx * Math.sin(ry) + dz * Math.cos(ry), l = Math.hypot(lx, lz) || 1;
+    const a = an.hw + 0.38, b = an.hl + 0.3, ux = lx / l, uz = lz / l, r = 1 / Math.sqrt((ux / a) ** 2 + (uz / b) ** 2);
+    const wx = ux * Math.cos(ry) + uz * Math.sin(ry), wz = -ux * Math.sin(ry) + uz * Math.cos(ry);
+    const s = { x: g.position.x + wx * r, z: g.position.z + wz * r }; collide(s);
+    return { x: s.x, z: s.z, fx: g.position.x, fz: g.position.z };
+  }
+  if (t.face && t.stand) {
+    const dx = px - t.face.x, dz = pz - t.face.z, l = Math.hypot(dx, dz) || 1;
+    const s = { x: t.face.x + dx / l * t.stand, z: t.face.z + dz / l * t.stand }; collide(s);
+    return { x: s.x, z: s.z, fx: t.face.x, fz: t.face.z };
+  }
+  return null;
 }
 function doAction(anim, dur, fn) {
-  if (busy > 0) return;
-  busy = dur; busyFn = fn; P.fnAt = dur * 0.45;
-  play(P.a, anim, 0.15, anim !== 'Idle');
-  const near = currentTarget; if (near) { const dx = near.x - P.g.position.x, dz = near.z - P.g.position.z; P.g.rotation.y = Math.atan2(dx, dz); }
+  if (busy > 0 || P.approach || sitting || CH.playerMode() === 'lie') return;
+  const t = currentTarget, kind = actionKind(anim, t);
+  if (t && t.animal) t.animal.hold = 6;
+  const sp = t ? standSpot(t) : null;
+  const go = () => startAction(kind, dur, fn, t, sp);
+  if (sp && Math.hypot(sp.x - P.g.position.x, sp.z - P.g.position.z) > 0.08) P.approach = { x: sp.x, z: sp.z, t: 0, then: go };
+  else go();
 }
-function sitDown() { sitting = true; play(P.a, 'SitDown', 0.3, true); P.g.position.set(FIRE.x, 0, FIRE.z + 1.6); P.g.rotation.y = Math.PI; toast('Время у костра течёт быстрее. Двинься, чтобы встать'); done('sit'); }
-function standUp() { sitting = false; play(P.a, 'StandUp', 0.2, true); busy = 0.9; busyFn = null; }
+function startAction(kind, dur, fn, t, sp) {
+  const f = sp ? { x: sp.fx, z: sp.fz } : t ? { x: t.x, z: t.z } : null;
+  // топор берём из колоды: пока рубим, тот, что воткнут, прячем
+  const hidden = [];
+  if (kind === 'chop' && f) scene.traverse(o => { const c = o.children && o.children[0]; if (o.isGroup && o.visible && c && /^Axe/.test(c.name) && Math.hypot(o.position.x - f.x, o.position.z - f.z) < 1.6) { o.visible = false; hidden.push(o); } });
+  const D = CH.playAction(kind, { face: f, onDone: () => hidden.forEach(o => { o.visible = true; }) });
+  if (!D) { busy = dur; busyFn = fn; P.fnAt = dur * 0.45; return; }
+  busy = D; busyFn = fn; P.fnAt = D * (1 - (CH.ACTIONS[kind].hit ?? 0.5));
+  if (t && t.animal) t.animal.hold = D + 0.8;
+}
+// у вещей с точкой взаимодействия сбоку задаём, куда смотреть и на каком расстоянии от центра стоять
+function annotateInter() {
+  for (const it of inter) {
+    if (it.id === 'well' && !it.face) { it.face = { x: WELL.x, z: WELL.z }; it.stand = 1.6; }
+    if (it.id === 'chop' && !it.face) { it.face = { x: CHOP.x, z: CHOP.z }; it.stand = 0.95; }
+  }
+}
+// скамейка: высота сиденья, его середина и куда смотрит сидящий (от спинки) — по вершинам модели
+function benchSeat(o) {
+  if (o.userData.seat) return o.userData.seat;
+  o.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(o.matrixWorld).invert(), v = new THREE.Vector3(), pts = [], sc = o.scale.x;
+  o.traverse(m => { if (m.isMesh) { const p = m.geometry.attributes.position; for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(m.matrixWorld).applyMatrix4(inv).multiplyScalar(sc); pts.push([v.x, v.y, v.z]); } } });
+  const top = Math.max(...pts.map(p => p[1])), hist = {};
+  for (const p of pts) if (p[1] > top * 0.35 && p[1] < top * 0.85) { const k = Math.round(p[1] * 100); hist[k] = (hist[k] || 0) + 1; }
+  const best = Object.entries(hist).sort((a, b) => b[1] - a[1])[0];
+  const seatY = best ? best[0] / 100 : top;
+  const back = pts.filter(p => p[1] > seatY + 0.07), backZ = back.length > 8 ? back.reduce((a, p) => a + p[2], 0) / back.length : 0;
+  const seatPts = pts.filter(p => Math.abs(p[1] - seatY) < 0.015 && (!back.length || Math.abs(p[2] - backZ) > 0.08));
+  const cz = seatPts.length ? seatPts.reduce((a, p) => a + p[2], 0) / seatPts.length : 0;
+  const dir = back.length > 8 ? (backZ > cz ? -1 : 1) : 0;      // -1: смотрит в -z модели
+  return (o.userData.seat = { seatY, cz, dir });
+}
+// скамейки у костра: где сиденье и куда смотреть (вперёд от спинки; без спинки — на огонь)
+function fireSeats() {
+  const list = [];
+  scene.traverse(o => {
+    const c = o.children && o.children[0];
+    if (o.isGroup && c && /^Bench/.test(c.name) && Math.hypot(o.position.x - FIRE.x, o.position.z - FIRE.z) < 4.5) {
+      const b = benchSeat(o), ry = o.rotation.y, sn = Math.sin(ry), cs = Math.cos(ry);
+      const x = o.position.x + b.cz * sn, z = o.position.z + b.cz * cs;
+      const toFire = Math.atan2(FIRE.x - x, FIRE.z - z);
+      const rot = b.dir ? ry + (b.dir < 0 ? Math.PI : 0) : toFire;
+      const facesFire = Math.cos(rot - toFire) > 0.3;
+      list.push({ x, z, y: o.position.y + b.seatY, rot, facesFire });
+    }
+  });
+  return list;
+}
+function sitDown() {
+  const seats = fireSeats(), px = P.g.position.x, pz = P.g.position.z;
+  if (!seats.length) return;
+  const score = st => Math.hypot(st.x - px, st.z - pz) + (st.facesFire ? 0 : 6);   // сначала скамейки лицом к огню
+  const seat = seats.reduce((a, b) => score(a) <= score(b) ? a : b);
+  const st = CH.seatStandPoint(seat);
+  P.approach = { x: st.x, z: st.z, t: 0, rot: seat.rot, then: () => {
+    const D = CH.sitOn(seat); sitting = true; busy = D; busyFn = null;
+    toast('Время у костра течёт быстрее. Двинься, чтобы встать'); done('sit');
+  } };
+}
+function standUp() { const D = CH.standUp(); sitting = false; busy = D; busyFn = null; }
 function collide(p) {
   for (const c of colliders) { const dx = p.x - c.x, dz = p.z - c.z, d = Math.hypot(dx, dz), r = c.r + 0.35; if (d < r && d > 1e-4) { p.x = c.x + dx / d * r; p.z = c.z + dz / d * r; } }
   for (const s of segs) {
@@ -515,32 +623,63 @@ function collide(p) {
   }
   const r = Math.hypot(p.x, p.z); if (r > 30) { p.x *= 30 / r; p.z *= 30 / r; }
 }
+// высота того, на чём стоим: грядка чуть выше земли
+function surfaceY(x, z) {
+  for (let i = 0; i < S.beds; i++) { const b = bedPos(i); if (Math.abs(x - b.x) < 0.7 && Math.abs(z - b.z) < 0.7) return 0.15; }
+  return 0;
+}
+const turnTo = (g, want, k) => { g.rotation.y += Math.atan2(Math.sin(want - g.rotation.y), Math.cos(want - g.rotation.y)) * Math.min(1, k); };
 function updatePlayer(dt) {
-  P.a.mixer.update(dt);
+  CH.updatePlayer(dt);
   if (busy > 0) {
     busy -= dt;
     if (busyFn && busy < P.fnAt) { const f = busyFn; busyFn = null; f(); }
-    if (busy <= 0) { busy = 0; if (!sitting) play(P.a, 'Idle', 0.2); }
+    if (busy <= 0) busy = 0;
     return;
   }
   let ix = input.x, iz = input.z;
   if (keys.has('KeyW') || keys.has('ArrowUp')) iz -= 1; if (keys.has('KeyS') || keys.has('ArrowDown')) iz += 1;
   if (keys.has('KeyA') || keys.has('ArrowLeft')) ix -= 1; if (keys.has('KeyD') || keys.has('ArrowRight')) ix += 1;
   const m = Math.min(1, Math.hypot(ix, iz));
+  if (CH.playerMode() === 'lie') return;
   if (sitting) { if (m > 0.2) standUp(); return; }
+  // подходим к вещи сами, потом поворачиваемся и делаем
+  if (P.approach) {
+    const ap = P.approach;
+    if (m > 0.2) P.approach = null;
+    else {
+      ap.t += dt;
+      const dx = ap.x - P.g.position.x, dz = ap.z - P.g.position.z, d = Math.hypot(dx, dz);
+      if (d < 0.05 || ap.t > 1.8) {
+        if (ap.rot != null && Math.abs(Math.atan2(Math.sin(ap.rot - P.g.rotation.y), Math.cos(ap.rot - P.g.rotation.y))) > 0.08 && ap.t < 2.4) { turnTo(P.g, ap.rot, dt * 10); CH.locomote(0, dt); return; }
+        P.approach = null; ap.then(); return;
+      }
+      const sp = Math.min(1.9, d / dt), ox = P.g.position.x, oz = P.g.position.z;
+      const p = { x: ox + dx / d * sp * dt, z: oz + dz / d * sp * dt }; collide(p);
+      P.g.position.x = p.x; P.g.position.z = p.z;
+      if (d > 0.15) turnTo(P.g, Math.atan2(dx, dz), dt * 10);
+      CH.locomote(Math.hypot(p.x - ox, p.z - oz) / dt, dt);
+      return;
+    }
+  }
+  let v = 0;
   if (m > 0.1) {
+    if (CH.playerMode() === 'action') CH.stopAction();   // зацикленное действие (удочка) прерываем ходьбой
     // ввод относительно камеры: вперёд = от камеры к игроку
     const sy = Math.sin(camYaw), cy = Math.cos(camYaw);
     const wx = sy * iz + cy * ix, wz = cy * iz - sy * ix;
-    const run = keys.has('ShiftLeft') || m > 0.95 && isTouch;
+    const run = keys.has('ShiftLeft') || keys.has('ShiftRight') || m > 0.95 && isTouch;
     const sp = (run ? 4.6 : 3.1) * m;
     const len = Math.hypot(wx, wz) || 1;
-    const p = { x: P.g.position.x + wx / len * sp * dt, z: P.g.position.z + wz / len * sp * dt }; collide(p);
+    const ox = P.g.position.x, oz = P.g.position.z;
+    const p = { x: ox + wx / len * sp * dt, z: oz + wz / len * sp * dt }; collide(p);
     P.g.position.x = p.x; P.g.position.z = p.z;
-    const want = Math.atan2(wx, wz); P.g.rotation.y += Math.atan2(Math.sin(want - P.g.rotation.y), Math.cos(want - P.g.rotation.y)) * Math.min(1, dt * 12);
-    play(P.a, 'Walk', 0.2); P.a.acts.Walk.timeScale = run ? 1.45 : 1;
-    P.step = (P.step || 0) + dt * (run ? 1.45 : 1);
-  } else play(P.a, 'Idle', 0.25);
+    if (!firstPerson) turnTo(P.g, Math.atan2(wx, wz), dt * 12);
+    v = Math.hypot(p.x - ox, p.z - oz) / dt;
+  }
+  if (firstPerson && CH.playerMode() === 'loco') turnTo(P.g, camYaw + Math.PI, dt * 14);
+  P.vel += (v - P.vel) * Math.min(1, dt * 14);
+  if (CH.playerMode() === 'loco') { CH.locomote(P.vel < 0.15 && m < 0.1 ? 0 : P.vel, dt); P.g.position.y += (surfaceY(P.g.position.x, P.g.position.z) - P.g.position.y) * Math.min(1, dt * 14); }
 }
 
 /* ---------------- взаимодействие ---------------- */
@@ -559,7 +698,7 @@ function findTarget() {
   }
   return best;
 }
-function act() { if (busy > 0 || !P) return; if (sitting) { standUp(); return; } const t = currentTarget; if (!t) return; if (!t.ok()) { sfx('click', 0.3); toast(t.label()); return; } t.act(); }
+function act() { if (busy > 0 || !P || P.approach) return; if (sitting) { standUp(); return; } const t = currentTarget; if (!t) return; if (!t.ok()) { sfx('click', 0.3); toast(t.label()); return; } t.act(); }
 
 /* ---------------- время, погода, свет ---------------- */
 const C = (h) => new THREE.Color(h);
@@ -641,7 +780,7 @@ function sleep() {
     for (const a of S.animals) { a.fed = false; a.ready = 0; a.petted = false; }
     S.rain = Math.random() < 0.28 ? rand(90, 200) : 0;
     newTasks(); renderTasks(); for (let i = 0; i < MAX_BEDS; i++) refreshBed(i);
-    P.g.position.set(HOUSE.x + 1, 0, HOUSE.z + 4.6); P.g.rotation.y = 0.3; sitting = false; play(P.a, 'Idle');
+    P.g.position.set(HOUSE.x + 1, 0, HOUSE.z + 4.6); P.g.rotation.y = 0.3; sitting = false; P.approach = null; CH.setPlayer(P.a);
     save(); updateBar(); updateHud();
     fade.style.opacity = '0';
     info(`Утро, день ${S.day}`, `<p>Вчера сделано дел: ${ok}. Заработано: ${coinsW(earned)}.</p><p>Политые грядки за ночь подросли.${S.rain ? ' Сегодня будет дождь: он польёт грядки сам.' : ''}</p>`);
@@ -782,6 +921,7 @@ addEventListener('keydown', e => {
   if (document.querySelector('.modal.show')) return;
   keys.add(e.code);
   if (e.code === 'KeyE' || e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); act(); }
+  if (e.code === 'KeyV' && !e.repeat) setFirstPerson(!firstPerson);
   const d = parseInt(e.key, 10); if (d >= 1 && d <= 7) { const id = CROP_IDS[d - 1]; S.sel = id; updateBar(); }
 });
 addEventListener('keyup', e => keys.delete(e.code));
@@ -799,30 +939,60 @@ canvas.addEventListener('pointermove', e => {
     let dx = e.clientX - joyO.x, dy = e.clientY - joyO.y; const d = Math.hypot(dx, dy), m = 50; if (d > m) { dx *= m / d; dy *= m / d; }
     input.x = dx / m; input.z = dy / m; $('joy').firstElementChild.style.transform = `translate(${dx}px,${dy}px)`; return;
   }
-  if (drag && e.pointerId === drag.id) { camYaw -= (e.clientX - drag.x) * 0.006; camPitch = clamp(camPitch + (e.clientY - drag.y) * 0.004, 0.25, 1.1); drag.x = e.clientX; drag.y = e.clientY; }
+  if (drag && e.pointerId === drag.id) {
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (firstPerson) { camYaw -= dx * 0.005; fpPitch = clamp(fpPitch - dy * 0.004, -1.25, 1.2); }
+    else { camYaw -= dx * 0.006; camPitch = clamp(camPitch + dy * 0.004, CAM_PITCH_MIN, 1.3); }
+    drag.x = e.clientX; drag.y = e.clientY;
+  }
 });
 const endPtr = e => { if (e.pointerId === joyId) { joyId = null; input.x = input.z = 0; $('joy').style.display = 'none'; $('joy').firstElementChild.style.transform = ''; } if (drag && drag.id === e.pointerId) drag = null; };
 canvas.addEventListener('pointerup', endPtr); canvas.addEventListener('pointercancel', endPtr);
-canvas.addEventListener('wheel', e => { camDist = clamp(camDist + e.deltaY * 0.01, 6, 22); }, { passive: true });
+canvas.addEventListener('wheel', e => { if (!firstPerson) camDist = clamp(camDist + e.deltaY * 0.01, 3.5, 22); }, { passive: true });
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 
 /* ---------------- главный цикл ---------------- */
 const clk = new THREE.Clock(); let hudT = 0, saveT = 0;
 const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
+/* ---------------- камера: от третьего и от первого лица ---------------- */
+const CAM_PITCH_MIN = -0.12;        // почти горизонтально; ниже не даёт земля
+const _lookT = new THREE.Vector3();
+function setFirstPerson(on) {
+  firstPerson = !!on; CH.setFirstPerson(firstPerson);
+  camera.near = firstPerson ? 0.04 : 0.1; camera.updateProjectionMatrix();
+  $('bView').classList.toggle('on', firstPerson); $('xhair').style.display = firstPerson && mode === 'play' ? 'block' : 'none';
+  if (firstPerson) fpPitch = -0.15;
+}
+function updateCamera(dt, pp) {
+  if (firstPerson) {
+    const e = CH.eyePosition(camPos);
+    camera.position.copy(e);
+    camLook.set(e.x - Math.sin(camYaw) * Math.cos(fpPitch), e.y + Math.sin(fpPitch), e.z - Math.cos(camYaw) * Math.cos(fpPitch));
+    camera.lookAt(camLook);
+    return;
+  }
+  const want = _lookT.set(pp.x + Math.sin(camYaw) * Math.cos(camPitch) * camDist, pp.y + Math.sin(camPitch) * camDist + 1, pp.z + Math.cos(camYaw) * Math.cos(camPitch) * camDist);
+  camPos.lerp(want, 1 - Math.exp(-dt * 5)); camLook.lerp(_lookT.set(pp.x, pp.y + 1.1, pp.z), 1 - Math.exp(-dt * 8));
+  const gy = groundY(camPos.x, camPos.z) + 0.3; if (camPos.y < gy) camPos.y = gy;   // камера не уходит под землю
+  camera.position.copy(camPos); camera.lookAt(camLook);
+}
+$('bView').onclick = () => { sfx('click', 0.3); setFirstPerson(!firstPerson); };
+
 function frame() {
   try { frameInner(); } catch (e) { window.__err = String(e.stack || e); console.error(e); }
   requestAnimationFrame(frame);
 }
 let menuAng = 0.4;
+let stepDt = null;     // для отладки: шаг с фиксированным dt
 function frameInner() {
-  const dt = Math.min(0.05, clk.getDelta());
+  const dt = stepDt ?? Math.min(0.05, clk.getDelta());
   if (mode !== 'play') {
     windU.value += dt;
     if (mode === 'menu') {
       menuAng += dt * 0.035;
-      camera.position.set(Math.sin(menuAng) * 24 - 2, 9.5, Math.cos(menuAng) * 24 - 3); camera.lookAt(1, 1.2, -3);
+      menuCamera(dt);
       sky.position.copy(camera.position); stars.position.copy(camera.position);
-      updateLight(17.4); updateAnimals(dt, 0); if (P) P.a.mixer.update(dt);
+      updateLight(17.4); updateAnimals(dt, 0); updateMenuPreview(dt);
       fireMesh.visible = false; fireUnlit.visible = true; fireLight.intensity = 0; sparks.visible = false; rain.material.opacity = 0;
     }
     updateAmbience(); renderer.render(scene, camera); return;
@@ -845,9 +1015,7 @@ function frameInner() {
   currentTarget = findTarget(); updatePrompt();
   // камера
   const pp = P.g.position;
-  const want = new THREE.Vector3(pp.x + Math.sin(camYaw) * Math.cos(camPitch) * camDist, pp.y + Math.sin(camPitch) * camDist + 1, pp.z + Math.cos(camYaw) * Math.cos(camPitch) * camDist);
-  camPos.lerp(want, 1 - Math.exp(-dt * 5)); camLook.lerp(new THREE.Vector3(pp.x, pp.y + 1.1, pp.z), 1 - Math.exp(-dt * 8));
-  camera.position.copy(camPos); camera.lookAt(camLook);
+  updateCamera(dt, pp);
   sky.position.copy(camera.position); stars.position.copy(camera.position);
   updateLight();
   // костёр
@@ -882,11 +1050,15 @@ addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 addEventListener('pagehide', save);
 
 /* ---------------- меню, ячейки сохранений ---------------- */
-let who = 'farmer', newSlot = 1, newConfirm = false;
+let newSlot = 1, newConfirm = false, menuView = 'main';
 const fmtDate = ts => ts ? new Date(ts).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
 const whoName = w => w === 'farmer2' ? 'Фермер' : 'Фермерша';
 const slotLine = d => `День ${d.day} · ${coinsW(d.coins)} · ${whoName(d.who)}${d.savedAt ? ' · ' + fmtDate(d.savedAt) : ''}`;
-function showView(v) { document.querySelectorAll('#menu .mv').forEach(x => x.classList.toggle('on', x.id === 'mv-' + v)); }
+function showView(v) {
+  document.querySelectorAll('#menu .mv').forEach(x => x.classList.toggle('on', x.id === 'mv-' + v));
+  menuView = v; if (P) P.g.visible = v !== 'new';
+  if (preview) preview.g.visible = v === 'new';
+}
 document.querySelectorAll('[data-back]').forEach(b => b.onclick = () => { sfx('click', 0.3); renderMenu(); showView('main'); });
 function latestSlot() { let best = null; for (let n = 1; n <= SLOTS; n++) { const d = readSlot(n); if (d && (!best || (d.savedAt || 0) > (best.d.savedAt || 0))) best = { n, d }; } return best; }
 function renderMenu() {
@@ -908,14 +1080,80 @@ function renderNew() {
   const busyS = readSlot(newSlot);
   $('newWarn').textContent = busyS ? (newConfirm ? 'Нажми ещё раз — старое сохранение в этой ячейке пропадёт.' : 'В этой ячейке есть сохранение, оно будет заменено.') : '';
   $('mStart').textContent = busyS ? (newConfirm ? 'Да, заменить' : 'Начать здесь') : 'Начать';
-  $('who').querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.c === who));
 }
-$('who').querySelectorAll('button').forEach(b => b.onclick = () => { who = b.dataset.c; renderNew(); });
-$('mNew').onclick = () => { sfx('click', 0.3); let n = 1; while (n <= SLOTS && readSlot(n)) n++; newSlot = n > SLOTS ? 1 : n; newConfirm = false; renderNew(); showView('new'); };
+$('mNew').onclick = () => { sfx('click', 0.3); let n = 1; while (n <= SLOTS && readSlot(n)) n++; newSlot = n > SLOTS ? 1 : n; newConfirm = false; renderNew(); renderCreator(); showView('new'); refreshPreview(); };
 $('mStart').onclick = () => {
   if (readSlot(newSlot) && !newConfirm) { newConfirm = true; renderNew(); return; }
-  const d = fresh(); d.who = who; d.savedAt = Date.now(); startGame(newSlot, d, true);
+  const d = fresh(); d.look = { ...look }; d.who = CH.templateOf(look.t).sex === 'm' ? 'farmer2' : 'farmer'; d.savedAt = Date.now(); startGame(newSlot, d, true);
 };
+
+/* ---------------- создание героя: шаблон, кожа, цвета одежды, живой предпросмотр ---------------- */
+let look = CH.normLook(null, 'farmer'), preview = null, previewReq = 0;
+const PREVIEW_AT = { x: -5.9, z: -1.25, r: 0.35 };     // на тропинке у дома
+function swatches(box, list, cur, def, pick) {
+  box.innerHTML = '';
+  const all = def ? [null, ...list] : list;
+  all.forEach((c, i) => {
+    const b = document.createElement('button'); const v = def ? c : i;
+    b.className = 'swb' + (v === cur ? ' on' : '') + (c === null ? ' def' : '');
+    b.style.background = c || def; b.title = c === null ? 'Как у шаблона' : '';
+    b.setAttribute('aria-label', c === null ? 'Цвет шаблона' : 'Цвет ' + (i + 1));
+    b.onclick = () => { pick(v); sfx('click', 0.25); renderCreator(); refreshPreview(true); };
+    box.appendChild(b);
+  });
+}
+function renderCreator() {
+  const tb = $('cTpl'); tb.innerHTML = '';
+  for (const sex of ['f', 'm']) {
+    const row = document.createElement('div'); row.className = 'tplrow';
+    row.innerHTML = `<span>${sex === 'f' ? 'Она' : 'Он'}</span>`;
+    CH.TEMPLATES.filter(t => t.sex === sex).forEach(t => {
+      const b = document.createElement('button'); b.className = 'tplb' + (t.id === look.t ? ' on' : ''); b.textContent = t.name;
+      b.onclick = () => { look.t = t.id; sfx('click', 0.3); renderCreator(); refreshPreview(true); };
+      row.appendChild(b);
+    });
+    tb.appendChild(row);
+  }
+  const defOf = role => { const p = PROTO[look.t]; if (!p) return '#999'; const m = p.mats.find(x => role === 'hair' ? x.n === 'Hair' : role === 'top' ? (x.n === 'Shirt' || x.n === 'Jacket') : x.n === 'Pants'); return m ? m.c : '#999'; };
+  swatches($('cSkin'), CH.SKINS, look.skin, null, v => look.skin = v);
+  swatches($('cHair'), CH.HAIRS, look.hair, defOf('hair'), v => look.hair = v);
+  swatches($('cTop'), CH.TOPS, look.top, defOf('top'), v => look.top = v);
+  swatches($('cBottom'), CH.BOTTOMS, look.bottom, defOf('bottom'), v => look.bottom = v);
+}
+async function refreshPreview(cheer) {
+  const my = ++previewReq; const proto = await ensureProto(look.t); if (my !== previewReq) return;
+  renderCreator();
+  if (!preview || preview.proto !== proto) {
+    if (preview) CH.disposeCharacter(preview);
+    preview = CH.createCharacter(proto, look); scene.add(preview.g);
+    preview.g.position.set(PREVIEW_AT.x, 0, PREVIEW_AT.z); preview.g.rotation.y = PREVIEW_AT.r;
+    CH.play(preview, 'idle', { fade: 0 }); preview.cheer = 0;
+  } else CH.applyLook(preview, look);
+  preview.g.visible = menuView === 'new';
+  if (cheer && preview.cheer <= 0) { CH.play(preview, 'yes', { fade: 0.2, loop: false, speed: 1.3 }); preview.cheer = 1.4; }
+}
+function updateMenuPreview(dt) {
+  if (P && CH.playerMode() !== undefined) CH.updatePlayer(dt);
+  if (!preview) return;
+  if (preview.cheer > 0) { preview.cheer -= dt; if (preview.cheer <= 0) CH.play(preview, 'idle', { fade: 0.4 }); }
+  preview.g.rotation.y = PREVIEW_AT.r + Math.sin(performance.now() / 2600) * 0.45;
+  CH.updateCharacter(preview, dt);
+}
+// камера в меню: облёт хутора, а при создании героя — крупный план справа от карточки
+const mcPos = new THREE.Vector3(), mcLook = new THREE.Vector3(); let mcInit = false;
+function menuCamera(dt) {
+  const tp = _lookT, tl = new THREE.Vector3();
+  if (menuView === 'new' && preview) {
+    const wide = innerWidth > 700, fx = Math.sin(PREVIEW_AT.r), fz = Math.cos(PREVIEW_AT.r), rx = fz, rz = -fx;   // вправо от лица героя
+    const d = (wide ? 3.9 : 4.6) * Math.max(1, 1.9 / Math.max(1.2, innerWidth / innerHeight) * (wide ? 1 : 0.6));
+    tp.set(PREVIEW_AT.x + fx * d, 1.25, PREVIEW_AT.z + fz * d);
+    const side = wide ? 0.95 * Math.min(1.6, innerWidth / innerHeight) / 1.6 : 0;
+    tl.set(PREVIEW_AT.x - rx * side, wide ? 0.85 : 0.35, PREVIEW_AT.z - rz * side);
+  } else { tp.set(Math.sin(menuAng) * 24 - 2, 9.5, Math.cos(menuAng) * 24 - 3); tl.set(1, 1.2, -3); }
+  if (!mcInit) { mcPos.copy(tp); mcLook.copy(tl); mcInit = true; }
+  const k = 1 - Math.exp(-dt * 3); mcPos.lerp(tp, k); mcLook.lerp(tl, k);
+  camera.position.copy(mcPos); camera.lookAt(mcLook);
+}
 function renderLoad() {
   const box = $('loadList'); box.innerHTML = '';
   for (let n = 1; n <= SLOTS; n++) {
@@ -944,7 +1182,7 @@ const CREDITS_HTML = `<p>Игра сделана для отдыха. Все г�
 $('mHelp').onclick = () => { $('textT').textContent = 'Как играть'; $('textB').innerHTML = HELP_HTML; showView('text'); };
 $('mCredits').onclick = () => { $('textT').textContent = 'Авторы и лицензии'; $('textB').innerHTML = CREDITS_HTML; showView('text'); };
 $('bHelp').onclick = () => info('Как тут жить', HELP_HTML);
-if (isTouch) $('keys').textContent = 'Слева — джойстик, справа — кнопка действия. Камеру крути пальцем по правой половине экрана. Пауза и сохранение — кнопка меню вверху.';
+if (isTouch) $('keys').textContent = 'Слева — джойстик, справа — кнопка действия. Камеру крути пальцем по правой половине экрана. Кнопка с глазом — вид от первого лица. Пауза и сохранение — кнопка меню вверху.';
 
 function startAudio() {
   if (!actx) return; actx.resume();
@@ -963,10 +1201,12 @@ function applyState(d) {
   camPos.set(P.g.position.x + Math.sin(camYaw) * 10, 7, P.g.position.z + Math.cos(camYaw) * 10); camLook.copy(P.g.position);
   lastPrompt = ''; updateBar(); renderTasks(); updateHud();
 }
-function startGame(n, d, isNew) {
+async function startGame(n, d, isNew) {
   if (!d) return;
   startAudio(); sfx('door', 0.4);
+  d.look = CH.normLook(d.look, d.who); await ensureProto(d.look.t);
   slot = n; applyState(d); mode = 'play'; save();
+  if (preview) preview.g.visible = false; P.g.visible = true; menuView = 'main'; setFirstPerson(firstPerson);
   $('menu').classList.add('hide'); $('ui').style.display = '';
   if (isNew || !S.help) { S.help = true; setTimeout(() => info('Как тут жить', HELP_HTML), 700); }
   else toast(`Ячейка ${n}: день ${S.day}`);
@@ -984,23 +1224,25 @@ $('pSave').onclick = () => { const ok = save(); sfx(ok ? 'coins' : 'click', 0.4)
 $('pHelp').onclick = () => { closePause(); info('Как тут жить', HELP_HTML); };
 $('pMenu').onclick = () => {
   save(); $('pause').classList.remove('show'); document.querySelectorAll('.modal.show').forEach(m => m.classList.remove('show'));
-  mode = 'menu'; $('ui').style.display = 'none'; renderMenu(); showView('main'); $('menu').classList.remove('hide');
+  mode = 'menu'; $('ui').style.display = 'none'; renderMenu(); showView('main'); $('menu').classList.remove('hide'); $('xhair').style.display = 'none';
 };
 $('ui').style.display = 'none';
 
 async function boot() {
   initAudio(); paintAudio();
   const sounds = ['amb_day.mp3', 'amb_night.mp3', 'rain.ogg', 'fire.ogg', 'music_1.ogg', 'music_2.mp3', 'dig_1.ogg', 'dig_2.ogg', 'water_1.ogg', 'water_2.ogg', 'pop_1.ogg', 'pop_2.ogg', 'chop_1.ogg', 'chop_2.ogg', 'chop_3.ogg', 'coins.ogg', 'door.ogg', 'click.ogg', 'wood_drop.ogg'];
+  const l0 = latestSlot();
   const jobs = [
     loadPack('assets/village.glb'), loadPack('assets/crops.glb'), loadPack('assets/nature.glb'),
-    loadAnim('farmer', 'assets/farmer.fbx'), loadAnim('farmer2', 'assets/farmer2.fbx'),
+    CH.loadAnimLib().then(tick), ensureProto(CH.normLook(l0 && l0.d.look, l0 && l0.d.who).t).then(tick),
     loadAnim('cow', 'assets/cow.fbx'), loadAnim('sheep', 'assets/sheep.fbx'), loadAnim('pig', 'assets/pig.fbx'), loadAnim('horse', 'assets/horse.fbx'),
     ...sounds.map(f => loadSound(f.replace(/\.(mp3|ogg)$/, ''), 'assets/sfx/' + f)),
   ];
   await Promise.all(jobs); loaded = TOTAL - 1; tick();
-  buildWorld();
+  buildWorld(); annotateInter();
   // в меню на фоне — хутор из последнего сохранения (или новый)
   const l = latestSlot(); if (l) { S = l.d; slot = l.n; }
+  S.look = CH.normLook(S.look, S.who); await ensureProto(S.look.t);
   applyState(S);
   renderer.compile(scene, camera);
   $('progWrap').style.display = 'none';
@@ -1012,4 +1254,7 @@ async function boot() {
 boot().catch(e => { console.error(e); $('mContinue').style.display = ''; $('mContinue').textContent = 'Ошибка загрузки: ' + e.message; });
 
 // для отладки
-window.__hutor = { get S() { return S; }, get mode() { return mode; }, get slot() { return slot; }, camera, scene, renderer, get cam() { return { yaw: camYaw, pitch: camPitch, dist: camDist }; }, get target() { return currentTarget && currentTarget.id; }, act, tp(x, z) { P.g.position.set(x, 0, z); }, setMin(m) { S.min = m; }, inter, sleep, P: () => P };
+window.__hutor = { get S() { return S; }, get mode() { return mode; }, get slot() { return slot; }, camera, scene, renderer, get cam() { return { yaw: camYaw, pitch: camPitch, dist: camDist }; }, get target() { return currentTarget && currentTarget.id; }, act, tp(x, z) { P.g.position.set(x, 0, z); }, setMin(m) { S.min = m; }, inter, sleep, P: () => P,
+  CH, setCam(yaw, pitch, dist) { if (yaw != null) camYaw = yaw; if (pitch != null) camPitch = pitch; if (dist != null) camDist = dist; }, setFirstPerson,
+  step(n = 1, dt = 1 / 30) { stepDt = dt; try { for (let i = 0; i < n; i++) frameInner(); } finally { stepDt = null; } clk.getDelta(); },
+  snap(q = 0.8) { renderer.render(scene, camera); return canvas.toDataURL('image/jpeg', q); } };
