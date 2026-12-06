@@ -10,7 +10,7 @@
 | LowPoly Medieval Village Pack | https://opengameart.org/content/lowpoly-medieval-village-pack | домик, мельница, хлев, колодец, забор, сено, лавка, костёр (`assets/village.glb`) |
 | LowPoly Survival Pack | https://opengameart.org/content/lowpoly-survival-pack | топор, брёвна (`assets/village.glb`) |
 | Stylized Nature MegaKit | https://opengameart.org/content/stylized-nature-megakit | деревья, ели, кусты, трава, цветы, камни (`assets/nature.glb`) |
-| LowPoly Medieval Village Pack + Stylized Nature MegaKit | см. выше | мельница и колодец (переконвертированы без «проволоки»), папоротник, высокая трава (`assets/world.glb`) |
+| LowPoly Medieval Village Pack + Stylized Nature MegaKit | см. выше | мельница и колодец (переконвертированы без «проволоки»), мешок, коробка, камушек; из MegaKit — ель Pine_4, сухое дерево, папоротник, растения, цветы, клевер, камушки, высокая трава; из LowPoly Crops Pack — ягодный куст, трава, гриб (`assets/world.glb`) |
 | LowPoly Animated Farm Animal Pack | https://opengameart.org/content/lowpoly-animated-farm-animal-pack | корова, овца, свинья, лошадь (`assets/*.fbx`) |
 | Ultimate Animated Character Pack | https://opengameart.org/content/animated-characters-pack | фермерша (Cowboy_Female), фермер (Casual_Male) |
 
