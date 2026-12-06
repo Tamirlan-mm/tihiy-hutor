@@ -85,6 +85,7 @@ void main(){
   float gw = smoothstep(.11, .19, hsv.x) * (1. - smoothstep(.36, .46, hsv.x));
   hsv.x += gw * uGreen.y * (1. - smoothstep(.24, .33, hsv.x));
   hsv.y *= 1. - gw * uGreen.x; hsv.z *= 1. - gw * uGreen.z;
+  hsv.y = min(hsv.y, .7 + max(hsv.y - .7, 0.) * .45);          // кислотные цвета (фиолетовые цветы, бирюза) — мягче
   c = hsv2rgb(hsv);
   float l = dot(c, vec3(.2126, .7152, .0722));
   c = mix(vec3(l), c, uSat);

@@ -275,7 +275,7 @@ export function initAmbient(ctx) {
         b.x += Math.sin(b.h) * b.sp * dt; b.z += Math.cos(b.h) * b.sp * dt;
         b.y = 0.55 + Math.sin(b.t * 1.7 + i) * 0.35 + Math.abs(Math.sin(b.t * 6 + i)) * 0.12;
         E.set(0.25, b.h, Math.sin(b.t * 3 + i) * 0.2);
-        M.compose(P.set(b.x, b.y, b.z), Q.setFromEuler(E), S.setScalar(on * 1.25 + 1e-4)); im.setMatrixAt(i, M);
+        M.compose(P.set(b.x, b.y, b.z), Q.setFromEuler(E), S.setScalar(on * 0.85 + 1e-4)); im.setMatrixAt(i, M);
       }
       im.instanceMatrix.needsUpdate = true;
     }
@@ -332,7 +332,7 @@ export function initAmbient(ctx) {
     if (B.chimney) {
       const lit = env.hearth ? 1 : 0;
       const op = (0.16 + lit * 0.32 + (smooth(5, 7, h) * (1 - smooth(9, 11, h)) + smooth(17.5, 19.5, h)) * 0.14) * (1 - rain * 0.4);
-      const lum = 0.32 + 0.55 * day; tmpC.setRGB(lum, lum * 0.98, lum * 0.97).lerp(env.hor, 0.25);
+      const lum = 0.22 + 0.42 * day; tmpC.setRGB(lum, lum * 0.98, lum * 0.97).lerp(env.hor, 0.35);
       B.chimney.update(dt, wind + 0.2, op, tmpC);
     }
     // пар над прудом: на рассвете, немного после дождя и ночью
