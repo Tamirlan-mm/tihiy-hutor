@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from './lib/addons/utils/SkeletonUtils.js';
-import { FBXLoader } from './lib/addons/loaders/FBXLoader.js';
 import * as CH from './character.js';
 import * as X from './content.js';   // пруд и рыбалка, сад, дары леса, улучшения
 import { SND, setLoop, initAudio, loadAudio, startAudio, sfx, onFootstep, animalCall, updateAudio, paintAudio, bindAudioUI } from './audio.js';
@@ -149,8 +148,9 @@ async function loadPack(url, prio = 0) {   // prio: модель из пака �
     T[ch.name] = { obj: ch, sy: s.y || 1, sx: s.x, sz: s.z, cx: c.x, cz: c.z, minY: b.min.y, prio };
   }
 }
+// животные: GLB, сконвертированные из FBX Quaternius (только нужные клипы) — в 2.5 раза меньше и без долгого разбора FBX
 async function loadAnim(key, url) {
-  const o = await new FBXLoader().loadAsync(url); tick();
+  const gl = await loader.loadAsync(url); tick(); const o = gl.scene; o.animations = gl.animations;
   const human = key.startsWith('farmer');
   o.traverse(m => { if (m.isMesh) m.material = [].concat(m.material).map(mt => {
     let col = mt.color.clone().convertLinearToSRGB();
@@ -1337,7 +1337,7 @@ async function boot() {
     timed('village', loadPack('assets/village.glb')), timed('crops', loadPack('assets/crops.glb')), timed('nature', loadPack('assets/nature.glb')), timed('content', loadPack('assets/content.glb')),
     timed('world', loadPack('assets/world.glb', 1)),   // мельница и колодец без «проволоки», папоротник, высокая трава
     timed('animlib', CH.loadAnimLib().then(tick)), timed('proto', ensureProto(CH.normLook(l0 && l0.d.look, l0 && l0.d.who).t).then(tick)),
-    timed('cow', loadAnim('cow', 'assets/cow.fbx')), timed('sheep', loadAnim('sheep', 'assets/sheep.fbx')), timed('pig', loadAnim('pig', 'assets/pig.fbx')), timed('horse', loadAnim('horse', 'assets/horse.fbx')),
+    timed('cow', loadAnim('cow', 'assets/cow.glb')), timed('sheep', loadAnim('sheep', 'assets/sheep.glb')), timed('pig', loadAnim('pig', 'assets/pig.glb')), timed('horse', loadAnim('horse', 'assets/horse.glb')),
     timed('audio', loadAudio().then(tick)),
   ];
   await Promise.all(jobs); loaded = TOTAL - 1; tick(); bmark('assets');
