@@ -31,7 +31,7 @@ export const BANK = {
   eat:        { f: ['eat_1'], v: 0.6 },
   collect:    { f: ['collect'], v: 0.55 },              // в корзину / в сумку
   wood_drop:  { f: N('wood', 2), v: 0.7 },
-  coins:      { f: N('coins', 2), v: 1.0, r: [0.97, 1.03] },
+  coins:      { f: N('coins', 2), v: 0.75, r: [0.97, 1.03] },
   click:      { f: ['click'], v: 1.6, r: [0.96, 1.04] },
   door:       { f: ['door'], v: 1.2 },
   door_open:  { f: ['door_open'], v: 0.5 },
