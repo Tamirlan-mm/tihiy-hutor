@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from './lib/addons/utils/SkeletonUtils.js';
-import { FBXLoader } from './lib/addons/loaders/FBXLoader.js';
 import * as CH from './character.js';
 import * as X from './content.js';   // пруд и рыбалка, сад, дары леса, улучшения
 import { SND, setLoop, initAudio, loadAudio, startAudio, sfx, onFootstep, animalCall, updateAudio, paintAudio, bindAudioUI } from './audio.js';
@@ -14,6 +13,8 @@ import { initPost, QUALITY, QUALITY_NAME } from './post.js';
 import { stylize, lightWindows, updateStyle } from './style.js';
 import { initAmbient } from './ambient.js';
 import { buildMenuPath } from './menucam.js';
+import { initShadowProxies } from './shadows.js';
+import { initQuality, qualityFrame, getQuality, setQuality as setPerfQuality } from './quality.js';
 
 /* =================================================================
    Тихий хутор — спокойная 3D-игра про домик и огород.
@@ -92,6 +93,10 @@ sun.castShadow = true; sun.shadow.mapSize.set(isTouch ? 1024 : 2048, isTouch ? 1
 Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 24, bottom: -24, near: 1, far: 120 });
 sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
 scene.add(sun, sun.target);
+if (post.quality) { try { localStorage.setItem('tihiy-hutor-quality', post.quality); } catch (e) {} }
+initQuality(renderer, sun);   // pixelRatio, тип/размер теней, адаптация — см. quality.js
+const lowDetail = isTouch || getQuality().density < 1;   // меньше травы и деревьев (телефон или «средняя»/«низкая»)
+const shadowProxies = initShadowProxies(renderer, scene, { cell: isTouch ? 20 : 24 });   // неподвижные тени — склеенными мешами по клеткам (shadows.js)
 scene.fog = new THREE.Fog(0xcfe8f5, 35, 470);   // радиальный (см. world.js): лес и горы уходят в дымку
 
 // небо: купол с градиентом
@@ -165,8 +170,9 @@ async function loadPack(url, prio = 0) {   // prio: модель из пака �
     T[ch.name] = { obj: ch, sy: s.y || 1, sx: s.x, sz: s.z, cx: c.x, cz: c.z, minY: b.min.y, prio };
   }
 }
+// животные: GLB, сконвертированные из FBX Quaternius (только нужные клипы) — в 2.5 раза меньше и без долгого разбора FBX
 async function loadAnim(key, url) {
-  const o = await new FBXLoader().loadAsync(url); tick();
+  const gl = await loader.loadAsync(url); tick(); const o = gl.scene; o.animations = gl.animations;
   const human = key.startsWith('farmer');
   o.traverse(m => { if (m.isMesh) m.material = [].concat(m.material).map(mt => {
     let col = mt.color.clone().convertLinearToSRGB();
@@ -370,7 +376,7 @@ function buildWorld() {
     make(trees[i % 3], { h: rand(6.5, 8.5), x, z, r: i }); colliders.push({ x, z, r: 0.6 }); avoid.push({ x, z, r: 1.2 });
   });
   let placed = 0, tries = 0;
-  while (placed < (isTouch ? 16 : 24) && tries++ < 3000) {
+  while (placed < (lowDetail ? 16 : 24) && tries++ < 3000) {
     const a = Math.random() * Math.PI * 2, r = rand(16, 29.5), x = Math.cos(a) * r, z = Math.sin(a) * r;
     if (!freeSpot(x, z, 2.6) || Math.abs(Math.hypot(x + 2, z + 3) - 24) < 3.2) continue;   // не на круге камеры меню
     const pine = Math.random() < 0.3 + (r - 16) / 30;
@@ -385,19 +391,19 @@ function buildWorld() {
     else make(Math.random() < 0.5 ? 'Bush_Common' : 'Bush_Common_Flowers', { h: rand(0.9, 1.4), x, z, r: Math.random() * 6 });
   }
   // жизнь на поляне: рощицы, берёзы, кусты, камни, брёвна, пни, стога, фонари, указатель, цветы
-  decor = buildDecor({ scene, T, make, colliders, segs, freeSpot, inter, touch: isTouch, wind: (m, k) => addWind(m, k, true), P: { HOUSE, WELL, SHOP, FIRE, CHOP, PEN, K } });
+  decor = buildDecor({ scene, T, make, colliders, segs, freeSpot, inter, touch: lowDetail, wind: (m, k) => addWind(m, k, true), P: { HOUSE, WELL, SHOP, FIRE, CHOP, PEN, K } });
   // лес вокруг: опушка из настоящих деревьев, дальше — спрайты до самых гор
-  buildForest({ scene, renderer, T, touch: isTouch, wind: (m, k) => addWind(m, k, true), isFree: (x, z, pad) => !isReserved(x, z, pad) && !inAvoid(x, z) });
+  buildForest({ scene, renderer, T, touch: lowDetail, wind: (m, k) => addWind(m, k, true), isFree: (x, z, pad) => !isReserved(x, z, pad) && !inAvoid(x, z) });
   buildClouds(scene);
   // камушки-ступеньки к костру
   for (let i = 0; i < 5; i++) make('RockPath_Round_Small_' + (1 + i % 2), { s: 0.55, x: -1.5 - i * 0.35, z: 2 + i * 0.85, r: i, shadow: false });
   // трава гуще на поляне и не тратится под деревьями за опушкой
-  scatterInstanced('Grass_Common_Short', isTouch ? 380 : 760, 0.32, 0.55, 35);
-  scatterInstanced('Grass_Wispy_Short', isTouch ? 120 : 230, 0.35, 0.6, 35);
-  scatterInstanced('Grass_Common_Tall', isTouch ? 50 : 100, 0.5, 0.85, 34);
+  scatterInstanced('Grass_Common_Short', lowDetail ? 380 : 760, 0.32, 0.55, 35);
+  scatterInstanced('Grass_Wispy_Short', lowDetail ? 120 : 230, 0.35, 0.6, 35);
+  scatterInstanced('Grass_Common_Tall', lowDetail ? 50 : 100, 0.5, 0.85, 34);
   scatterInstanced('Flower_3_Group', 70, 0.35, 0.55, 30);
-  scatterInstanced('Flower_4_Group', isTouch ? 25 : 40, 0.35, 0.6, 30);
-  scatterInstanced('Clover_2', isTouch ? 70 : 110, 0.18, 0.3, 30);
+  scatterInstanced('Flower_4_Group', lowDetail ? 25 : 40, 0.35, 0.6, 30);
+  scatterInstanced('Clover_2', lowDetail ? 70 : 110, 0.18, 0.3, 30);
   scatterInstanced('Mushroom_Common', 18, 0.18, 0.3, 40, true);
   scatterInstanced('Pebble_Round_1', 60, 0.05, 0.1, 30);
   buildFireflies(); buildRain(); buildWater();
@@ -446,9 +452,15 @@ function scatterInstanced(name, count, hMin, hMax, R, nearTrees) {
     if (!m.isMesh) return;
     const local = off.clone().multiply(m.matrixWorld);
     const mat = [].concat(m.material).map(x => { const c = x.clone(); if (c.alphaTest || /Grass|Flower|Clover/i.test(c.name)) addWind(c, 0.08, true); return c; });
-    const im = new THREE.InstancedMesh(m.geometry, mat.length === 1 ? mat[0] : mat, mats.length);
-    mats.forEach((M, i) => im.setMatrixAt(i, M.clone().multiply(local)));
-    im.receiveShadow = true; im.castShadow = false; scene.add(im);
+    // на телефоне (узкий портретный кадр) — сетка 3×3, чтобы камера отсекала невидимые клетки; на ПК один меш (меньше вызовов)
+    const G = isTouch ? 3 : 1, cells = Array.from({ length: G * G }, () => []), span = (R + 1) * 2 / G;
+    mats.forEach(M => { const cx = Math.min(G - 1, Math.max(0, Math.floor((M.elements[12] + R + 1) / span))), cz = Math.min(G - 1, Math.max(0, Math.floor((M.elements[14] + R + 1) / span))); cells[cz * G + cx].push(M); });
+    for (const list of cells) {
+      if (!list.length) continue;
+      const im = new THREE.InstancedMesh(m.geometry, mat.length === 1 ? mat[0] : mat, list.length);
+      list.forEach((M, i) => im.setMatrixAt(i, M.clone().multiply(local)));
+      im.receiveShadow = true; im.castShadow = false; im.computeBoundingSphere(); scene.add(im);
+    }
   });
   void nearTrees;
 }
@@ -1105,6 +1117,7 @@ const audioState = () => {
     lx: menu ? 1 : P.g.position.x, lz: menu ? -3 : P.g.position.z, yaw: menu ? menuAng : camYaw, animals };
 };
 function frameInner() {
+  qualityFrame();   // карта теней не каждый кадр на слабых уровнях, адаптивное разрешение
   const dt = stepDt ?? Math.min(0.05, clk.getDelta());
   if (mode !== 'play') {
     windU.value += dt;
@@ -1329,7 +1342,7 @@ async function startGame(n, d, isNew) {
   if (!d) return;
   startAudio(); sfx('door', 0.4);
   d.look = CH.normLook(d.look, d.who); await ensureProto(d.look.t);
-  slot = n; applyState(d); mode = 'play'; save();
+  slot = n; applyState(d); mode = 'play'; save(); shadowProxies.rescan();
   if (preview) preview.g.visible = false; P.g.visible = true; menuView = 'main'; setFirstPerson(firstPerson);
   $('menu').classList.add('hide'); $('ui').style.display = '';
   if (isNew || !S.help) { S.help = true; setTimeout(() => info('Как тут жить', HELP_HTML), 700); }
@@ -1379,24 +1392,29 @@ const IN = initInterior({
   radio: { get on() { return !$('bMusic').classList.contains('off'); }, get playing() { return !$('bMusic').classList.contains('off'); }, toggle() { $('bMusic').click(); }, playNow() {} },
 });
 
+// профиль загрузки: performance.getEntriesByType('mark') / window.__hutorBoot
+const BOOT = {}; const bmark = (n, t0) => { const t = performance.now(); BOOT[n] = Math.round(t0 != null ? t - t0 : t); try { performance.mark('hutor:' + n); } catch (e) {} };
+const timed = (n, p) => p.then(v => { bmark(n); return v; });   // момент готовности (от начала навигации)
+window.__hutorBoot = BOOT;
 async function boot() {
+  bmark('boot');
   initAudio(); paintAudio();
   const l0 = latestSlot();
   const jobs = [
-    loadPack('assets/village.glb'), loadPack('assets/crops.glb'), loadPack('assets/nature.glb'), loadPack('assets/content.glb'),
-    loadPack('assets/world.glb', 1),   // мельница и колодец без «проволоки», папоротник, высокая трава
-    CH.loadAnimLib().then(tick), ensureProto(CH.normLook(l0 && l0.d.look, l0 && l0.d.who).t).then(tick),
-    loadAnim('cow', 'assets/cow.fbx'), loadAnim('sheep', 'assets/sheep.fbx'), loadAnim('pig', 'assets/pig.fbx'), loadAnim('horse', 'assets/horse.fbx'),
-    loadAudio().then(tick),
+    timed('village', loadPack('assets/village.glb')), timed('crops', loadPack('assets/crops.glb')), timed('nature', loadPack('assets/nature.glb')), timed('content', loadPack('assets/content.glb')),
+    timed('world', loadPack('assets/world.glb', 1)),   // мельница и колодец без «проволоки», папоротник, высокая трава
+    timed('animlib', CH.loadAnimLib().then(tick)), timed('proto', ensureProto(CH.normLook(l0 && l0.d.look, l0 && l0.d.who).t).then(tick)),
+    timed('cow', loadAnim('cow', 'assets/cow.glb')), timed('sheep', loadAnim('sheep', 'assets/sheep.glb')), timed('pig', loadAnim('pig', 'assets/pig.glb')), timed('horse', loadAnim('horse', 'assets/horse.glb')),
+    timed('audio', loadAudio().then(tick)),
   ];
-  await Promise.all(jobs); loaded = TOTAL - 1; tick();
+  await Promise.all(jobs); loaded = TOTAL - 1; tick(); bmark('assets');
   borrowWalk('cow', 'sheep', 'WalkSlow'); borrowWalk('cow', 'pig', 'WalkSlow');
-  buildWorld(); annotateInter(); X.build();
+  let t0 = performance.now(); buildWorld(); bmark('buildWorld', t0); t0 = performance.now(); annotateInter(); X.build(); bmark('contentBuild', t0);
   // единый стиль, тёплые окна, живой воздух (style.js, ambient.js)
   scene.traverse(o => { const c = o.children && o.children[0], k = c && { House_1: 1, Mill: 0.6, Stable: 0.55 }[c.name]; if (o.isGroup && k) lightWindows(o, k); });
   stylize(scene);
   amb = initAmbient({ scene, camera, renderer, chimney: new THREE.Vector3(HOUSE.x - 0.48, 10.5, HOUSE.z - 2.92), pond: { x: 12, z: 10 } });
-  post.onQuality(q => amb.setQuality(q));
+  post.onQuality(q => { amb.setQuality(q); if (getQuality().level !== q) setPerfQuality(q); });   // один выбор «Графика» для пост-обработки и для теней/разрешения
   flies.visible = false;   // старые светлячки заменены светящимися из ambient.js
   const inAmb = o => { for (let p = o; p; p = p.parent) if (p === amb.root) return true; return false; };
   menuPath = buildMenuPath(scene, { skip: o => o.isSkinnedMesh || inAmb(o) });
@@ -1405,8 +1423,9 @@ async function boot() {
   const l = latestSlot(); if (l) { S = l.d; slot = l.n; }
   S.look = CH.normLook(S.look, S.who); await ensureProto(S.look.t);
   applyState(S);
-  renderer.compile(scene, camera);
-  $('progWrap').style.display = 'none';
+  shadowProxies.rescan();
+  t0 = performance.now(); renderer.compile(scene, camera); bmark('compile', t0);
+  $('progWrap').style.display = 'none'; bmark('menu');
   ['mContinue', 'mNew', 'mLoad'].forEach(id => $(id).disabled = false);
   renderMenu();
   document.addEventListener('pointerdown', startAudio, { once: true });
@@ -1416,7 +1435,7 @@ async function boot() {
 boot().catch(e => { console.error(e); $('mContinue').style.display = ''; $('mContinue').textContent = 'Ошибка загрузки: ' + e.message; });
 
 // для отладки
-window.__hutor = { get S() { return S; }, get mode() { return mode; }, get slot() { return slot; }, camera, scene, renderer, get cam() { return { yaw: camYaw, pitch: camPitch, dist: camDist }; }, get target() { return currentTarget && currentTarget.id; }, act, tp(x, z) { P.g.position.set(x, 0, z); }, setMin(m) { S.min = m; }, inter, sleep, P: () => P,
+window.__hutor = { shadowProxies, get S() { return S; }, get mode() { return mode; }, get slot() { return slot; }, camera, scene, renderer, get cam() { return { yaw: camYaw, pitch: camPitch, dist: camDist }; }, get target() { return currentTarget && currentTarget.id; }, act, tp(x, z) { P.g.position.set(x, 0, z); }, setMin(m) { S.min = m; }, inter, sleep, P: () => P,
   CH, PAL, ENV, get amb() { return amb; }, get menuPath() { return menuPath; }, setMenuT(t) { menuT = t; mcInit = false; }, addAnimal(k) { const rec = { k, fed: false, ready: 0, petted: false }; S.animals.push(rec); spawnAnimal(rec, S.animals.length - 1); return animals[animals.length - 1]; },
   setCam(yaw, pitch, dist, fp) { if (fp != null) fpPitch = fp; if (yaw != null) camYaw = yaw; if (pitch != null) camPitch = pitch; if (dist != null) camDist = dist; }, setFirstPerson,
   step(n = 1, dt = 1 / 30) { stepDt = dt; try { for (let i = 0; i < n; i++) frameInner(); } finally { stepDt = null; } clk.getDelta(); },

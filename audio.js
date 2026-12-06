@@ -77,7 +77,7 @@ let musicOn = true, soundOn = true, musVol = 0.7, sfxVol = 0.9;
 try { const o = JSON.parse(localStorage.getItem(KEY) || '{}'); musicOn = o.m !== false; soundOn = o.s !== false; if (o.mv != null) musVol = o.mv; if (o.sv != null) sfxVol = o.sv; } catch (e) {}
 
 /* ---------------- граф ---------------- */
-export const SND = {};
+
 let actx = null, master, comp, limiter, meter, musG, ambG, ambDuck, sfxG, sfxIn, ambIn, musIn, started = false;
 const MUS_K = 0.6, AMB_K = 0.9;
 
@@ -103,26 +103,67 @@ export function initAudio() {
   // разблокировка на первом жесте (iOS — touchend)
   const unlock = () => startAudio();
   ['pointerdown', 'touchend', 'keydown'].forEach(ev => addEventListener(ev, unlock, { once: true, capture: true }));
-  document.addEventListener('visibilitychange', () => { if (!actx || !started) return; if (document.hidden) actx.suspend(); else actx.resume(); });
+  document.addEventListener('visibilitychange', () => { if (!actx || !started) return; if (document.hidden) { actx.suspend(); if (mus.src) mus.src.pause(); } else { actx.resume(); if (mus.src) mus.src.play().catch(() => {}); } });
   return actx;
 }
 export const getCtx = () => actx;
 
-/* ---------------- загрузка ---------------- */
-function decode(ab) { return new Promise((res, rej) => { const p = actx.decodeAudioData(ab, res, rej); if (p && p.then) p.then(res, rej); }); }
-async function fetchBuf(name) {
-  const r = await fetch(DIR + name + '.mp3'); if (!r.ok) throw new Error(r.status + ' ' + name);
-  return decode(await r.arrayBuffer());
+/* ---------------- загрузка: лениво и экономно ----------------
+   Раньше все 89 файлов декодировались до меню (~87 МБ PCM), а дорожка музыки целиком (~40–80 МБ).
+   Теперь:  • музыка — потоком через <audio> + MediaElementSource (в память не декодируется);
+            • петли фона — при первом включении слоя (на телефоне моно 22 кГц);
+            • короткие звуки — при первом вызове sfx() (моно, 32/22 кГц), частые прогреваются в простое после меню.
+   SND остаётся «словарём»: SND[имя] истинно для любого известного файла, буфер появляется после декодирования. */
+const isTouch = typeof matchMedia === 'function' && matchMedia('(pointer:coarse)').matches;
+// фон идёт через ФНЧ 9 кГц (ambTone), поэтому 24 кГц для петель на слух не отличить; на телефоне ещё и моно
+const SFX_RATE = isTouch ? 22050 : 32000, LOOP_RATE = isTouch ? 22050 : 24000, LOOP_MONO = isTouch;
+const LOOP_IDLE_FREE = 90;   // слой молчит дольше (с) — буфер отпускаем, при надобности декодируем снова
+const FILES = new Set([...LOOPS, ...Object.values(BANK).flatMap(b => b.f)]);
+const BUF = {};          // имя файла → AudioBuffer
+const pending = {};      // имя файла → Promise<AudioBuffer|null>
+export const SND = new Proxy(BUF, { get: (t, n) => t[n] || (FILES.has(n) ? true : undefined), has: (t, n) => FILES.has(n) });
+// частые звуки — прогреть в простое после меню; остальные (сова, рыбалка, улучшения…) — по первому требованию
+const WARM = ['amb_day', 'amb_wind', 'click', 'coins_1', 'coins_2', 'collect', ...N('step_grass', 6), ...N('step_dirt', 6),
+  'dig_1', 'harvest_1', 'water_1', 'well_1', 'door', ...N('bird', 4)];
+
+function decode(ctx, ab) { return new Promise((res, rej) => { const p = ctx.decodeAudioData(ab, res, rej); if (p && p.then) p.then(res, rej); }); }
+function toMono(b) {
+  if (b.numberOfChannels === 1) return b;
+  const n = b.length, out = actx.createBuffer(1, n, b.sampleRate), d = out.getChannelData(0), C = b.numberOfChannels;
+  for (let c = 0; c < C; c++) { const s = b.getChannelData(c); for (let i = 0; i < n; i++) d[i] += s[i] / C; }
+  return out;
 }
-export async function loadAudio(onProgress) {
+// декодирование сразу в нужную частоту: OfflineAudioContext пересэмплирует сам
+async function decodeAt(ab, rate, mono) {
+  const OC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  let b = null;
+  if (rate && rate < actx.sampleRate && OC) { try { b = await decode(new OC(1, 1, rate), ab.slice(0)); } catch (e) { b = null; } }
+  if (!b) b = await decode(actx, ab);
+  return mono ? toMono(b) : b;
+}
+function need(n) {
+  if (BUF[n]) return Promise.resolve(BUF[n]);
+  if (!actx || !FILES.has(n)) return Promise.resolve(null);
+  return pending[n] || (pending[n] = fetch(DIR + n + '.mp3')
+    .then(r => { if (!r.ok) throw new Error(r.status + ' ' + n); return r.arrayBuffer(); })
+    .then(ab => LOOPS.includes(n) ? decodeAt(ab, LOOP_RATE, LOOP_MONO) : decodeAt(ab, SFX_RATE, true))
+    .then(b => (BUF[n] = b), e => { console.warn('sound', n, e); return null; }));
+}
+let warmed = false;
+function warm() {
+  if (warmed || !actx) return; warmed = true;
+  const list = WARM.filter(n => FILES.has(n)); let i = 0;
+  const idle = window.requestIdleCallback || (f => setTimeout(f, 200));
+  const next = () => { if (i >= list.length) return; need(list[i++]).then(() => idle(next, { timeout: 1500 })); };
+  next();
+}
+/** Раньше ждала декодирования всех звуков; теперь только назначает прогрев на простой после меню и сразу возвращается. */
+export async function loadAudio() {
   if (!actx) initAudio(); if (!actx) return;
-  const names = [...new Set([...LOOPS, ...Object.values(BANK).flatMap(b => b.f)])];
-  let done = 0;
-  await Promise.all(names.map(async n => {
-    try { SND[n] = await fetchBuf(n); } catch (e) { console.warn('sound', n, e); }
-    if (onProgress) onProgress(++done / names.length);
-  }));
+  setTimeout(warm, 2500);
 }
+/** Сколько PCM держим в памяти (байты) — для отладки */
+export function audioMemory() { let b = 0, n = 0; for (const k in BUF) { const x = BUF[k]; b += x.length * x.numberOfChannels * 4; n++; } return { buffers: n, pcmMB: +(b / 1e6).toFixed(1), music: 'stream' }; }
 
 /* ---------------- громкость, кнопки ---------------- */
 export function applyVol() {
@@ -175,7 +216,15 @@ export function sfx(name, vol = 1, o = {}) {
   let i = (Math.random() * files.length) | 0;
   if (files.length > 1 && i === lastIdx[key]) i = (i + 1) % files.length;
   lastIdx[key] = i;
-  const buf = SND[files[i]]; if (!buf) return null;
+  const buf = BUF[files[i]];
+  if (!buf) {   // ещё не декодирован: грузим и играем, если успели быстро (иначе звук уже не к месту)
+    if (FILES.has(files[i])) { const t0 = performance.now(); need(files[i]).then(buf2 => { if (buf2 && performance.now() - t0 < 600) play(buf2, vol, o, b); }); }
+    return null;
+  }
+  return play(buf, vol, o, b);
+}
+function play(buf, vol, o, b) {
+  if (!actx || !soundOn) return null;
   const s = actx.createBufferSource(); s.buffer = buf;
   s.playbackRate.value = o.rate ?? (b && b.r ? rand(b.r[0], b.r[1]) : rand(0.97, 1.03));
   const g = actx.createGain(); g.gain.value = vol * (b ? b.v : 1);
@@ -216,7 +265,9 @@ class Bed {
   constructor(name, dest, xf = 3) { this.name = name; this.xf = xf; this.next = 0; this.out = actx.createGain(); this.out.gain.value = 0; this.out.connect(dest); this.level = 0; this.live = new Set(); }
   set(v, tc = 1) { if (Math.abs(v - this.level) < 1e-4) return; this.level = v; this.out.gain.setTargetAtTime(v, actx.currentTime, tc); }
   pump() {
-    const b = SND[this.name]; if (!b) return;
+    const b = BUF[this.name]; if (!b) { if (this.level > 1e-4) need(this.name); return; }
+    if (this.level > 1e-4 || this.live.size || this.used === undefined) this.used = actx.currentTime;
+    else if (actx.currentTime - this.used > LOOP_IDLE_FREE && !loopBusy(this.name)) { delete BUF[this.name]; delete pending[this.name]; this.used = undefined; return; }
     if (this.level < 1e-4) {   // слой затих — не держим лишних источников
       if (this.next && this.out.gain.value < 1e-3) { this.live.forEach(s => { try { s.stop(); } catch (e) {} }); this.live.clear(); this.next = 0; }
       if (!this.next) return;
@@ -239,6 +290,7 @@ class Bed {
   }
 }
 const beds = {};
+const loopBusy = n => [...Object.values(beds), ...Object.values(extra).map(e => e.bed)].some(b => b.name === n && (b.level > 1e-4 || b.live.size));
 let fireP = null;
 const extra = {};   // дополнительные петли: камин в доме и т.п.
 /** Петля из точки: setLoop('fireplace', 'fire', { x, z, vol }) — включить/передвинуть; setLoop('fireplace', null) — выключить.
@@ -258,31 +310,54 @@ export function setLoop(id, name, o = {}) {
 }
 function pumpAll() { if (!actx || actx.state !== 'running') return; for (const n in beds) beds[n].pump(); for (const k in extra) extra[k].bed.pump(); }
 
-/* ---------------- музыка ---------------- */
-const mus = { src: null, g: null, name: '', wait: 10, loading: false, recent: [], part: 'day' };
+/* ---------------- музыка: потоком через <audio> ----------------
+   Один элемент <audio> на всю игру (iOS разрешает ему играть после первого жеста),
+   звук идёт через MediaElementSource → общая громкость музыки → шина musIn. */
+const mus = { src: null, g: null, el: null, name: '', wait: 10, loading: false, recent: [], part: 'day', tok: 0, fading: false };
+function silentWav() {   // 0.05 с тишины — «разблокировать» элемент в момент жеста
+  const n = 1200, b = new ArrayBuffer(44 + n * 2), v = new DataView(b), w = (o, t) => [...t].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 24000, true); v.setUint32(28, 48000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
+  return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
+}
+function musEl() {
+  if (mus.el || !actx) return mus.el;
+  const el = new Audio(); el.preload = 'auto'; el.loop = false;
+  try {
+    const node = actx.createMediaElementSource(el);
+    mus.g = actx.createGain(); mus.g.gain.value = 0; node.connect(mus.g); mus.g.connect(musIn);
+  } catch (e) { console.warn('music element', e); return null; }
+  el.addEventListener('ended', () => { if (mus.src === el) { mus.src = null; mus.wait = rand(70, 150); } });
+  el.addEventListener('timeupdate', () => {   // мягкий конец: за 6 с до финала уводим громкость
+    if (mus.src !== el || mus.fading || !isFinite(el.duration)) return;
+    const left = el.duration - el.currentTime;
+    if (left < 6) { mus.fading = true; const g = mus.g.gain, t = actx.currentTime; g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(0, t + Math.max(0.1, left - 0.05)); }
+  });
+  mus.el = el;
+  return el;
+}
 function musicStop(sec = 2) {
-  if (!mus.src) return; const t = actx.currentTime, g = mus.g.gain;
+  if (!mus.src) return; const t = actx.currentTime, g = mus.g.gain, el = mus.src, tok = mus.tok;
   g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(0, t + sec);
-  try { mus.src.stop(t + sec + 0.05); } catch (e) {}
+  setTimeout(() => { if (mus.tok === tok && !mus.src) el.pause(); }, (sec + 0.1) * 1000);
   mus.src = null; mus.wait = rand(40, 80);
 }
 async function musicStart(part) {
+  if (mus.src || mus.loading) return;
   const pool = Object.keys(TRACKS).filter(n => TRACKS[n].when.includes(part) && !mus.recent.includes(n));
   const list = pool.length ? pool : Object.keys(TRACKS).filter(n => TRACKS[n].when.includes(part));
   const name = list[(Math.random() * list.length) | 0];
-  mus.loading = true;
-  let buf = null;
-  try { buf = await fetchBuf(name); } catch (e) { console.warn('music', name, e); }
+  const el = musEl(); if (!el) { mus.wait = 60; return; }
+  mus.loading = true; const tok = ++mus.tok;
+  mus.g.gain.cancelScheduledValues(actx.currentTime); mus.g.gain.value = 0;
+  el.src = DIR + name + '.mp3';
+  try { await el.play(); } catch (e) { console.warn('music', name, e); mus.loading = false; mus.wait = 30; return; }
   mus.loading = false;
-  if (!buf || !musicOn || mus.src) { mus.wait = 30; return; }
-  const s = actx.createBufferSource(), g = actx.createGain(); s.buffer = buf; s.connect(g); g.connect(musIn);
-  const t = actx.currentTime + 0.05, v = TRACKS[name].v, end = t + buf.duration;
-  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + 4);          // мягкое начало
-  g.gain.setValueAtTime(v, end - 6); g.gain.linearRampToValueAtTime(0, end - 0.05); // и мягкий конец
-  s.start(t);
-  Object.assign(mus, { src: s, g, name, part });
+  if (tok !== mus.tok || !musicOn || mus.src) { if (tok === mus.tok) el.pause(); mus.wait = 30; return; }
+  const t = actx.currentTime + 0.05, v = TRACKS[name].v, g = mus.g.gain;
+  g.setValueAtTime(0, t); g.linearRampToValueAtTime(v, t + 4);          // мягкое начало
+  Object.assign(mus, { src: el, name, part, fading: false });
   mus.recent = [name, ...mus.recent].slice(0, 2);
-  s.onended = () => { s.disconnect(); g.disconnect(); if (mus.src === s) { mus.src = null; mus.wait = rand(70, 150); } };
 }
 function updateMusic(dt, part) {
   if (mus.src) {
@@ -303,6 +378,8 @@ export function startAudio() {
     // iOS: короткий пустой буфер в момент жеста открывает вывод
     const b = actx.createBuffer(1, 1, 22050), s = actx.createBufferSource(); s.buffer = b; s.connect(actx.destination); s.start(0);
     started = true;
+    const el = musEl(); if (el && !mus.src) { el.src = silentWav(); const p = el.play(); if (p && p.catch) p.catch(() => {}); }
+    warm();
     for (const n of LOOPS) beds[n] = new Bed(n, ambIn, n === 'fire' ? 2 : 3.5);
     // костёр звучит из точки костра
     fireP = panner(0, 0.6, 0, 2.5, 1.3); beds.fire.out.disconnect(); beds.fire.out.connect(fireP); fireP.connect(ambIn);
@@ -368,7 +445,7 @@ export function audioDebug() {
     state: actx && actx.state, started, music: mus.src ? mus.name : (mus.loading ? 'loading' : `wait ${mus.wait.toFixed(0)}s`),
     beds: Object.fromEntries(Object.entries(beds).map(([k, b]) => [k, +b.level.toFixed(3)])),
     peakDb: +(20 * Math.log10(pk + 1e-9)).toFixed(1), rmsDb: +(10 * Math.log10(ss / a.length + 1e-12)).toFixed(1),
-    loaded: Object.keys(SND).length, comp: comp.reduction && +(comp.reduction.value ?? comp.reduction).toFixed?.(1),
+    loaded: Object.keys(BUF).length, mem: audioMemory(), comp: comp.reduction && +(comp.reduction.value ?? comp.reduction).toFixed?.(1),
   };
 }
-if (typeof window !== 'undefined') window.__hutorAudio = { get actx() { return actx; }, SND, BANK, TRACKS, sfx, onFootstep, animalCall, setLoop, audioDebug, extra, get meter() { return meter; }, mus, beds, musicStart: p => musicStart(p || 'day'), musicStop };
+if (typeof window !== 'undefined') window.__hutorAudio = { get actx() { return actx; }, SND, BUF, audioMemory, BANK, TRACKS, sfx, onFootstep, animalCall, setLoop, audioDebug, extra, get meter() { return meter; }, mus, beds, musicStart: p => musicStart(p || 'day'), musicStop };
