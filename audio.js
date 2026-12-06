@@ -38,7 +38,9 @@ export const BANK = {
   door_close: { f: ['door_close'], v: 0.6 },
   cast:       { f: ['cast'], v: 0.75 },
   reel:       { f: ['reel'], v: 0.6 },
-  fish_bite:  { f: ['fish_bite'], v: 0.8 },
+  fish_bite:  { f: ['fish_bite'], v: 0.8 },           // поплавок дёрнулся дважды
+  plop:       { f: ['plop'], v: 0.8 },                // наживка упала в воду
+  rustle:     { f: N('rustle', 3), v: 0.7 },          // листва, кусты
   splash:     { f: ['splash'], v: 0.8 },
   stove:      { f: ['stove'], v: 0.8 },
   bed:        { f: ['bed'], v: 0.8 },
@@ -57,6 +59,7 @@ export const BANK = {
 const ALIAS = {
   water_1: 'well', water_2: 'water', pop_1: 'harvest', pop_2: 'harvest', dig_1: 'dig', dig_2: 'dig',
   chop_1: 'chop', chop_2: 'chop', chop_3: 'chop', mushroom: 'pick_mushroom', step: 'step_grass',
+  bite: 'fish_bite', fish_splash: 'splash', bucket: 'well', sprinkler: 'water', leaves: 'rustle', fireplace: 'stove',
 };
 const LOOPS = ['amb_day', 'amb_wind', 'amb_night', 'rain', 'fire'];
 // музыка грузится по одной дорожке, когда приходит её очередь (экономит память)
@@ -219,7 +222,7 @@ class Bed {
       const off = Math.random() * (b.duration - 2 * xf);
       this.seg(b, now + 0.03, off, false, xf);
     }
-    while (this.next < now + 2.5) this.seg(b, this.next, 0, true, xf);
+    while (this.next < now + 3) this.seg(b, this.next, 0, true, xf);
   }
   seg(b, t, off, fadeIn, xf) {
     const s = actx.createBufferSource(), g = actx.createGain(); s.buffer = b; s.connect(g); g.connect(this.out);
@@ -233,6 +236,23 @@ class Bed {
 }
 const beds = {};
 let fireP = null;
+const extra = {};   // дополнительные петли: камин в доме и т.п.
+/** Петля из точки: setLoop('fireplace', 'fire', { x, z, vol }) — включить/передвинуть; setLoop('fireplace', null) — выключить.
+    name — любой из LOOPS ('fire', 'rain', 'amb_wind', ...). Без x/z звучит «везде». */
+export function setLoop(id, name, o = {}) {
+  if (!actx || !started) return;
+  let e = extra[id];
+  if (!name) { if (e) e.bed.set(0, 0.5); return; }
+  if (!e || e.name !== name) {
+    if (e) e.bed.set(0, 0.3);
+    const p = panner(0, 1, 0, o.ref ?? 2.5, o.roll ?? 1.4), bed = new Bed(name, p, 2);
+    p.connect(ambIn); e = extra[id] = { name, bed, p, pos: o.x !== undefined };
+    bed.out.disconnect(); bed.out.connect(e.pos ? p : ambIn);
+  }
+  if (o.x !== undefined) setPos(e.p, o.x, o.y ?? 0.8, o.z);
+  e.bed.set(o.vol ?? 1, 0.8);
+}
+function pumpAll() { if (!actx || actx.state !== 'running') return; for (const n in beds) beds[n].pump(); for (const k in extra) extra[k].bed.pump(); }
 
 /* ---------------- музыка ---------------- */
 const mus = { src: null, g: null, name: '', wait: 10, loading: false, recent: [], part: 'day' };
@@ -283,6 +303,7 @@ export function startAudio() {
     // костёр звучит из точки костра
     fireP = panner(0, 0.6, 0, 2.5, 1.3); beds.fire.out.disconnect(); beds.fire.out.connect(fireP); fireP.connect(ambIn);
     mus.wait = 8;
+    setInterval(pumpAll, 500);   // петли не зависят от частоты кадров
   }
 }
 
@@ -302,7 +323,7 @@ export function updateAudio(dt, st) {
   beds.rain.set(0.75 * rain, 2.5);
   beds.fire.set(st.fire ? 1 : 0, st.fire ? 1.2 : 0.6);
   if (st.firePos) setPos(fireP, st.firePos.x, 0.6, st.firePos.z);
-  for (const n in beds) beds[n].pump();
+  pumpAll();
   // приглушить фон, пока играет музыка
   ambDuck.gain.setTargetAtTime(mus.src ? 0.72 : 1, actx.currentTime, 1.5);
   // птицы днём (на рассвете чаще), сова ночью
@@ -346,4 +367,4 @@ export function audioDebug() {
     loaded: Object.keys(SND).length, comp: comp.reduction && +(comp.reduction.value ?? comp.reduction).toFixed?.(1),
   };
 }
-if (typeof window !== 'undefined') window.__hutorAudio = { get actx() { return actx; }, SND, BANK, TRACKS, sfx, onFootstep, animalCall, audioDebug, get meter() { return meter; }, mus, beds, musicStart: p => musicStart(p || 'day'), musicStop };
+if (typeof window !== 'undefined') window.__hutorAudio = { get actx() { return actx; }, SND, BANK, TRACKS, sfx, onFootstep, animalCall, setLoop, audioDebug, extra, get meter() { return meter; }, mus, beds, musicStart: p => musicStart(p || 'day'), musicStop };
