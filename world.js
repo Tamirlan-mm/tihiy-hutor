@@ -167,7 +167,7 @@ export const RESERVED = [
 export const isReserved = (x, z, pad = 0) => RESERVED.some(a => a.r ? Math.hypot(x - a.x, z - a.z) < a.r + pad : (Math.abs(x - a.x) < a.hw + pad && Math.abs(z - a.z) < a.hd + pad));
 
 /* ---------- инстансинг готовой модели (лес у края поляны, папоротники) ---------- */
-function instanceModel(scene, t, list, opt) {
+export function instanceModel(scene, t, list, opt = {}) {
   // list: [{x,y,z,s,rot}] → по секторам, чтобы камера отсекала невидимые
   const SECT = opt.sectors || 6, groups = Array.from({ length: SECT }, () => []);
   for (const p of list) groups[Math.floor(((Math.atan2(p.z, p.x) / (Math.PI * 2)) + 1) % 1 * SECT) % SECT].push(p);
@@ -176,7 +176,7 @@ function instanceModel(scene, t, list, opt) {
   const parts = [];
   t.obj.traverse(m => {
     if (!m.isMesh) return;
-    const mats = [].concat(m.material).map(x => { const c = x.clone(); if (c.alphaTest && opt.wind) opt.wind(c, opt.windK ?? 0.012); return c; });
+    const mats = [].concat(m.material).map(x => { let c = x.clone(); if (opt.mat) c = opt.mat(c) || c; if ((c.alphaTest || opt.windAll) && opt.wind) opt.wind(c, opt.windK ?? 0.012); return c; });
     parts.push({ geo: m.geometry, mat: mats.length === 1 ? mats[0] : mats, local: off.clone().multiply(m.matrixWorld) });
   });
   const out = [];
@@ -272,7 +272,8 @@ export function buildForest({ scene, renderer, T, isFree, wind, touch }) {
     if (!spaced(x, z, r < 36 ? 3.6 : 3.2)) continue;
     const pine = R() < 0.35 + (r - 31) / 35, k = pine ? 3 + (R() < 0.5 ? 0 : 1) : (R() * 3 | 0);
     const [name, h0, h1] = TREES[k], t = T[name]; if (!t) continue;
-    const p = { x, z, y: heightAt(x, z) - 0.15, s: lerp(h0, h1, R()) / t.sy, rot: R() * 6.283 };
+    const young = R() < 0.22 ? lerp(0.4, 0.65, R()) : 1;                                 // подрост: разная высота опушки
+    const p = { x, z, y: heightAt(x, z) - 0.15, s: lerp(h0, h1, R()) * young / t.sy, rot: R() * 6.283 };
     (r < 36.5 ? near : nearOut)[k].push(p); mark(p); placed++;
   }
   const meshes = [];
@@ -282,16 +283,16 @@ export function buildForest({ scene, renderer, T, isFree, wind, touch }) {
     if (nearOut[k].length) meshes.push(...instanceModel(scene, T[name], nearOut[k], { wind, castShadow: false, sectors: 6 }));
   });
   // подлесок на опушке: папоротники и кусты
-  const ferns = [], bushes = [];
-  for (let i = 0; i < (touch ? 90 : 170); i++) {
-    const a = R() * Math.PI * 2, r = 30.6 + R() * 11, x = Math.cos(a) * r, z = Math.sin(a) * r;
+  const under = { Fern_1: [], Bush_Common_Flowers: [], BushBerries_2: [], Plant_1: [], Grass_Wispy_Tall: [] };
+  const kinds = [['Fern_1', 0.45, 0.7, 1.3], ['Bush_Common_Flowers', 0.2, 1, 1.7], ['BushBerries_2', 0.12, 0.8, 1.3], ['Plant_1', 0.13, 0.5, 0.9], ['Grass_Wispy_Tall', 0.1, 0.6, 1]];
+  for (let i = 0; i < (touch ? 150 : 320); i++) {
+    const a = R() * Math.PI * 2, r = 29.8 + Math.pow(R(), 1.4) * 13, x = Math.cos(a) * r, z = Math.sin(a) * r;
     if (!isFree(x, z, 1)) continue;
-    const y = heightAt(x, z) - 0.05;
-    if (R() < 0.7) { if (T.Fern_1) ferns.push({ x, z, y, s: lerp(0.7, 1.25, R()) / T.Fern_1.sy, rot: R() * 6.283 }); }
-    else if (T.Bush_Common_Flowers) bushes.push({ x, z, y, s: lerp(1, 1.6, R()) / T.Bush_Common_Flowers.sy, rot: R() * 6.283 });
+    let q = R(), k = kinds[0]; for (const kk of kinds) { if (q < kk[1]) { k = kk; break; } q -= kk[1]; }
+    const t = T[k[0]]; if (!t) continue;
+    under[k[0]].push({ x, z, y: heightAt(x, z) - 0.05, s: lerp(k[2], k[3], R()) / t.sy, rot: R() * 6.283 });
   }
-  if (ferns.length) meshes.push(...instanceModel(scene, T.Fern_1, ferns, { wind, windK: 0.05, sectors: 4 }));
-  if (bushes.length) meshes.push(...instanceModel(scene, T.Bush_Common_Flowers, bushes, { wind, windK: 0.02, sectors: 4 }));
+  for (const [name, list] of Object.entries(under)) if (list.length && T[name]) meshes.push(...instanceModel(scene, T[name], list, { wind, windK: /Fern|Grass|Plant/.test(name) ? 0.05 : 0.02, windAll: true, sectors: 4 }));
   // 2) дальний лес — импостеры: r 38…330, пятнами, до границы леса в горах
   const names = TREES.map(t => t[0]).filter(n => T[n]);
   const atlas = bakeImpostors(renderer, T, names);
