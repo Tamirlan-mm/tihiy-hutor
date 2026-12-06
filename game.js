@@ -165,6 +165,28 @@ async function loadAnim(key, url) {
   }).reduce((a, b, i, arr) => arr.length === 1 ? b : arr, null); });
   A[key] = { scene: o, animations: o.animations, userData: {} };
 }
+// у овцы и свиньи в паке нет ходьбы: переносим шаг коровы (тот же скелет) через повороты относительно позы покоя
+function borrowWalk(from, to, name) {
+  const src = A[from], dst = A[to]; if (!src || !dst || dst.animations.some(c => c.name.split('|').pop() === name)) return;
+  const clip = src.animations.find(c => c.name.split('|').pop() === name); if (!clip) return;
+  const rest = sc => { const m = {}; sc.traverse(o => { if (o.isBone) m[o.name] = o; }); return m; };
+  const rs = rest(src.scene), rd = rest(dst.scene);
+  const len = r => r.Body ? r.Body.position.length() : 1, k = len(rd) / len(rs);
+  const tracks = [], q = new THREE.Quaternion(), qs = new THREE.Quaternion(), qd = new THREE.Quaternion();
+  for (const t of clip.tracks) {
+    const [bone, prop] = t.name.split('.'); const s0 = rs[bone], d0 = rd[bone]; if (!s0 || !d0) continue;
+    const v = t.values.slice();
+    if (prop === 'quaternion') {
+      qs.copy(s0.quaternion).invert(); qd.copy(d0.quaternion);
+      for (let i = 0; i < v.length; i += 4) { q.fromArray(v, i); q.premultiply(qs).premultiply(qd); q.toArray(v, i); }
+    } else if (prop === 'position') {
+      for (let i = 0; i < v.length; i += 3) for (let j = 0; j < 3; j++) v[i + j] = d0.position.getComponent(j) + (v[i + j] - s0.position.getComponent(j)) * k;
+    } else continue;
+    tracks.push(new (t.constructor)(t.name, t.times, v));
+  }
+  const c = new THREE.AnimationClip('Borrowed|' + name, clip.duration, tracks); c.userData = { speedK: 1 / k };
+  dst.animations.push(c);
+}
 const SND = {}; let actx = null;
 async function loadSound(name, url) {
   try { const r = await fetch(url); const ab = await r.arrayBuffer(); SND[name] = await actx.decodeAudioData(ab); } catch (e) { console.warn('sound', name, e); }
@@ -484,7 +506,7 @@ function updateAnimals(dt, gdt) {
     }
     const dx = an.tx - g.position.x, dz = an.tz - g.position.z, dist = Math.hypot(dx, dz);
     if (dist > 0.15 && canWalk) {
-      play(a, 'WalkSlow'); const sp = 0.55 * dt; g.position.x += dx / dist * sp; g.position.z += dz / dist * sp;
+      play(a, 'WalkSlow'); a.acts.WalkSlow.timeScale = a.acts.WalkSlow.getClip().userData.speedK || 1; const sp = 0.55 * dt; g.position.x += dx / dist * sp; g.position.z += dz / dist * sp;
       const want = Math.atan2(dx, dz); g.rotation.y += Math.atan2(Math.sin(want - g.rotation.y), Math.cos(want - g.rotation.y)) * Math.min(1, dt * 3);
     } else {
       play(a, 'Idle');
@@ -1240,6 +1262,7 @@ async function boot() {
     ...sounds.map(f => loadSound(f.replace(/\.(mp3|ogg)$/, ''), 'assets/sfx/' + f)),
   ];
   await Promise.all(jobs); loaded = TOTAL - 1; tick();
+  borrowWalk('cow', 'sheep', 'WalkSlow'); borrowWalk('cow', 'pig', 'WalkSlow');
   buildWorld(); annotateInter();
   // в меню на фоне — хутор из последнего сохранения (или новый)
   const l = latestSlot(); if (l) { S = l.d; slot = l.n; }
