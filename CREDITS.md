@@ -6,7 +6,7 @@
 
 | Пак | Страница | Что взято |
 |---|---|---|
-| LowPoly Crops Pack | https://opengameart.org/content/lowpoly-crops-pack | стадии роста овощей, урожай (`assets/crops.glb`) |
+| LowPoly Crops Pack | https://opengameart.org/content/lowpoly-crops-pack | стадии роста овощей, урожай (`assets/crops.glb`); апельсиновое дерево, ягодный куст, плоды для сада и леса (`assets/content.glb`) |
 | LowPoly Medieval Village Pack | https://opengameart.org/content/lowpoly-medieval-village-pack | домик, мельница, хлев, колодец, забор, сено, лавка, костёр (`assets/village.glb`) |
 | LowPoly Survival Pack | https://opengameart.org/content/lowpoly-survival-pack | топор, брёвна (`assets/village.glb`) |
 | Stylized Nature MegaKit | https://opengameart.org/content/stylized-nature-megakit | деревья, ели, кусты, трава, цветы, камни (`assets/nature.glb`) |
@@ -14,6 +14,8 @@
 | Ultimate Animated Character Pack | https://opengameart.org/content/animated-characters-pack | фермерша (Cowboy_Female), фермер (Casual_Male) |
 
 Статичные модели переконвертированы из OBJ в GLB, текстуры уменьшены до 512 px. У персонажей перекрашена кожа.
+
+Пруд (вода, камыш, кувшинки), мостки, удочка, поплавок, рыбы, стрекозы, боровики, рамки грядок, парники, дождеватель и кормушка — собраны прямо в коде игры (`pond.js`, `forage.js`, `content.js`), без сторонних ресурсов.
 
 ## Звуки и музыка — OpenGameArt (CC0)
 
