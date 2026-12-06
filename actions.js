@@ -508,7 +508,9 @@ export function animalPost(an, dt, walking) {
     const hp = V().setFromMatrixPosition(head.matrixWorld);
     const to = V(P.position.x - hp.x, 0, P.position.z - hp.z);
     let ang = Math.atan2(to.x, to.z) - ry; ang = Math.atan2(Math.sin(ang), Math.cos(ang));
-    ang = clamp(ang, -1.0, 1.0) * (ANIM_LOOK[an.rec.k] || 1) * (x.pet > 0 ? 0.6 : 1);
+    // вплотную к герою голову почти не поворачиваем — иначе морда утыкается в него
+    const hd = Math.hypot(to.x, to.z), close = clamp((hd - 0.5) / 0.7, 0.15, 1);
+    ang = clamp(ang, -1.0, 1.0) * (ANIM_LOOK[an.rec.k] || 1) * (x.pet > 0 ? 0.6 : 1) * close;
     x.lookYaw += (ang - x.lookYaw) * Math.min(1, dt * 4);
     const k = EASE.sio(x.look);
     rotBoneW(neck, _up, x.lookYaw * 0.5 * k);
@@ -596,7 +598,10 @@ SCRIPTS.feed = (act, opts, r) => {
   const an = opts.target && opts.target.animal; if (!an) return null;
   const D = act.D;
   const hay = PR.hay(); world.add(hay); hay.visible = false;
-  const drop = animalPt(an, 0, 1.25); drop.y = 0.06;
+  // кладём перед мордой, чуть ближе к герою: животное ест, не опуская голову на охапку сверху
+  const gA = an.a.g, lxH = (r.o.x - gA.position.x) * Math.cos(gA.rotation.y) - (r.o.z - gA.position.z) * Math.sin(gA.rotation.y);
+  const drop = animalPt(an, Math.sign(lxH || 1) * 0.4, 1.13); drop.y = 0.06;
+  if (an._x && an._x.hay) { an._x.hay.removeFromParent(); an._x.hay = null; }   // недоеденная прошлая охапка
   const dl = r.toL(drop);
   const T = { pop: 0.15, show: 0.65, bend: 1.35, put: 1.6, release: 1.8, end: D - 0.15 };
   const K = {
@@ -1123,9 +1128,9 @@ SCRIPTS.cook = (act, opts, r) => {
       // по кругу в котелке, в конце — постучать о край
       const a = (t - 0.3) * 6.5, stir = clamp((t - 0.3) / 0.3, 0, 1) * (1 - clamp((t - D + 0.6) / 0.3, 0, 1));
       const tipP = V().copy(pot).add(V(Math.cos(a) * 0.08 * stir, -0.02, Math.sin(a) * 0.08 * stir));
-      const handP = V().copy(tipP).add(r.dirW(0.12, 0.3, -0.18));
+      const handP = V().copy(tipP).add(r.dirW(0.14, 0.36, -0.22));
       const dir = V().copy(tipP).sub(handP).normalize();
-      ld.position.copy(handP).addScaledVector(dir, -0.08); ld.quaternion.setFromUnitVectors(V(0, 1, 0), dir);
+      ld.position.copy(handP).addScaledVector(dir, -0.1); ld.quaternion.setFromUnitVectors(V(0, 1, 0), dir);
       r.ik('R', handP, r.W(0.6, 0.35, -0.2), w * clamp(t / 0.25, 0, 1));
       r.hand('R', dir, r.dirW(0, 0, 1), w * 0.7);
       // левая — на краю котелка

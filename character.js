@@ -406,6 +406,15 @@ function gaitSpeed(name) { const c = getClip(PL.inst.proto, name); return Math.m
 // Вызывать каждый кадр, когда игрок свободен. speed — м/с по земле
 export function locomote(speed, dt) {
   const i = PL.inst; if (!i || PL.mode !== 'loco') return;
+  // поворот на месте: не скользим на стопах, а переступаем
+  const yaw = i.g ? i.g.rotation.y : 0, dy = PL.lastYaw == null ? 0 : Math.atan2(Math.sin(yaw - PL.lastYaw), Math.cos(yaw - PL.lastYaw));
+  PL.lastYaw = yaw; PL.turnRate = (PL.turnRate || 0) + ((dt > 0 && Math.abs(dy) < 0.6 ? Math.abs(dy) / dt : 0) - (PL.turnRate || 0)) * Math.min(1, dt * 12);
+  if (speed < 0.2 && PL.turnRate > 1.6 && !PL.carry && !PL.fp) {
+    PL.idleT = 0; PL.variant = null;
+    const a = play(i, 'walk', { fade: 0.15 });
+    if (a) a.timeScale = clamp(PL.turnRate * 0.3, 0.7, 1.5);
+    return;
+  }
   if (speed < 0.2) {
     PL.idleT += dt;
     if (PL.carry) { const a = play(i, 'carry', { fade: 0.3 }); if (a) a.timeScale = 0; return; }

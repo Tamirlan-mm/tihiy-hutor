@@ -123,11 +123,14 @@ export function shears() {
 // Половник: рукоять вдоль +Y, черпак на конце
 export function ladle() {
   const g = new THREE.Group(); g.name = 'prop_ladle';
-  const wood = M('#b98a52');
-  part(g, new THREE.CylinderGeometry(0.011, 0.014, 0.4, 6), wood, 0, 0.2, 0);
-  const bowl = new THREE.SphereGeometry(0.05, 9, 5, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2);
-  part(g, bowl, M('#b98a52', { side: THREE.DoubleSide, k: 'd' }), 0, 0.42, 0.03, Math.PI, 0, 0);
-  g.userData = { tip: new THREE.Vector3(0, 0.42, 0.03) };
+  // светлая берёза: на фоне тёмного устья печи и чугунка её видно
+  const wood = M('#e2bf86');
+  part(g, new THREE.CylinderGeometry(0.016, 0.02, 0.5, 7), wood, 0, 0.25, 0);
+  part(g, new THREE.SphereGeometry(0.024, 7, 5), wood, 0, 0.005, 0);                  // набалдашник
+  const bowl = new THREE.SphereGeometry(0.075, 12, 6, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2);
+  part(g, bowl, M('#e2bf86', { side: THREE.DoubleSide, k: 'd' }), 0, 0.53, 0.045, Math.PI, 0, 0);
+  part(g, new THREE.TorusGeometry(0.075, 0.008, 4, 14), M('#c99a5e'), 0, 0.53, 0.045, Math.PI / 2, 0, 0);   // ободок черпака
+  g.userData = { tip: new THREE.Vector3(0, 0.53, 0.045) };
   return g;
 }
 

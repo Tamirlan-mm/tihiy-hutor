@@ -315,7 +315,8 @@ export function rodChanged() {
   const n = g.attributes.position.count, a = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) { const y = g.attributes.position.getY(i); const band = lv === 2 ? Math.abs(((y / 0.32) % 1) - 0.5) > 0.45 : y < 0.4; const cc = band ? ring : c; a.set([cc.r, cc.g, cc.b], i * 3); }
   g.setAttribute('color', new THREE.BufferAttribute(a, 3));
-  rodMesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 })); rodMesh.castShadow = true;
+  rodMesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 })); rodMesh.castShadow = true; rodMesh.frustumCulled = false;
+  rodMesh.userData.base = Float32Array.from(g.attributes.position.array); bendCur = -1;
   reelMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.035, 12), new THREE.MeshStandardMaterial({ color: lv === 3 ? '#c99a3a' : '#5d646a', roughness: 0.4, metalness: 0.5 }));
   reelMesh.rotation.z = Math.PI / 2; reelMesh.position.set(0, 0.3, 0.045);
   rod.add(rodMesh, reelMesh); rod.userData.L = L;
@@ -338,7 +339,7 @@ function fishMesh(f, tint) {
   const fin = new THREE.MeshStandardMaterial({ color: tint || f.fin, roughness: 0.6, side: THREE.DoubleSide });
   const grp = new THREE.Group(), bodyM = new THREE.Mesh(g, mat); grp.add(bodyM);
   const ts = new THREE.Shape(); ts.moveTo(0, 0); ts.lineTo(0.24, f.h * 0.55); ts.lineTo(0.16, 0); ts.lineTo(0.24, -f.h * 0.55); ts.lineTo(0, 0);
-  const tg = new THREE.ShapeGeometry(ts); tg.rotateY(Math.PI / 2); const tail = new THREE.Mesh(tg, fin); tail.position.z = -0.45; grp.add(tail);
+  const tg = new THREE.ShapeGeometry(ts); tg.rotateY(Math.PI / 2); const tail = new THREE.Mesh(tg, fin); tail.position.z = -0.45; grp.add(tail); grp.userData.tail = tail;
   const ds = new THREE.Shape(); ds.moveTo(-0.16, 0); ds.lineTo(0.1, 0.13); ds.lineTo(0.18, 0); ds.lineTo(-0.16, 0);
   const dg = new THREE.ShapeGeometry(ds); dg.rotateY(-Math.PI / 2); const dor = new THREE.Mesh(dg, fin); dor.position.set(0, f.h * 0.44, -0.02); grp.add(dor);
   const eye = new THREE.MeshStandardMaterial({ color: '#141414', roughness: 0.2 });
@@ -438,7 +439,9 @@ function catchFish() {
   const step = () => {
     const t = Math.min(1, (performance.now() - t0) / 1300), e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
     m.position.lerpVectors(from, to, e); m.position.y += Math.sin(t * Math.PI) * 1.9;
-    m.rotation.set(-Math.cos(t * Math.PI) * 1.1, Math.atan2(to.x - from.x, to.z - from.z), Math.sin(performance.now() / 45) * 0.45 * (1 - t));
+    const now = performance.now(), flap = (1 - t * 0.7) * (t < 0.12 ? t / 0.12 : 1);   // бьётся: хвост хлещет, тело изгибается
+    m.rotation.set(-Math.cos(t * Math.PI) * 1.1, Math.atan2(to.x - from.x, to.z - from.z) + Math.sin(now / 38) * 0.35 * flap, Math.sin(now / 61) * 0.3 * flap);
+    if (m.userData.tail) m.userData.tail.rotation.y = Math.sin(now / 38 + 1.2) * 0.9 * flap;
     if (t > 0.85) m.scale.setScalar(f.len * 1.35 * (1 - (t - 0.85) / 0.15 * 0.9));
     if (t < 1) requestAnimationFrame(step); else { G.scene.remove(m); G.snd('bucket', 'pop_2', 0.4); }
   };
@@ -523,7 +526,17 @@ export function update(dt) {
     case 'ready': pitchWant = 0.75; sag = 0; break;
   }
   rodPitch += (pitchWant - rodPitch) * Math.min(1, dt * (st === 'cast' ? 14 : 6));
+  // изгиб удилища: тянет леска — гнётся к поплавку
+  let bendWant = 0.04;
+  if (st === 'cast') bendWant = stT < 0.35 ? -0.12 : stT < 0.6 ? 0.32 : 0.08;          // замах — хлыст вперёд
+  else if (st === 'wait') bendWant = 0.06 + (dip > 0 ? 0.12 : 0);
+  else if (st === 'bite') bendWant = 0.26 + Math.sin(stT * 22) * 0.08;
+  else if (st === 'reel') bendWant = 0.3 + tension * 0.55 + (pulling ? 0.18 + Math.sin(stT * 14) * 0.06 : 0);
+  else if (st === 'catch') bendWant = stT < 0.25 ? 0.7 : 0.05;
+  if (bendCur < -0.5) bendCur = bendWant;
+  bendCur += (bendWant - bendCur) * Math.min(1, dt * (st === 'catch' || st === 'cast' ? 16 : 7));
   placeRod(yawOff);
+  bendRod(bobber.visible ? bob : null);
   bobber.position.copy(bob);
   // леска
   const pa = line.geometry.attributes.position.array;
@@ -572,6 +585,29 @@ function placeRod(yawOff) {
   rod.position.copy(grip).addScaledVector(_d, -0.3);
   rod.quaternion.copy(_q.setFromUnitVectors(_up, _d));
   tip.copy(rod.position).addScaledVector(_d, rod.userData.L);
+}
+
+// Гнём удилище по дуге (кончик сильнее, комель почти не гнётся) к точке end; кончик для лески — по изгибу
+let bendCur = -1;
+const _lb = new THREE.Vector3(), _inv = new THREE.Matrix4();
+function bendRod(end) {
+  if (!rodMesh || !rodMesh.userData.base) return;
+  const L = rod.userData.L, base = rodMesh.userData.base, pos = rodMesh.geometry.attributes.position, a = pos.array;
+  // направление изгиба в осях удилища: к поплавку, а без него — вниз
+  rod.updateMatrixWorld(true);
+  if (end) _lb.copy(end).applyMatrix4(_inv.copy(rod.matrixWorld).invert()); else _lb.set(0, -1, 0).applyQuaternion(_q.copy(rod.quaternion).invert());
+  let bx = _lb.x, bz = _lb.z; const bl = Math.hypot(bx, bz) || 1; bx /= bl; bz /= bl;
+  const k = bendCur;   // доля: на сколько радиан повёрнут кончик
+  for (let i = 0; i < a.length; i += 3) {
+    const y = base[i + 1], s = Math.max(0, y / L), ang = k * s * s * 1.6;
+    // точка на дуге: смещение вбок ∝ s³, укорочение по высоте
+    const off = k * L * s * s * s * 0.4;
+    a[i] = base[i] + bx * off; a[i + 2] = base[i + 2] + bz * off;
+    a[i + 1] = y - Math.abs(off) * Math.sin(Math.abs(ang)) * 0.5;
+  }
+  pos.needsUpdate = true; rodMesh.geometry.computeBoundingSphere();
+  const off = k * L * 0.4;
+  tip.set(bx * off, L - Math.abs(off) * Math.sin(Math.abs(k * 1.6)) * 0.5, bz * off).applyMatrix4(rod.matrixWorld);
 }
 
 /* ---------- жизнь пруда: волны под кувшинками, круги, рыбки, стрекозы ---------- */
