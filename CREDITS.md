@@ -19,19 +19,64 @@
 
 Пруд (вода, камыш, кувшинки), мостки, удочка, поплавок, рыбы, стрекозы, боровики, рамки грядок, парники, дождеватель и кормушка — собраны прямо в коде игры (`pond.js`, `forage.js`, `content.js`), без сторонних ресурсов.
 
-## Звуки и музыка — OpenGameArt (CC0)
+## Звуки и музыка (CC0)
 
-| Файл | Автор / страница |
+Все записи — CC0 1.0. Почти все звуки обработаны для игры: вырезаны фрагменты, убран гул и резкие верха, выровнена громкость, перекодировано в mp3. Звон в `upgrade.mp3` синтезирован заново.
+
+### Музыка — OpenGameArt
+
+| Файл | Трек, автор | Страница |
+|---|---|---|
+| mus_meadow.mp3 | «Meadow Thoughts», écrivain (арфа) | https://opengameart.org/content/meadow-thoughts |
+| mus_wooden_inn.mp3 | «Wooden Inn», indieteur | https://opengameart.org/content/wooden-inn |
+| mus_sunset.mp3 | «Sunset Plains», yoiyami (первые 3:20) | https://opengameart.org/content/sunset-plains |
+| mus_first_light.mp3 | «First Light Particles», yoiyami | https://opengameart.org/content/first-light-particles-%E2%80%93-cc0-atmospheric-pianoambient-track |
+| mus_small_fire.mp3 | «A Small Fire Will Do (Calming Loop)», Trex0n (петля ×2) | https://opengameart.org/content/a-small-fire-will-do-calming-loop |
+
+### Фон и звуки — OpenGameArt
+
+| Файлы | Источник |
 |---|---|
-| amb_day.mp3 | Forest Ambience — https://opengameart.org/content/forest-ambience |
-| amb_night.mp3 | Crickets ambient noise (loopable) — https://opengameart.org/content/crickets-ambient-noise-loopable |
-| rain.ogg | Rain (loopable) — https://opengameart.org/content/rain-loopable |
-| fire.ogg | Fire crackling — https://opengameart.org/content/fire-crackling |
-| music_1.ogg | «Etirwer» by Kistol — https://opengameart.org/content/etirwer |
-| music_2.mp3 | «A Small Fire Will Do (Calming Loop)» by Trex0n — https://opengameart.org/content/a-small-fire-will-do-calming-loop |
-| dig_*.ogg | 25 CC0 mud SFX — https://opengameart.org/content/25-cc0-mud-sfx |
-| water_*.ogg, pop_*.ogg, door.ogg, click.ogg | 100 CC0 SFX — https://opengameart.org/content/100-cc0-sfx |
-| chop_*.ogg, coins.ogg, wood_drop.ogg | 80 CC0 RPG SFX — https://opengameart.org/content/80-cc0-rpg-sfx |
+| rain.mp3 | AMB Rain Loop 2 — kresiek-the-furry — https://opengameart.org/content/amb-rain-loop-2 |
+| step_grass_*, step_dirt_* (слой шороха) | Fantozzi's Footsteps (Grass/Sand & Stone) — Fantozzi / qubodup — https://opengameart.org/content/fantozzis-footsteps-grasssand-stone |
+| harvest_*, feed_*, rustle_*, apple, mushroom (шорох) | 20 Rustles of dry leaves — qubodup — https://opengameart.org/content/20-rustles-dry-leaves |
+| coins_*, door, door_open, door_close, collect, bed (одеяло) | 50 RPG sound effects — Kenney — https://opengameart.org/content/50-rpg-sound-effects |
+| bird_3 … bird_6 | Ambient Bird Sounds — isaiah658 — https://opengameart.org/content/ambient-bird-sounds |
+
+### Фон и звуки — Freesound (только CC0; страница звука: https://freesound.org/s/НОМЕР/)
+
+| Файлы | Номер — название — автор |
+|---|---|
+| amb_day | 538793 — french sunny meadow at noon — bruno.auzet |
+| amb_wind | 714265 — gusts in a tree — bruno.auzet |
+| amb_night | 522299 — Crickets At Night - Raw sound — Defelozedd94 |
+| fire, stove (огонь) | 729396 — Campfire 02 — HECKFRICKER |
+| step_grass_*, step_dirt_* (удар) | 521587 — Hiking Boot Footsteps on Grass — Fission9 |
+| step_wood_* | 543685 — Footsteps_Wood_Walk_Mono — Nox_Sound |
+| water_* | 532890 — Watering with a Watering Can — Bricklover |
+| well_* | 491705 — Wooden Crank, Handle with rope, winding — aUREa; 508178 — Water Pouring Out of Bucket — Breviceps |
+| dig_* | 696531 — Digging Into Soft Soil with Small Trowell — dhallcomposer |
+| harvest_*, mushroom | 387083 — Pull Plant — Jofae; 700532 — Pulls Out Plant — WxLMusic365 |
+| chop_* | 753925 — Axe chopping wood — xkeril |
+| feed_*, eat_1 | 365138 — Horse Eating — gibarroule |
+| wood_1, wood_2 | 801818 — Throwing a log on a pile of logs — Sadiquecat; 194692 — PieceofWood05 — kingsrow |
+| click | 692828 — Woodblock-soft — hollandm |
+| cast | 853287 — Casting Fishing Rod for Game Fishing SFX — el_boss |
+| reel | 831928 — Fishing reel winding — 1bob |
+| fish_bite, plop | 853279 — Fishing Lure Plop Water - Game SFX — el_boss |
+| splash | 321490 — Tiny Splash — dslrguide |
+| stove (дверца) | 234735 — oven door 1 — FenrirFangs |
+| bed (скрип) | 655947 — Bed Creaking FX — Santi171 |
+| upgrade (молоток) | 707864 — Hammer on Wood — L.i.Z.e.L.l.E_+ |
+| apple (щелчок ветки) | 354103 — few small branches snapping — Bini_trns |
+| cow_1, cow_2, cow_3 | 163727 — Cow mooing in south of France — felix.blume; 401636 — cows_mooing_mono — Mystikuum; 181955 — Felix Blume - Cows Mooing 1 min — qubodup |
+| sheep_1, sheep_2, sheep_3 | 710300 — Sheep baaing 5 — michaelperfect; 677221 — Ewe baa — satoristudios3; 692900 — Ewe Shetland Sheep Baa — satoristudios3 |
+| pig_1 … pig_4 | 536746 — Pig.ogg — egomassive; 442906 — Pig Oink — qubodup; 442907 — Pig Grunt — qubodup; 652361 — Pig grunts — nomerodin1 |
+| horse_1 … horse_3, horse_neigh | 538697 — horse snort — bruno.auzet; 475483 — Horse(snort)_3 — o_ciz; 826753 — Renill de cavall / Horse Neigh — Salsero_classic |
+| bird_1, bird_2 | 423309 — Spring: Oriole and others birds in south of France — felix.blume |
+| bird_7, bird_8 | 122618 — Chaffinch (ziablik) — urupin |
+| bird_9, bird_10 | 515291 — European singing birds — Breviceps |
+| owl_1, owl_2, owl_3 | 558396 и 558397 — owl_hooting — Gerent; 465697 — Owl Hoot — Breviceps |
 
 ## Код
 

@@ -4,6 +4,7 @@ import * as SkeletonUtils from './lib/addons/utils/SkeletonUtils.js';
 import { FBXLoader } from './lib/addons/loaders/FBXLoader.js';
 import * as CH from './character.js';
 import * as X from './content.js';   // пруд и рыбалка, сад, дары леса, улучшения
+import { SND, setLoop, initAudio, loadAudio, startAudio, sfx, onFootstep, animalCall, updateAudio, paintAudio, bindAudioUI } from './audio.js';
 
 /* =================================================================
    Тихий хутор — спокойная 3D-игра про домик и огород.
@@ -143,7 +144,7 @@ function pathStrip(pts, w) {
 const loader = new GLTFLoader();
 const T = {};          // статичные модели по имени
 const A = {};          // анимированные gltf
-let loaded = 0; const TOTAL = 10 + 18;
+let loaded = 0; const TOTAL = 10;   // 9 моделей + звук одним заданием
 const tick = () => { loaded++; $('prog').style.width = Math.round(loaded / TOTAL * 100) + '%'; };
 async function loadPack(url) {
   const g = await loader.loadAsync(url); tick();
@@ -187,11 +188,6 @@ function borrowWalk(from, to, name) {
   }
   const c = new THREE.AnimationClip('Borrowed|' + name, clip.duration, tracks); c.userData = { speedK: 1 / k };
   dst.animations.push(c);
-}
-const SND = {}; let actx = null;
-async function loadSound(name, url) {
-  try { const r = await fetch(url); const ab = await r.arrayBuffer(); SND[name] = await actx.decodeAudioData(ab); } catch (e) { console.warn('sound', name, e); }
-  tick();
 }
 
 function make(name, opt = {}) {
@@ -487,13 +483,13 @@ function animalAct(an) {
   const d = ANIMALS[an.rec.k], r = an.rec, g = an.a.g.position;
   if (!r.fed && d.product) return doAction('PickUp', 0.8, () => {
     if (S.feed > 0) S.feed--; else S.crops.wheat--;
-    r.fed = true; r.ready = d.time; sfx('wood_drop', 0.35); popAt(g.x, 1.6, g.z, 'Ням'); progress('feed'); updateBar();
+    r.fed = true; r.ready = d.time; sfx('feed', 1, { x: g.x, z: g.z }); sfx('eat', 0.8, { x: g.x, z: g.z, delay: 1.4 }); popAt(g.x, 1.6, g.z, 'Ням'); progress('feed'); updateBar();
   });
   if (d.product && r.fed === true && r.ready <= 0) return doAction('PickUp', 0.9, () => {
-    S.prod[d.product] = (S.prod[d.product] || 0) + 1; r.fed = 'done'; sfx('pop_1', 0.7);
+    S.prod[d.product] = (S.prod[d.product] || 0) + 1; r.fed = 'done'; sfx('collect');
     popAt(g.x, 1.6, g.z, `+1 ${PRODUCTS[d.product].name.toLowerCase()}`); progress('collect'); updateBar();
   });
-  return doAction('Idle', 0.6, () => { an.heart = 1.2; popAt(g.x, 1.8, g.z, '♥'); r.petted = true; progress('pet'); });
+  return doAction('Idle', 0.6, () => { an.heart = 1.2; animalCall(an.rec.k, g.x, g.z, { pet: true }); popAt(g.x, 1.8, g.z, '♥'); r.petted = true; progress('pet'); });
 }
 function updateAnimals(dt, gdt) {
   for (const an of animals) {
@@ -669,6 +665,11 @@ function surfaceY(x, z) {
   return 0;
 }
 const turnTo = (g, want, k) => { g.rotation.y += Math.atan2(Math.sin(want - g.rotation.y), Math.cos(want - g.rotation.y)) * Math.min(1, k); };
+// поверхность под ногами — для звука шагов (огород — земля, остальное — трава)
+function surfaceAt(x, z) {
+  if (Math.abs(x - (BEDS0.x + BEDS0.dx * 2)) < 4.6 && Math.abs(z - (BEDS0.z + BEDS0.dz)) < 3.2) return 'dirt';
+  return 'grass';
+}
 function updatePlayer(dt) {
   CH.updatePlayer(dt);
   if (busy > 0) {
@@ -905,58 +906,9 @@ function updatePrompt() {
   else { ab.style.display = 'none'; pr.style.display = label ? 'block' : 'none'; pr.innerHTML = label ? `<kbd>E</kbd>${label}` : ''; pr.classList.toggle('dis', !ok); }
 }
 
-/* ---------------- звук ---------------- */
-let master, sfxG, musG, ambG, loops = {}, musicOn = true, soundOn = true, musVol = 0.7, sfxVol = 0.9;
-try { const o = JSON.parse(localStorage.getItem(KEY + '-audio') || '{}'); musicOn = o.m !== false; soundOn = o.s !== false; if (o.mv != null) musVol = o.mv; if (o.sv != null) sfxVol = o.sv; } catch (e) {}
-function applyVol() {
-  if (!actx) return; const t = actx.currentTime;
-  musG.gain.setTargetAtTime(musicOn ? musVol * 0.6 : 0, t, 0.2);
-  sfxG.gain.setTargetAtTime(soundOn ? sfxVol : 0, t, 0.1); ambG.gain.setTargetAtTime(soundOn ? sfxVol : 0, t, 0.2);
-}
-function initAudio() {
-  actx = new (window.AudioContext || window.webkitAudioContext)();
-  master = actx.createGain(); master.connect(actx.destination);
-  sfxG = actx.createGain(); musG = actx.createGain(); ambG = actx.createGain();
-  sfxG.gain.value = soundOn ? sfxVol : 0; ambG.gain.value = soundOn ? sfxVol : 0; musG.gain.value = musicOn ? musVol * 0.6 : 0;
-  sfxG.connect(master); musG.connect(master); ambG.connect(master);
-}
-function sfx(name, vol = 1) {
-  const b = SND[name]; if (!b || !actx) return;
-  const s = actx.createBufferSource(), g = actx.createGain(); s.buffer = b; s.playbackRate.value = rand(0.94, 1.06); g.gain.value = vol;
-  s.connect(g); g.connect(sfxG); s.start();
-}
-function loop(name, vol) {
-  const b = SND[name]; if (!b) return null;
-  const s = actx.createBufferSource(), g = actx.createGain(); s.buffer = b; s.loop = true; g.gain.value = vol; s.connect(g); g.connect(ambG); s.start();
-  return g;
-}
-let musIdx = 0, musWait = 25;
-function updateMusic(dt) {
-  if (!actx || loops.musPlaying || !loops.day) return;
-  musWait -= dt; if (musWait > 0) return;
-  const name = ['music_1', 'music_2'][musIdx++ % 2], b = SND[name]; if (!b) return;
-  const s = actx.createBufferSource(); s.buffer = b; s.connect(musG); s.start(); loops.musPlaying = true;
-  s.onended = () => { loops.musPlaying = false; musWait = rand(40, 90); };
-}
-function updateAmbience() {
-  if (!loops.day) return;
-  const t = actx.currentTime, night = 1 - dayF, rk = mode !== 'menu' && S.rain > 0 ? 1 : 0;
-  loops.day.gain.setTargetAtTime(0.5 * dayF * (1 - rk * 0.7), t, 0.8);
-  loops.night.gain.setTargetAtTime(0.4 * smooth(0.3, 0.8, night) * (1 - rk * 0.7), t, 0.8);
-  loops.rain.gain.setTargetAtTime(0.55 * rk, t, 1.2);
-  const fd = P ? Math.hypot(P.g.position.x - FIRE.x, P.g.position.z - FIRE.z) : 99;
-  loops.fire.gain.setTargetAtTime(mode !== 'menu' && S.fire ? clamp(1 - fd / 14, 0, 1) * 0.9 : 0, t, 0.3);
-}
-function paintAudio() {
-  $('bMusic').classList.toggle('off', !musicOn); $('bSound').classList.toggle('off', !soundOn);
-  $('vMusic').value = Math.round(musVol * 100); $('vSound').value = Math.round(sfxVol * 100);
-  try { localStorage.setItem(KEY + '-audio', JSON.stringify({ m: musicOn, s: soundOn, mv: musVol, sv: sfxVol })); } catch (e) {}
-}
-$('bMusic').onclick = () => { musicOn = !musicOn; applyVol(); paintAudio(); };
-$('bSound').onclick = () => { soundOn = !soundOn; applyVol(); paintAudio(); };
-$('vMusic').oninput = e => { musVol = e.target.value / 100; musicOn = musVol > 0; applyVol(); paintAudio(); };
-$('vSound').oninput = e => { sfxVol = e.target.value / 100; soundOn = sfxVol > 0; applyVol(); paintAudio(); };
-paintAudio();
+/* ---------------- звук: см. audio.js ---------------- */
+bindAudioUI();
+CH.onFootstep((foot, gait) => { if (P) onFootstep(surfaceAt(P.g.position.x, P.g.position.z), { run: gait === 'run' }); });
 
 /* ---------------- управление ---------------- */
 addEventListener('keydown', e => {
@@ -1035,6 +987,12 @@ function frame() {
 }
 let menuAng = 0.4;
 let stepDt = null;     // для отладки: шаг с фиксированным dt
+// что нужно звуку каждый кадр
+const audioState = () => {
+  const menu = mode === 'menu' || !P;
+  return { mode, dayF, hour: menu ? 17.4 : (S.min / 60) % 24, rain: !menu && S.rain > 0, fire: !menu && S.fire, firePos: FIRE, day: S.day,
+    lx: menu ? 1 : P.g.position.x, lz: menu ? -3 : P.g.position.z, yaw: menu ? menuAng : camYaw, animals };
+};
 function frameInner() {
   const dt = stepDt ?? Math.min(0.05, clk.getDelta());
   if (mode !== 'play') {
@@ -1046,7 +1004,7 @@ function frameInner() {
       updateLight(17.4); updateAnimals(dt, 0); updateMenuPreview(dt);
       fireMesh.visible = false; fireUnlit.visible = true; fireLight.intensity = 0; sparks.visible = false; rain.material.opacity = 0;
     }
-    updateAmbience(); renderer.render(scene, camera); return;
+    updateAudio(dt, audioState()); renderer.render(scene, camera); return;
   }
   const speed = sitting ? 8 : 1;
   const gdt = dt * speed;
@@ -1092,7 +1050,7 @@ function frameInner() {
   }
   // капли
   if (drops.visible) { const d = drops.userData; d.t += dt; const p = drops.geometry.attributes.position.array; for (let i = 0; i < d.v.length; i++) { d.v[i][1] -= dt * 6; p[i * 3] += d.v[i][0] * dt; p[i * 3 + 1] = Math.max(0.15, p[i * 3 + 1] + d.v[i][1] * dt); p[i * 3 + 2] += d.v[i][2] * dt; } drops.geometry.attributes.position.needsUpdate = true; if (d.t > 0.7) drops.visible = false; }
-  updatePops(dt); updateAmbience(); updateMusic(dt);
+  updatePops(dt); updateAudio(dt, audioState());
   hudT -= dt; if (hudT < 0) { hudT = 0.25; updateHud(); }
   saveT -= dt; if (saveT < 0) { saveT = 8; save(); }
   renderer.render(scene, camera);
@@ -1232,18 +1190,14 @@ const HELP_HTML = `<p>Подходи к вещам и жми <b>E</b>, проб�
 const CREDITS_HTML = `<p>Игра сделана для отдыха. Все готовые ресурсы — под лицензией CC0 (общественное достояние).</p>
   <p><b>3D-модели:</b> Quaternius — паки Crops (с апельсином и ягодным кустом), Medieval Village, Survival, Stylized Nature MegaKit, Farm Animals, Ultimate Animated Characters. Пруд, мостки, рыбы, удочка, парники и дождеватель собраны в коде игры.</p>
   <p><b>Анимации героев:</b> Quaternius — Universal Animation Library 1 и 2.</p>
-  <p><b>Музыка:</b> «Etirwer» — Kistol; «A Small Fire Will Do» — Trex0n.</p>
-  <p><b>Звуки:</b> OpenGameArt — Forest Ambience, Crickets, Rain loopable, Fire crackling, 100 CC0 SFX, 80 CC0 RPG SFX, 25 CC0 mud SFX.</p>
+  <p><b>Музыка:</b> «Meadow Thoughts» — écrivain; «Wooden Inn» — indieteur; «Sunset Plains» и «First Light Particles» — yoiyami; «A Small Fire Will Do» — Trex0n (OpenGameArt).</p>
+  <p><b>Звуки:</b> Freesound (CC0) — bruno.auzet, Felix Blume, Defelozedd94, HECKFRICKER, Bricklover, aUREa, Breviceps, dhallcomposer, xkeril, gibarroule, Nox_Sound, Fission9, Jofae, el_boss, qubodup, satoristudios3, michaelperfect, Gerent, urupin и другие; OpenGameArt (CC0) — Kenney, qubodup, Fantozzi, isaiah658, kresiek-the-furry. Полный список — CREDITS.md.</p>
   <p><b>Движок:</b> three.js (MIT).</p>`;
 $('mHelp').onclick = () => { $('textT').textContent = 'Как играть'; $('textB').innerHTML = HELP_HTML; showView('text'); };
 $('mCredits').onclick = () => { $('textT').textContent = 'Авторы и лицензии'; $('textB').innerHTML = CREDITS_HTML; showView('text'); };
 $('bHelp').onclick = () => info('Как тут жить', HELP_HTML);
 if (isTouch) $('keys').textContent = 'Слева — джойстик, справа — кнопка действия. Камеру крути пальцем по правой половине экрана. Кнопка с глазом — вид от первого лица. Пауза и сохранение — кнопка меню вверху.';
 
-function startAudio() {
-  if (!actx) return; actx.resume();
-  if (!loops.day) { loops.day = loop('amb_day', 0); loops.night = loop('amb_night', 0); loops.rain = loop('rain', 0); loops.fire = loop('fire', 0); musWait = 6; }
-}
 function applyState(d) {
   S = d; X.migrate(S);
   for (const an of animals) scene.remove(an.a.g);
@@ -1296,13 +1250,12 @@ X.init({
 });
 async function boot() {
   initAudio(); paintAudio();
-  const sounds = ['amb_day.mp3', 'amb_night.mp3', 'rain.ogg', 'fire.ogg', 'music_1.ogg', 'music_2.mp3', 'dig_1.ogg', 'dig_2.ogg', 'water_1.ogg', 'water_2.ogg', 'pop_1.ogg', 'pop_2.ogg', 'chop_1.ogg', 'chop_2.ogg', 'chop_3.ogg', 'coins.ogg', 'door.ogg', 'click.ogg', 'wood_drop.ogg'];
   const l0 = latestSlot();
   const jobs = [
     loadPack('assets/village.glb'), loadPack('assets/crops.glb'), loadPack('assets/nature.glb'), loadPack('assets/content.glb'),
     CH.loadAnimLib().then(tick), ensureProto(CH.normLook(l0 && l0.d.look, l0 && l0.d.who).t).then(tick),
     loadAnim('cow', 'assets/cow.fbx'), loadAnim('sheep', 'assets/sheep.fbx'), loadAnim('pig', 'assets/pig.fbx'), loadAnim('horse', 'assets/horse.fbx'),
-    ...sounds.map(f => loadSound(f.replace(/\.(mp3|ogg)$/, ''), 'assets/sfx/' + f)),
+    loadAudio().then(tick),
   ];
   await Promise.all(jobs); loaded = TOTAL - 1; tick();
   borrowWalk('cow', 'sheep', 'WalkSlow'); borrowWalk('cow', 'pig', 'WalkSlow');
