@@ -9,6 +9,7 @@ import { heightAt, buildTerrain, buildForest, buildClouds, updateWorld, spinMill
 import { createFire } from './fire.js';
 import { buildDecor } from './decor.js';
 import { initInterior } from './interior.js';
+import { initPost, QUALITY, QUALITY_NAME } from './post.js';
 
 /* =================================================================
    Тихий хутор — спокойная 3D-игра про домик и огород.
@@ -68,7 +69,7 @@ function save() {
 
 /* ---------------- рендер ---------------- */
 const canvas = $('gl');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });   // сглаживание — MSAA в буфере пост-обработки (post.js)
 renderer.setPixelRatio(Math.min(devicePixelRatio, isTouch ? 1.5 : 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -79,6 +80,7 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 1000);   // далеко: горы до ~500 м, облака до ~800 м
 function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
 addEventListener('resize', resize); resize();
+const post = initPost({ renderer, scene, camera, isTouch });   // свечение, цвет, виньетка; качество графики
 
 const hemi = new THREE.HemisphereLight(0xcfe6ff, 0x5b6b3a, 1.1); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff0d8, 2.4);
@@ -99,7 +101,10 @@ const sky = new THREE.Mesh(new THREE.SphereGeometry(200, 32, 16), new THREE.Shad
       c = mix(c, mix(hor, vec3(1.), .18), exp(-abs(h) * 14.) * .55);           // светлая дымка у горизонта
       c += sunCol * (pow(s, 600.) * 2.5 + pow(s, 12.) * .25 + pow(s, 3.) * .08 * exp(-max(h, 0.) * 4.));
       c = mix(c, hor, 1. - smoothstep(-.08, 0., h));                                // ниже горизонта — цвет тумана
-      gl_FragColor = vec4(c, 1.); }`,
+      gl_FragColor = vec4(c, 1.);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
 }));
 sky.renderOrder = -1; scene.add(sky);
 const starGeo = new THREE.BufferGeometry(); { const p = []; for (let i = 0; i < 700; i++) { const a = Math.random() * 6.283, y = Math.random() * 0.9 + 0.08, r = Math.sqrt(1 - y * y); p.push(Math.cos(a) * r * 900, y * 900, Math.sin(a) * r * 900); } starGeo.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); }
@@ -137,7 +142,7 @@ const loader = new GLTFLoader();
 const T = {};          // статичные модели по имени
 const A = {};          // анимированные gltf
 let loaded = 0; const TOTAL = 12;   // модели + анимации + звук
-const tick = () => { loaded++; $('prog').style.width = Math.round(loaded / TOTAL * 100) + '%'; };
+const tick = () => { loaded++; $('prog').style.width = Math.min(100, Math.round(loaded / TOTAL * 100)) + '%'; };
 async function loadPack(url, prio = 0) {   // prio: модель из пака с большим prio заменяет одноимённую
   const g = await loader.loadAsync(url); tick();
   const root = g.scene.getObjectByName('pack') || g.scene; root.position.set(0, 0, 0); root.updateMatrixWorld(true);
@@ -831,6 +836,8 @@ function updateLight(hOverride) {
   const night = 1 - dayF;
   lantern.intensity = night * 9; lanternGlow.material.color.setRGB(1, 0.75, 0.4).multiplyScalar(0.4 + night * 0.8);
   flies.material.opacity = smooth(0.4, 0.9, night) * (1 - rainK) * 0.95;
+  ENV.golden = (1 - smooth(0.06, 0.45, elev)) * smooth(-0.12, 0.02, elev); ENV.night = 1 - smooth(-0.22, 0.04, elev); ENV.elev = elev; ENV.sunDir = sd; ENV.hour = h;
+  post.setEnv({ golden: ENV.golden * (1 - rainK), night: ENV.night, rain: rainK > 0, inside: IN.inside, menu: mode === 'menu' });
 }
 function clockStr() { const m = Math.floor(S.min) % (24 * 60); return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(Math.floor(m % 60 / 10) * 10).padStart(2, '0'); }
 
@@ -1072,7 +1079,7 @@ function frameInner() {
       updateLight(17.4); updateWorld(dt, ENV); decor.update(dt, ENV); updateAnimals(dt, 0); updateMenuPreview(dt);
       fireMesh.visible = false; fireUnlit.visible = true; fireLight.intensity = 0; fire.update(dt, false); rain.material.opacity = 0;
     }
-    updateAudio(dt, audioState()); renderer.render(scene, camera); return;
+    updateAudio(dt, audioState()); post.render(dt); return;
   }
   const speed = sitting ? 8 : 1;
   const gdt = dt * speed;
@@ -1118,7 +1125,7 @@ function frameInner() {
   updatePops(dt); updateAudio(dt, audioState());
   hudT -= dt; if (hudT < 0) { hudT = 0.25; updateHud(); }
   saveT -= dt; if (saveT < 0) { saveT = 8; save(); }
-  renderer.render(scene, camera);
+  post.render(dt);
 }
 addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 addEventListener('pagehide', save);
@@ -1357,4 +1364,4 @@ window.__hutor = { get S() { return S; }, get mode() { return mode; }, get slot(
   CH, addAnimal(k) { const rec = { k, fed: false, ready: 0, petted: false }; S.animals.push(rec); spawnAnimal(rec, S.animals.length - 1); return animals[animals.length - 1]; },
   setCam(yaw, pitch, dist, fp) { if (fp != null) fpPitch = fp; if (yaw != null) camYaw = yaw; if (pitch != null) camPitch = pitch; if (dist != null) camDist = dist; }, setFirstPerson,
   step(n = 1, dt = 1 / 30) { stepDt = dt; try { for (let i = 0; i < n; i++) frameInner(); } finally { stepDt = null; } clk.getDelta(); },
-  snap(q = 0.8) { renderer.render(scene, camera); return canvas.toDataURL('image/jpeg', q); } };
+  post, snap(q = 0.8) { post.render(0); return canvas.toDataURL('image/jpeg', q); } };
