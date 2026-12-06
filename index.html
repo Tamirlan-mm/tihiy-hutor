@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#2d3b2a">
+<title>Тихий хутор</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@500;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: тёплая и неспешная, как вечер на даче.
+   IDEA: маленький хутор у леса, где день складывается из простых дел.
+   PICTURE: сама 3D-сцена на весь экран; интерфейс как деревянные таблички поверх.
+   COLOUR and TYPE: сливочно-белые таблички с тёмно-зелёным текстом, медовый акцент; Nunito.
+   LAYOUT: часы и дела слева сверху, кнопки справа сверху, пояс с вещами снизу, кнопка действия справа снизу. */
+:root{--paper:rgba(252,247,234,.93);--ink:#2c3a26;--dim:#6c7560;--honey:#e9a93b;--leaf:#5c8a3c;--line:rgba(44,58,38,.14)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#1d2619;color:var(--ink);font:16px/1.4 Nunito,system-ui,-apple-system,"Segoe UI",sans-serif;user-select:none;-webkit-user-select:none;touch-action:none}
+canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
+.ui{position:fixed;inset:0;pointer-events:none;z-index:2}
+.ui>*{pointer-events:auto}
+.card{background:var(--paper);border-radius:16px;box-shadow:0 6px 24px rgba(20,30,10,.25);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+#top{position:absolute;left:12px;top:max(12px,env(safe-area-inset-top));display:flex;flex-direction:column;gap:8px;width:min(270px,58vw);pointer-events:none}
+#clock{padding:10px 14px;pointer-events:auto}
+#clock .t{font-size:22px;font-weight:800;line-height:1.1}
+#clock .d{font-size:14px;color:var(--dim)}
+#coins{font-weight:800;color:#9a6612}
+#tasks{padding:10px 14px;font-size:14px;pointer-events:auto}
+#tasks h4{margin:0 0 4px;font-size:14px;color:var(--dim);font-weight:700;display:flex;justify-content:space-between;cursor:pointer}
+#tasks ul{list-style:none;margin:0;padding:0}
+#tasks li{display:flex;gap:8px;align-items:flex-start;padding:2px 0}
+#tasks li i{flex:none;width:15px;height:15px;border:2px solid var(--leaf);border-radius:5px;margin-top:2px}
+#tasks li.ok{color:var(--dim);text-decoration:line-through}
+#tasks li.ok i{background:var(--leaf)}
+#tasks.min ul{display:none}
+#btns{position:absolute;right:12px;top:max(12px,env(safe-area-inset-top));display:flex;gap:8px}
+.ib{width:46px;height:46px;border:0;border-radius:14px;background:var(--paper);color:var(--ink);display:grid;place-items:center;cursor:pointer;box-shadow:0 4px 16px rgba(20,30,10,.2)}
+.ib svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.ib.off{opacity:.5}
+#bar{position:absolute;left:50%;transform:translateX(-50%);bottom:max(12px,env(safe-area-inset-bottom));display:flex;gap:6px;padding:6px;max-width:calc(100vw - 150px);overflow-x:auto;scrollbar-width:none}
+#bar::-webkit-scrollbar{display:none}
+.chip{flex:none;border:2px solid transparent;background:rgba(255,255,255,.6);border-radius:12px;padding:5px 10px;font:inherit;font-size:14px;font-weight:700;color:var(--ink);cursor:pointer;display:flex;align-items:center;gap:6px;white-space:nowrap}
+.chip.sel{border-color:var(--honey);background:#fff6df}
+.chip .dot{width:10px;height:10px;border-radius:50%}
+.chip small{font-weight:600;color:var(--dim)}
+.chip.static{cursor:default}
+.can{width:34px;height:8px;border-radius:4px;background:#d9dccf;overflow:hidden}
+.can b{display:block;height:100%;background:#4f9ad6}
+#prompt{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(max(12px,env(safe-area-inset-bottom)) + 70px);padding:8px 16px;font-weight:700;font-size:16px;display:none;white-space:nowrap}
+#prompt kbd{display:inline-block;background:var(--ink);color:#fff;border-radius:6px;padding:0 7px;margin-right:8px;font:inherit;font-size:14px}
+#prompt.dis{opacity:.7}
+#act{position:absolute;right:18px;bottom:calc(max(18px,env(safe-area-inset-bottom)) + 4px);width:84px;height:84px;border-radius:50%;border:0;background:var(--honey);color:#3b2a08;font:inherit;font-weight:800;font-size:13px;line-height:1.1;padding:8px;box-shadow:0 6px 20px rgba(0,0,0,.3);display:none;cursor:pointer}
+#act.dis{background:#c9c2ad;color:#6a6556}
+#joy{position:absolute;width:120px;height:120px;border-radius:50%;background:rgba(255,255,255,.18);border:2px solid rgba(255,255,255,.4);display:none;pointer-events:none}
+#joy b{position:absolute;left:35px;top:35px;width:50px;height:50px;border-radius:50%;background:rgba(255,255,255,.75)}
+#toasts{position:absolute;left:50%;transform:translateX(-50%);top:max(14px,env(safe-area-inset-top));display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:none}
+.toast{padding:7px 14px;font-weight:700;font-size:15px;animation:tin .25s ease}
+@keyframes tin{from{opacity:0;transform:translateY(-8px)}}
+.pop{position:absolute;font-weight:800;font-size:17px;color:#fff;text-shadow:0 2px 6px rgba(0,0,0,.55);pointer-events:none;white-space:nowrap;transform:translate(-50%,-50%)}
+.modal{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(15,22,10,.45);z-index:10;padding:14px}
+.modal.show{display:flex}
+.modal .card{width:min(440px,100%);max-height:100%;overflow:auto;padding:20px}
+.modal h2{margin:0 0 4px;font-size:26px;font-weight:800}
+.modal p{margin:6px 0 12px;color:var(--dim)}
+.row{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--line)}
+.row .n{flex:1}
+.row .n b{display:block}
+.row .n small{color:var(--dim);font-size:13px}
+.btn{border:0;border-radius:12px;background:var(--leaf);color:#fff;font:inherit;font-weight:800;padding:10px 16px;cursor:pointer;white-space:nowrap}
+.btn.honey{background:var(--honey);color:#3b2a08}
+.btn.ghost{background:transparent;color:var(--ink);border:2px solid var(--line)}
+.btn:disabled{background:#cfcab9;color:#857f6e;cursor:default}
+.tabs{display:flex;gap:6px;margin:8px 0}
+.tabs button{flex:1;border:0;border-radius:10px;padding:8px;font:inherit;font-weight:700;background:rgba(44,58,38,.08);color:var(--ink);cursor:pointer}
+.tabs button.on{background:var(--ink);color:#fff}
+#menu{position:fixed;inset:0;z-index:20;display:flex;align-items:center;padding:24px max(24px,5vw);background:linear-gradient(90deg,rgba(18,26,14,.72),rgba(18,26,14,.25) 55%,rgba(18,26,14,0));transition:opacity .6s}
+#menu.hide{opacity:0;pointer-events:none}
+#menu .mcard{width:min(400px,100%);padding:26px 24px;max-height:100%;overflow:auto}
+#menu h1{margin:0;font-size:clamp(36px,6vw,50px);line-height:1.02;font-weight:800;letter-spacing:-.01em}
+#menu .sub{color:var(--dim);margin:8px 0 16px}
+#menu h3{margin:0 0 8px;font-size:20px}
+.mv{display:none;flex-direction:column;gap:8px}
+.mv.on{display:flex}
+.big{width:100%;font-size:17px;padding:13px}
+.mrow{display:flex;gap:8px}.mrow .btn{flex:1}
+.who{display:flex;gap:10px;margin:2px 0 8px}
+.who button,.slotb{flex:1;border:2px solid var(--line);background:#fff;border-radius:14px;padding:10px;font:inherit;font-weight:700;color:var(--ink);cursor:pointer;text-align:left}
+.who button{text-align:center}
+.who button.on,.slotb.on{border-color:var(--honey);background:#fff6df}
+.slotb small,.slot small{display:block;font-weight:600;color:var(--dim);font-size:13px}
+.slot{display:flex;align-items:center;gap:8px;padding:10px 0;border-top:1px solid var(--line)}
+.slot .n{flex:1}
+.warn{color:#a0461b;font-size:14px;font-weight:700}
+.prog{height:8px;border-radius:5px;background:#e3dfcf;overflow:hidden;margin:2px 0 14px}
+.prog b{display:block;height:100%;width:0;background:var(--leaf);transition:width .2s}
+.keys{font-size:13px;color:var(--dim);margin-top:10px;line-height:1.6}
+.vol{display:flex;align-items:center;gap:10px;padding:6px 0}
+.vol span{width:70px;font-weight:700}
+.vol input{flex:1;accent-color:var(--leaf);height:28px}
+#pause .card{display:flex;flex-direction:column;gap:8px}
+@media (max-width:700px){#menu{align-items:flex-end;justify-content:center;padding:14px;background:linear-gradient(0deg,rgba(18,26,14,.7),rgba(18,26,14,0) 70%)}}
+#fade{position:fixed;inset:0;background:#0d120a;opacity:0;pointer-events:none;transition:opacity .8s;z-index:15}
+@media (max-width:600px){#clock .t{font-size:19px}#tasks{font-size:13px}.chip{font-size:13px;padding:4px 8px}#bar{max-width:calc(100vw - 120px);left:12px;transform:none}}
+</style>
+<script type="importmap">{"imports":{"three":"./lib/three.module.min.js"}}</script>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div class="ui" id="ui">
+  <div id="top">
+    <div class="card" id="clock"><div class="t" id="time">06:00</div><div class="d"><span id="day">День 1</span> · <span id="coins">0</span></div></div>
+    <div class="card" id="tasks"><h4 id="tasksH"><span>Дела на сегодня</span><span id="tasksN"></span></h4><ul id="taskList"></ul></div>
+  </div>
+  <div id="btns">
+    <button class="ib" id="bMusic" title="Музыка" aria-label="Музыка"><svg viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg></button>
+    <button class="ib" id="bSound" title="Звуки" aria-label="Звуки"><svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4.5 4.5 0 0 1 0 6"/><path d="M18 6.5a8 8 0 0 1 0 11"/></svg></button>
+    <button class="ib" id="bMenu" title="Меню" aria-label="Меню"><svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h14"/></svg></button>
+    <button class="ib" id="bHelp" title="Подсказка" aria-label="Подсказка"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .8-1 1.5v.7"/><path d="M12 17h.01"/></svg></button>
+  </div>
+  <div id="toasts"></div>
+  <div class="card" id="prompt"></div>
+  <div class="card" id="bar"></div>
+  <button id="act"></button>
+  <div id="joy"><b></b></div>
+</div>
+
+<div class="modal" id="shop"><div class="card">
+  <div style="display:flex;justify-content:space-between;align-items:center"><h2>Лавка</h2><button class="btn ghost" data-close>Закрыть</button></div>
+  <div class="tabs" id="shopTabs"><button data-t="sell" class="on">Продать</button><button data-t="seeds">Семена</button><button data-t="farm">Хозяйство</button></div>
+  <div id="shopBody"></div>
+</div></div>
+
+<div class="modal" id="info"><div class="card">
+  <h2 id="infoT"></h2><div id="infoB"></div>
+  <div style="text-align:right;margin-top:14px"><button class="btn honey" id="infoOk">Хорошо</button></div>
+</div></div>
+
+<div id="menu"><div class="card mcard">
+  <h1>Тихий хутор</h1>
+  <div class="sub">Домик у леса, грядки, корова, колодец и костёр. Никуда не нужно спешить.</div>
+  <div class="prog" id="progWrap"><b id="prog"></b></div>
+  <div class="mv on" id="mv-main">
+    <button class="btn honey big" id="mContinue" disabled>Загрузка…</button>
+    <button class="btn big" id="mNew" disabled>Новая игра</button>
+    <button class="btn ghost big" id="mLoad" disabled>Сохранения</button>
+    <div class="mrow"><button class="btn ghost" id="mHelp">Как играть</button><button class="btn ghost" id="mCredits">Авторы</button></div>
+    <div class="keys" id="keys">Ходить: WASD или стрелки · Действие: E или пробел · Семена: 1–7 · Пауза и сохранение: Esc · Камера: тянуть мышью, колесо приближает</div>
+  </div>
+  <div class="mv" id="mv-new">
+    <h3>Новая игра</h3>
+    <div class="who" id="who"><button data-c="farmer" class="on">Фермерша</button><button data-c="farmer2">Фермер</button></div>
+    <div style="font-weight:700;color:var(--dim);font-size:14px">Ячейка сохранения</div>
+    <div id="newSlots" style="display:flex;flex-direction:column;gap:6px"></div>
+    <div class="warn" id="newWarn"></div>
+    <div class="mrow"><button class="btn ghost" data-back>Назад</button><button class="btn honey" id="mStart">Начать</button></div>
+  </div>
+  <div class="mv" id="mv-load">
+    <h3>Сохранения</h3>
+    <div id="loadList"></div>
+    <div class="mrow"><button class="btn ghost" data-back>Назад</button></div>
+  </div>
+  <div class="mv" id="mv-text">
+    <h3 id="textT"></h3><div id="textB" style="font-size:15px;line-height:1.5"></div>
+    <div class="mrow"><button class="btn ghost" data-back>Назад</button></div>
+  </div>
+</div></div>
+
+<div class="modal" id="pause"><div class="card">
+  <h2>Пауза</h2>
+  <p id="pauseInfo" style="margin:0 0 6px"></p>
+  <button class="btn honey big" id="pResume">Продолжить</button>
+  <button class="btn big" id="pSave">Сохранить игру</button>
+  <div class="vol"><span>Музыка</span><input type="range" id="vMusic" min="0" max="100"></div>
+  <div class="vol"><span>Звуки</span><input type="range" id="vSound" min="0" max="100"></div>
+  <div class="mrow"><button class="btn ghost" id="pHelp">Как играть</button><button class="btn ghost" id="pMenu">В главное меню</button></div>
+</div></div>
+<div id="fade"></div>
+<script type="module" src="./game.js"></script>
+</body>
+</html>
