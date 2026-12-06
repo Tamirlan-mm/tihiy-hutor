@@ -131,6 +131,14 @@ class Rig {
 
 /* ---------- состояние слоя ---------- */
 let rig = null, rigInst = null;
+// дополнительный клип-основа поверх текущего (присесть, согнуть колени): вес w, 0 — убрать
+const mixes = new Map();
+function mixClip(name, w) {
+  const a = CH.action(rig.i, name); if (!a) return;
+  if (w > 0.002) { if (!mixes.has(name)) { a.reset(); a.setLoop(THREE.LoopRepeat, Infinity); a.play(); mixes.set(name, a); } a.enabled = true; a.setEffectiveWeight(w); }
+  else if (mixes.has(name)) { a.stop(); mixes.delete(name); }
+}
+function clearMixes() { for (const a of mixes.values()) a.stop(); mixes.clear(); }
 const pose = { w: 0 };
 function ensureRig(PL) {
   if (rigInst !== PL.inst) {
@@ -221,7 +229,7 @@ function setupChop() {
   // прячем топор из пака, ставим свой: лезвие в срезе колоды, рукоять вверх-наружу
   G.scene.traverse(o => { const c = o.children && o.children[0]; if (o.isGroup && c && /^Axe/.test(c.name) && Math.hypot(o.position.x - CHOP.x, o.position.z - CHOP.z) < 1.6) { o.visible = false; o.userData.replaced = true; } });
   const dirOut = V(1, 0, 0.35).normalize();   // в сторону тропинки
-  placeAxeEmbedded(V(CHOP.x + 0.12, 0.5, CHOP.z + 0.05), dirOut, 0.5);
+  placeAxeEmbedded(V(CHOP.x + 0.08, 0.47, CHOP.z + 0.03), dirOut, 0.62);
   // колода: подходим ближе (у чиби короткие руки)
   for (const c of G.colliders) if (Math.abs(c.x - CHOP.x) < 1e-3 && Math.abs(c.z - CHOP.z) < 1e-3) c.r = 0.34;
   const it = G.inter.find(i => i.id === 'chop');
@@ -244,116 +252,118 @@ function setAxe(ax, p, up, edgeDir, dig = 0) {
 // точка на рукояти топора (s — от торца, м) в мировых
 const axePt = (s, out = V()) => out.set(0, s, 0).applyQuaternion(AXE.quaternion).add(AXE.position);
 
-// топор в руках: середина хвата M (лок.), угол рукояти phi (рад, 0 — вперёд горизонтально, π/2 — вверх), разворот yaw вбок и наклон roll
-function axeInHands(r, M, phi, yaw, roll) {
-  const hd = r.dirW(Math.sin(yaw) * Math.cos(phi), Math.sin(phi), Math.cos(yaw) * Math.cos(phi), V()).normalize();
-  let ed = r.dirW(-Math.sin(yaw) * Math.sin(phi), Math.cos(phi), -Math.cos(yaw) * Math.sin(phi), V()).negate();
-  if (roll) ed.applyAxisAngle(hd, roll);
+// топор в руках: середина хвата M (лок.), направление рукояти h (лок., к лезвию); лезвие смотрит на точку aim (мировые)
+function axeInHands(r, M, h, aim) {
+  const hd = r.dirW(h[0], h[1], h[2], V()).normalize();
   const ud = AXE.userData, mid = (ud.gripL + ud.gripR) / 2;
+  const head = r.W(M[0], M[1], M[2]).addScaledVector(hd, ud.edge.y - mid);
+  const ed = V().copy(aim).sub(head);
   const y = hd, z = ed.addScaledVector(y, -ed.dot(y)).normalize(), x = V().crossVectors(y, z);
   AXE.quaternion.setFromRotationMatrix(_m4.makeBasis(x, y, z));
   AXE.position.copy(r.W(M[0], M[1], M[2])).addScaledVector(y, -mid);
+}
+
+// топор по кромке: кромка в точке E (мировые), рукоять — угол phi от горизонта вперёд, yaw — вбок (лок. система героя)
+function axeFromEdge(r, E, phi, yaw = 0) {
+  const hd = r.dirW(Math.sin(yaw) * Math.cos(phi), Math.sin(phi), Math.cos(yaw) * Math.cos(phi), V()).normalize();
+  const ed = r.dirW(Math.sin(yaw) * Math.sin(phi), -Math.cos(phi), Math.cos(yaw) * Math.sin(phi), V());
+  setAxe(AXE, E, hd, ed, 0);
 }
 
 SCRIPTS.chop = (act, opts, r) => {
   if (!AXE) return null;
   const D = act.D, c = V(CHOP.x, 0.5, CHOP.z);
   const logObj = PR.log(0.1, 0.3); world.add(logObj); logObj.visible = false;
-  const lc = r.toL(c);                         // центр колоды в системе героя
-  const dz = Math.hypot(lc.x, lc.z);
-  // кромка в момент удара — по верху полена, конец — в колоде
-  const hitY = 0.5 + 0.3, embedY = 0.5 - 0.035;
+  const lc = r.toL(c), dz = Math.hypot(lc.x, lc.z);     // центр колоды в системе героя
+  const hitY = 0.5 + 0.3, embedY = 0.5 - 0.03;            // кромка: верх полена → в колоду
   // ключевые моменты (сек)
-  const T = { reach: 0.35, grab: 0.5, out: 0.75, logIn: 0.62, logSet: 1.15, grip: 1.35, top: 1.75, holdEnd: 1.92, impact: 2.05, stop: 2.13, embed: 2.24, release: 2.5, end: D - 0.15 };
-  act.hitAt = T.impact;           // событие игры (звук, +полено) — в кадр удара
-  const s = { split: false, axeFree: false, logPlaced: false };
+  const T = { reach: 0.32, grab: 0.45, out: 0.72, logIn: 0.62, logSet: 1.12, grip: 1.32, top: 1.72, holdEnd: 1.9, impact: 2.03, stop: 2.1, embed: 2.2, lever: 2.55, release: 2.62, end: D - 0.15 };
+  const s = { split: false, axeFree: false, logPlaced: false, thunk: false };
   const startQ = AXE.quaternion.clone(), startP = AXE.position.clone();
   const handleGrip = axePt(AXE.userData.gripR);
-  const rgL = r.toL(handleGrip);
-  // поза топора в руках по ключам: [M(x,y,z), phi, yaw, roll]
-  const contactPose = pc => {     // M и phi так, чтобы кромка была в точке pc (лок.)
-    const ud = AXE.userData, mid = (ud.gripL + ud.gripR) / 2;
-    let best = null;
-    for (let phi = -0.8; phi <= 0.6; phi += 0.02) {
+  // поза удара: подбираем угол рукояти так, чтобы кисти были на удобной высоте
+  const contactPose = (y, z) => {   // -> { M, phi, h }
+    const ud = AXE.userData, mid = (ud.gripL + ud.gripR) / 2; let best = null;
+    for (let phi = -1.0; phi <= 0.6; phi += 0.02) {
       const hd = V(0, Math.sin(phi), Math.cos(phi)), ed = V(0, -Math.cos(phi), Math.sin(phi));
-      const M = V(pc.x, pc.y, pc.z).addScaledVector(hd, -(ud.edge.y - mid)).addScaledVector(ed, -ud.edge.z);
-      const score = Math.abs(M.y - 0.9) + Math.abs(M.z - 0.32) * 1.5;
-      if (!best || score < best.s) best = { s: score, M: [M.x, M.y, M.z], phi };
+      const M = V(0, y, z).addScaledVector(hd, -(ud.edge.y - mid)).addScaledVector(ed, -ud.edge.z);
+      const sc = Math.abs(M.y - 0.88) + Math.abs(M.z - 0.33) * 1.5;
+      if (!best || sc < best.s) best = { s: sc, M: [M.x, M.y, M.z], phi, h: [0, Math.sin(phi), Math.cos(phi)] };
     }
     return best;
   };
-  const hitP = contactPose(V(0, hitY, dz)), embP = contactPose(V(0, embedY, dz));
+  const hitP = contactPose(hitY, dz);
+  const EH = r.W(0, hitY, dz), EE = r.W(0, embedY, dz);
   const K = {
-    M: [[T.out, [0.22, 0.85, 0.3]], [T.grip, [0.16, 0.8, 0.32]], [T.top, [0.2, 1.26, 0.18], 'io'], [T.holdEnd, [0.21, 1.3, 0.16], 'out'],
-        [T.impact, hitP.M, 'in3'], [T.stop, [hitP.M[0], hitP.M[1] - 0.02, hitP.M[2]], 'lin'], [T.embed, embP.M, 'out'], [T.release, embP.M]],
-    phi: [[T.out, 1.25], [T.grip, 1.0], [T.top, 2.45, 'io'], [T.holdEnd, 2.55, 'out'], [T.impact, hitP.phi, 'in3'], [T.stop, hitP.phi - 0.03, 'lin'], [T.embed, embP.phi, 'out'], [T.release, embP.phi]],
-    yaw: [[T.out, 0.25], [T.grip, 0.1], [T.top, 0.55, 'io'], [T.holdEnd, 0.6], [T.impact, 0, 'in3'], [T.release, 0]],
-    roll: [[T.out, 0], [T.top, 0.35], [T.impact, 0, 'in3'], [T.release, 0]],
-    lean: [[0, 0], [T.reach, 0.35], [T.grab, 0.4], [T.out, 0.05, 'out'], [T.logIn, 0.15], [T.logSet, 0.45], [T.grip, 0.1], [T.top, -0.22, 'io'], [T.holdEnd, -0.26], [T.impact, 0.42, 'in3'], [T.embed, 0.55, 'out'], [T.release, 0.5], [T.end, 0]],
-    twist: [[0, 0], [T.reach, -0.2], [T.out, -0.1], [T.logSet, 0.15], [T.grip, 0], [T.top, -0.35, 'io'], [T.holdEnd, -0.4], [T.impact, 0.05, 'in3'], [T.release, 0], [T.end, 0]],
+    // в руках: середина хвата (лок.), угол рукояти, разворот вбок, крен лезвия
+    // замах — вверх и вправо над плечом, чтобы топор был виден из-за большой головы (и сзади, и сбоку)
+    M: [[T.out, [0.26, 0.84, 0.26]], [T.grip, [0.12, 0.82, 0.32]], [T.top, [0.33, 1.27, 0.08], 'io'], [T.holdEnd, [0.35, 1.31, 0.05], 'out'], [T.impact, hitP.M, 'in3']],
+    h: [[T.out, [0.15, 0.95, 0.25]], [T.grip, [0.1, 0.75, 0.65]], [T.top, [0.74, 0.64, -0.2], 'io'], [T.holdEnd, [0.78, 0.6, -0.26], 'out'], [T.impact, hitP.h, 'in3']],
+    // после удара: кромка уходит в колоду, потом рукоять приподнимаем и оставляем
+    phiE: [[T.impact, hitP.phi], [T.embed, hitP.phi - 0.08, 'out'], [T.lever, -0.95, 'io']],
+    lean: [[0, 0], [T.reach, 0.32], [T.grab, 0.36], [T.out, 0.05, 'out'], [T.logIn, 0.12], [T.logSet, 0.4], [T.grip, 0.1], [T.top, -0.2, 'io'], [T.holdEnd, -0.24], [T.impact, 0.42, 'in3'], [T.embed, 0.5, 'out'], [T.lever, 0.3], [T.end, 0]],
+    twist: [[0, 0], [T.reach, -0.2], [T.out, -0.1], [T.logSet, 0.15], [T.grip, 0], [T.top, -0.3, 'io'], [T.holdEnd, -0.34], [T.impact, 0.05, 'in3'], [T.release, 0], [T.end, 0]],
+    crouch: [[0, 0], [T.reach, 0.25], [T.out, 0.05], [T.logSet, 0.2], [T.grip, 0.05], [T.top, 0], [T.holdEnd, 0], [T.impact, 0.55, 'in'], [T.embed, 0.7, 'out'], [T.lever, 0.35], [T.end, 0]],
     w: [[0, 0], [0.22, 1, 'out'], [T.release + 0.05, 1], [T.end, 0, 'io']],
-    // правая рука: тянется к рукояти и держит её, после удара отпускает
     wR: [[0, 0], [0.25, 1, 'out'], [T.release, 1], [T.end - 0.1, 0, 'io']],
-    // левая: несёт полено, потом берётся за топор
     wL: [[0, 0], [T.logIn - 0.1, 0.0], [T.logIn, 1, 'out'], [T.release, 1], [T.end - 0.1, 0, 'io']],
   };
-  const tmp = [], up = V(0, 1, 0);
+  const tmp = [], tmp2 = [];
   const logP0 = [-0.32, 0.78, 0.3];
   return {
     update(dt, r, t) {
-      r.frame();
       const w = key(K.w, t);
+      mixClip('crouch_idle', key(K.crouch, t) * 0.6);
       r.spine(key(K.lean, t), key(K.twist, t), 0, w);
       // --- топор ---
       if (t < T.grab) { AXE.position.copy(startP); AXE.quaternion.copy(startQ); }
       else if (t < T.out) {
-        // рывок: из колоды вверх, кромка выходит из среза
+        // рывок: из колоды вверх
         const k = EASE.back(clamp((t - T.grab) / (T.out - T.grab), 0, 1));
-        const M = key(K.M, T.out, tmp);
-        axeInHands(r, M, key(K.phi, T.out), key(K.yaw, T.out), 0);
+        axeInHands(r, key(K.M, T.out, tmp), key(K.h, T.out, tmp2), EH);
         const q1 = AXE.quaternion.clone(), p1 = AXE.position.clone();
         AXE.quaternion.copy(startQ).slerp(q1, k); AXE.position.copy(startP).lerp(p1, k);
-        if (!s.axeFree && t > T.grab + 0.06) { s.axeFree = true; FX.chips(axePt(AXE.userData.edge.y, V()), V(0, 0, 0), 5); G.sfx && G.sfx('wood_drop', 0.25); }
+        if (!s.axeFree && t > T.grab + 0.06) { s.axeFree = true; FX.chips(axePt(AXE.userData.head, V()), V(0, 0, 0), 4); }
+      } else if (t < T.impact) {
+        axeInHands(r, key(K.M, t, tmp), key(K.h, t, tmp2), EH);
       } else {
-        axeInHands(r, key(K.M, t, tmp), key(K.phi, t), key(K.yaw, t), key(K.roll, t));
+        // удар → в колоду → приподнять рукоять
+        const k = clamp((t - T.impact) / (T.embed - T.impact), 0, 1);
+        const E = V().lerpVectors(EH, EE, EASE.out(k));
+        axeFromEdge(r, E, key(K.phiE, t), 0);
+        if (!s.thunk && k >= 1) { s.thunk = true; FX.chips(E, V(0, 0, 0), 4); }
       }
       // --- полено ---
       if (t >= T.logIn && !s.logPlaced) {
         logObj.visible = true;
         const k = clamp((t - T.logIn) / (T.logSet - T.logIn), 0, 1), e = EASE.sio(k);
         const a = r.W(logP0[0], logP0[1], logP0[2]), b = V(c.x, 0.5, c.z);
-        logObj.position.lerpVectors(a, b, e); logObj.position.y += Math.sin(e * Math.PI) * 0.12 - 0.15 * (1 - e) * 0;
+        logObj.position.lerpVectors(a, b, e); logObj.position.y += Math.sin(e * Math.PI) * 0.12;
         logObj.rotation.set(0, r.yaw, (1 - e) * 0.5);
         const pop = clamp((t - T.logIn) / 0.18, 0, 1); const sq = pop < 1 ? EASE.back(pop) : 1;
         logObj.scale.set(sq, sq * (1 + 0.15 * Math.sin(pop * Math.PI)), sq);
         if (k >= 1) { s.logPlaced = true; logObj.position.copy(b); logObj.rotation.set(0, r.yaw, 0); logObj.scale.setScalar(1); FX.dust(V(c.x, 0.52, c.z), 4, '#cbb08a', 0.1); G.sfx && G.sfx('wood_drop', 0.35); }
       }
       // --- удар: раскол ---
-      if (!s.split && t >= T.impact) { s.split = true; splitLog(logObj, r, c); shake(0.06); }
+      if (!s.split && t >= T.impact) { s.split = true; splitLog(logObj, r, c); shake(0.05); }
       // --- руки ---
-      const pole = side => r.W(side === 'R' ? 0.55 : -0.55, 0.45, -0.25);
+      const pole = side => r.W(side === 'R' ? 0.6 : -0.6, 0.4, -0.2);
       const wR = key(K.wR, t), wL = key(K.wL, t);
-      // правая: до хвата — к рукояти в колоде; потом — по рукояти
-      let pR;
-      if (t < T.grab) { pR = V().lerpVectors(r.W(0.25, 0.75, 0.25), handleGrip, EASE.sio(clamp(t / T.grab, 0, 1))); }
-      else pR = axePt(AXE.userData.gripR, V());
       const hd = V(0, 1, 0).applyQuaternion(AXE.quaternion);
-      grip(r, 'R', pR, hd, pole('R'), wR * w, t >= T.grab ? 1 : 0);
-      // левая: полено → рукоять
+      const pR = t < T.grab ? V().lerpVectors(r.W(0.25, 0.75, 0.25), handleGrip, EASE.sio(clamp(t / T.grab, 0, 1))) : axePt(AXE.userData.gripR, V());
+      grip(r, 'R', pR, hd, pole('R'), wR * w, clamp((t - T.grab + 0.1) / 0.1, 0, 1));
       let pL;
       if (!s.logPlaced && t < T.logSet) pL = logObj.visible ? logObj.position.clone().add(r.dirW(-0.12, 0.17, -0.02)) : r.W(-0.3, 0.7, 0.2);
       else if (t < T.grip) { const k = EASE.sio(clamp((t - T.logSet) / (T.grip - T.logSet), 0, 1)); pL = V().lerpVectors(V(c.x, 0.5, c.z).add(r.dirW(-0.12, 0.25, -0.05)), axePt(AXE.userData.gripL), k); }
       else pL = axePt(AXE.userData.gripL, V());
-      grip(r, 'L', pL, hd, pole('L'), wL * w, t >= T.grip ? 1 : 0);
-      // взгляд: на колоду / полено
+      grip(r, 'L', pL, hd, pole('L'), wL * w, clamp((t - T.grip + 0.1) / 0.1, 0, 1));
       r.look(V(c.x, 0.7, c.z), w * 0.8);
-      // после удара — топор остаётся в колоде
-      if (t >= T.release) { axeRest.p.copy(AXE.position); axeRest.q.copy(AXE.quaternion); }
+      if (t >= T.lever) { axeRest.p.copy(AXE.position); axeRest.q.copy(AXE.quaternion); }
     },
     stop() {
-      if (!s.split) { splitLog(logObj, rig, c); }
+      clearMixes();
+      if (!s.split) splitLog(logObj, rig, c);
       AXE.position.copy(axeRest.p); AXE.quaternion.copy(axeRest.q);
-      // если топор так и не воткнулся (прервали) — вернуть в исходное место колоды
     },
   };
 };
