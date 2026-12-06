@@ -574,6 +574,7 @@ function doAction(anim, dur, fn) {
   if (t && t.animal) t.animal.hold = 6;
   const sp = t ? standSpot(t, kind) : null;
   const go = () => startAction(kind, dur, fn, t, sp);
+  P.focus = sp ? { x: sp.fx, z: sp.fz } : t ? { x: t.x, z: t.z } : null;
   if (sp && Math.hypot(sp.x - P.g.position.x, sp.z - P.g.position.z) > 0.08) P.approach = { x: sp.x, z: sp.z, t: 0, then: go };
   else go();
 }
@@ -582,6 +583,7 @@ function startAction(kind, dur, fn, t, sp) {
   // топор берём из колоды: пока рубим, тот, что воткнут, прячем
   const hidden = [];
   if (kind === 'chop' && f) scene.traverse(o => { const c = o.children && o.children[0]; if (o.isGroup && o.visible && c && /^Axe/.test(c.name) && Math.hypot(o.position.x - f.x, o.position.z - f.z) < 1.6) { o.visible = false; hidden.push(o); } });
+  P.focus = f;
   const D = CH.playAction(kind, { face: f, onDone: () => hidden.forEach(o => { o.visible = true; }) });
   if (!D) { busy = dur; busyFn = fn; P.fnAt = dur * 0.45; return; }
   busy = D; busyFn = fn; P.fnAt = D * (1 - (CH.ACTIONS[kind].hit ?? 0.5));
@@ -990,6 +992,13 @@ function setFirstPerson(on) {
 function updateCamera(dt, pp) {
   if (firstPerson) {
     const e = CH.eyePosition(camPos);
+    // во время дела взгляд сам опускается на то, с чем работаем
+    if (P.focus && (CH.playerMode() === 'action' || P.approach)) {
+      const dx = P.focus.x - e.x, dz = P.focus.z - e.z, h = Math.hypot(dx, dz);
+      const k = 1 - Math.exp(-dt * 4), wantYaw = Math.atan2(-dx, -dz);
+      camYaw += Math.atan2(Math.sin(wantYaw - camYaw), Math.cos(wantYaw - camYaw)) * k;
+      fpPitch += (clamp(Math.atan2(0.25 - e.y, h), -1.2, 0.3) - fpPitch) * k;
+    }
     camera.position.copy(e);
     camLook.set(e.x - Math.sin(camYaw) * Math.cos(fpPitch), e.y + Math.sin(fpPitch), e.z - Math.cos(camYaw) * Math.cos(fpPitch));
     camera.lookAt(camLook);
@@ -1282,6 +1291,6 @@ boot().catch(e => { console.error(e); $('mContinue').style.display = ''; $('mCon
 // для отладки
 window.__hutor = { get S() { return S; }, get mode() { return mode; }, get slot() { return slot; }, camera, scene, renderer, get cam() { return { yaw: camYaw, pitch: camPitch, dist: camDist }; }, get target() { return currentTarget && currentTarget.id; }, act, tp(x, z) { P.g.position.set(x, 0, z); }, setMin(m) { S.min = m; }, inter, sleep, P: () => P,
   CH, addAnimal(k) { const rec = { k, fed: false, ready: 0, petted: false }; S.animals.push(rec); spawnAnimal(rec, S.animals.length - 1); return animals[animals.length - 1]; },
-  setCam(yaw, pitch, dist) { if (yaw != null) camYaw = yaw; if (pitch != null) camPitch = pitch; if (dist != null) camDist = dist; }, setFirstPerson,
+  setCam(yaw, pitch, dist, fp) { if (fp != null) fpPitch = fp; if (yaw != null) camYaw = yaw; if (pitch != null) camPitch = pitch; if (dist != null) camDist = dist; }, setFirstPerson,
   step(n = 1, dt = 1 / 30) { stepDt = dt; try { for (let i = 0; i < n; i++) frameInner(); } finally { stepDt = null; } clk.getDelta(); },
   snap(q = 0.8) { renderer.render(scene, camera); return canvas.toDataURL('image/jpeg', q); } };
