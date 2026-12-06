@@ -106,7 +106,7 @@ export function wool(p, n = 4) {
   for (let i = 0; i < n; i++) solid('tuft', p, new THREE.Vector3(rand(-0.5, 0.5), rand(0.5, 1.2), rand(-0.5, 0.5)), rand(0.08, 0.13), i % 2 ? '#f4f0e4' : '#e8e1cf', { life: rand(1.4, 2), g: 2.2, drag: 2.2, spin: 3, floor: 0.02, bounce: 0.1 });
 }
 export function steam(p, n = 2) {
-  for (let i = 0; i < n; i++) puff(_p.copy(p).add(new THREE.Vector3(rand(-0.08, 0.08), 0, rand(-0.08, 0.08))), new THREE.Vector3(rand(-0.05, 0.05), rand(0.35, 0.6), rand(-0.05, 0.05)), rand(0.08, 0.13), '#f4f4f4', { life: rand(1.0, 1.5), alpha: 0.32, grow: 2.4, drag: 0.6 });
+  for (let i = 0; i < n; i++) puff(_p.copy(p).add(new THREE.Vector3(rand(-0.08, 0.08), 0, rand(-0.08, 0.08))), new THREE.Vector3(rand(-0.05, 0.05), rand(0.35, 0.6), rand(-0.05, 0.05)), rand(0.1, 0.16), '#f6f6f6', { life: rand(1.1, 1.6), alpha: 0.45, grow: 2.4, drag: 0.6 });
 }
 export function sparkle(p, n = 6, color = '#fff2a8') {
   for (let i = 0; i < n; i++) puff(p, new THREE.Vector3(rand(-0.6, 0.6), rand(0.4, 1.1), rand(-0.6, 0.6)), rand(0.05, 0.08), color, { life: 0.6, alpha: 0.9, grow: 0.2, drag: 2 });

@@ -198,8 +198,14 @@ const loose = [];
 export const after = fn => loose.push(fn);
 
 // вне действий: голова слегка поворачивается к ближайшей вещи, с которой можно что-то сделать
+let around = 0;
 function idleLook(dt, r, PL) {
-  const want = PL.mode === 'loco' && G && G.target ? G.target() : null;
+  let want = PL.mode === 'loco' && G && G.target ? G.target() : null;
+  // долго стоим без дела — неторопливо оглядываемся по сторонам
+  if (!want && PL.mode === 'loco' && PL.idleT > 4 && !PL.variant) {
+    around += dt; const a = Math.sin(around * 0.55) * 0.95 * Math.min(1, (PL.idleT - 4) / 1.5), up = Math.sin(around * 0.31) * 0.15;
+    const f = r.dirW(Math.sin(a), 0, Math.cos(a)); want = { x: r.o.x + f.x * 3, y: 1.35 + up * 3, z: r.o.z + f.z * 3 };
+  } else around = 0;
   lookW += ((want ? 0.55 : 0) - lookW) * Math.min(1, dt * 4);
   if (want) { lookT = lookT || V(); lookT.lerp(_e.set(want.x, want.y ?? 0.6, want.z), lookT.lengthSq() ? Math.min(1, dt * 6) : 1); }
   if (lookT && lookW > 0.01) {
