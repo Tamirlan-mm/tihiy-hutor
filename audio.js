@@ -213,10 +213,14 @@ export function animalCall(kind, x, z, o = {}) {
 const CURVE_IN = new Float32Array(64).map((_, i) => Math.sin(i / 63 * Math.PI / 2));
 const CURVE_OUT = new Float32Array(64).map((_, i) => Math.cos(i / 63 * Math.PI / 2));
 class Bed {
-  constructor(name, dest, xf = 3) { this.name = name; this.xf = xf; this.next = 0; this.out = actx.createGain(); this.out.gain.value = 0; this.out.connect(dest); this.level = 0; }
+  constructor(name, dest, xf = 3) { this.name = name; this.xf = xf; this.next = 0; this.out = actx.createGain(); this.out.gain.value = 0; this.out.connect(dest); this.level = 0; this.live = new Set(); }
   set(v, tc = 1) { if (Math.abs(v - this.level) < 1e-4) return; this.level = v; this.out.gain.setTargetAtTime(v, actx.currentTime, tc); }
   pump() {
-    const b = SND[this.name]; if (!b || this.level < 1e-4 && !this.next) return;
+    const b = SND[this.name]; if (!b) return;
+    if (this.level < 1e-4) {   // слой затих — не держим лишних источников
+      if (this.next && this.out.gain.value < 1e-3) { this.live.forEach(s => { try { s.stop(); } catch (e) {} }); this.live.clear(); this.next = 0; }
+      if (!this.next) return;
+    }
     const now = actx.currentTime, xf = Math.min(this.xf, b.duration / 4);
     if (this.next < now - 0.05) { // первый запуск или отстали (вкладка спала): с случайного места
       const off = Math.random() * (b.duration - 2 * xf);
@@ -230,7 +234,7 @@ class Bed {
     if (fadeIn) g.gain.setValueCurveAtTime(CURVE_IN, t, xf);
     g.gain.setValueCurveAtTime(CURVE_OUT, end - xf, xf);
     s.start(t, off); s.stop(end + 0.02);
-    s.onended = () => { s.disconnect(); g.disconnect(); };
+    this.live.add(s); s.onended = () => { this.live.delete(s); s.disconnect(); g.disconnect(); };
     this.next = end - xf;
   }
 }
