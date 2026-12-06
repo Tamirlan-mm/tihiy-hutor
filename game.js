@@ -14,6 +14,8 @@ import { stylize, lightWindows, updateStyle, NEAR_FADE } from './style.js';
 import { initAmbient } from './ambient.js';
 import { buildMenuPath } from './menucam.js';
 import { initShadowProxies } from './shadows.js';
+import { initShadowCache } from './shadowcache.js';
+import { initDetailLod } from './lod.js';
 import { initQuality, qualityFrame, getQuality, setQuality as setPerfQuality } from './quality.js';
 
 /* =================================================================
@@ -97,6 +99,16 @@ if (post.quality) { try { localStorage.setItem('tihiy-hutor-quality', post.quali
 initQuality(renderer, sun);   // pixelRatio, тип/размер теней, адаптация — см. quality.js
 const lowDetail = isTouch || getQuality().density < 1;   // меньше травы и деревьев (телефон или «средняя»/«низкая»)
 const shadowProxies = initShadowProxies(renderer, scene, { cell: isTouch ? 20 : 24 });   // неподвижные тени — склеенными мешами по клеткам (shadows.js)
+// тень неподвижного мира запекается редко, каждый кадр поверх — только подвижные (shadowcache.js)
+let actionsRoot = null;
+const shadowCache = initShadowCache(renderer, scene, sun, { dynamic: () => {
+  const out = [];
+  if (P) out.push(P.g); if (preview) out.push(preview.g);
+  for (const an of animals) out.push(an.a.g);
+  if (!actionsRoot) actionsRoot = scene.getObjectByName('actions'); if (actionsRoot) out.push(actionsRoot);
+  for (const o of scene.children) if (o.userData.dyn) out.push(o);
+  return out;
+} });
 scene.fog = new THREE.Fog(0xcfe8f5, 35, 470);   // радиальный (см. world.js): лес и горы уходят в дымку
 
 // небо: купол с градиентом
@@ -261,6 +273,9 @@ function rectSegs(cx, cz, x0, z0, x1, z1, rot = 0) {
   for (let i = 0; i < 4; i++) { const a = p[i], b = p[(i + 1) % 4]; segs.push({ ax: a[0], az: a[1], bx: b[0], bz: b[1] }); }
 }
 
+const LOD_R = { high: 34, medium: 28, low: 24 };
+let detailLod = null;
+const SUNREF = { c: new THREE.Vector3(), sd: new THREE.Vector3(), t: 0 };
 let fireLight, fireMesh, fireUnlit, fire, decor, lantern, lanternGlow, amb, bedObjs = [], soilMat = [];
 const animals = [];
 
@@ -527,6 +542,7 @@ function bedAct(i) {
 }
 const ROOT_SINK = { carrot: [0, 0.12, 0.3, 0.36] };   // доля высоты модели под землёй по стадиям
 function refreshBed(i) {
+  shadowCache.invalidate();   // грядка поменялась — запечь тень заново
   const o = bedObjs[i], b = S.bed[i]; const vis = i < S.beds;
   o.soil.visible = vis;
   const key = vis && b.c ? b.c + b.st : '';
@@ -911,8 +927,13 @@ function updateLight(hOverride) {
   ENV.hor.copy(hor); ENV.sun.copy(sc); ENV.dayF = dayF; ENV.rain = rainK > 0;
   const sd = elev > -0.05 ? new THREE.Vector3(Math.cos(ang) * 0.9, Math.max(elev, 0.12), 0.45) : skyU.moonDir.value.clone();
   sd.normalize(); skyU.sunDir.value.copy(elev > -0.05 ? sd : new THREE.Vector3(Math.cos(ang) * 0.9, elev, 0.45).normalize());
-  const center = P ? P.g.position : new THREE.Vector3();
-  sun.position.copy(center).addScaledVector(sd, 50); sun.target.position.copy(center);
+  // свет стоит ступеньками: центр — пока герой не отошёл на 4 м, направление — пока солнце не сдвинулось на ~0,6°,
+  // и не дольше 2 с. Между ступеньками запечённая тень мира (shadowcache.js) остаётся верной
+  const center = P ? P.g.position : new THREE.Vector3(), now = performance.now();
+  if (!SUNREF.t || Math.hypot(center.x - SUNREF.c.x, center.z - SUNREF.c.z) > 4 || SUNREF.sd.angleTo(sd) > 0.01 || now - SUNREF.t > 2000 || Math.abs(center.y - SUNREF.c.y) > 0.5) {
+    SUNREF.c.copy(center); SUNREF.sd.copy(sd); SUNREF.t = now; shadowCache.invalidate();
+  }
+  sun.position.copy(SUNREF.c).addScaledVector(SUNREF.sd, 50); sun.target.position.copy(SUNREF.c);
   sun.color.copy(sc); sun.intensity = pal('sunI') * (1 - rainK * 0.6);
   hemi.color.copy(pal('hemiS')); hemi.groundColor.copy(pal('hemiG')); hemi.intensity = pal('hemiI') * (1 - rainK * 0.15);
   renderer.toneMappingExposure = pal('exp') + rainK * 0.08 + (IN.inside ? 0.12 : 0);
@@ -1165,7 +1186,9 @@ const audioState = () => {
   return { mode, dayF, hour: menu ? 17.4 : (S.min / 60) % 24, rain: !menu && S.rain > 0, fire: !menu && S.fire, firePos: FIRE, day: S.day,
     lx: menu ? 1 : P.g.position.x, lz: menu ? -3 : P.g.position.z, yaw: menu ? menuAng : camYaw, animals };
 };
+function setOutdoorLights(on) { if (lantern.visible !== on) lantern.visible = fireLight.visible = on; }   // всегда парой: меньше вариантов шейдеров
 function frameInner() {
+  if (detailLod) detailLod.update(camera.position);
   qualityFrame();   // карта теней не каждый кадр на слабых уровнях, адаптивное разрешение
   const dt = stepDt ?? Math.min(0.05, clk.getDelta());
   if (mode !== 'play') {
@@ -1209,6 +1232,9 @@ function frameInner() {
   fireMesh.visible = S.fire; fireUnlit.visible = !S.fire;
   fireLight.intensity = S.fire ? (6 + Math.sin(windU.value * 13) * 1.2 + Math.sin(windU.value * 7.3) * 0.8) * (0.5 + 0.5 * (1 - dayF)) * Math.min(1, fire.k * 1.5) : 0;
   fire.update(dt, S.fire, { dayF, camera, renderer });
+  // уличные лампы (фонарь у дома и костёр) — только когда светят и мы снаружи: каждая лампа в сцене
+  // считается в каждом пикселе всех материалов, даже с нулевой яркостью (замер: ~2,7 мс на 2560×1440)
+  setOutdoorLights(!IN.inside && (lantern.intensity > 0.01 || fireLight.intensity > 0.01));
   // светлячки
   if (flies.material.opacity > 0.01) {
     const p = flies.geometry.attributes.position.array, base = flies.userData.base, t = windU.value;
@@ -1464,7 +1490,7 @@ async function boot() {
   scene.traverse(o => { const c = o.children && o.children[0], k = c && { House_1: 1, Mill: 0.6, Stable: 0.55 }[c.name]; if (o.isGroup && k) lightWindows(o, k); });
   stylize(scene);
   amb = initAmbient({ scene, camera, renderer, chimney: new THREE.Vector3(HOUSE.x - 0.48, 10.5, HOUSE.z - 2.92), pond: { x: 12, z: 10 } });
-  post.onQuality(q => { amb.setQuality(q); if (getQuality().level !== q) setPerfQuality(q); });   // один выбор «Графика» для пост-обработки и для теней/разрешения
+  post.onQuality(q => { amb.setQuality(q); if (getQuality().level !== q) setPerfQuality(q); if (detailLod) detailLod.setRadius(LOD_R[q] || 34); });   // один выбор «Графика» для пост-обработки и для теней/разрешения
   flies.visible = false;   // старые светлячки заменены светящимися из ambient.js
   const inAmb = o => { for (let p = o; p; p = p.parent) if (p === amb.root) return true; return false; };
   menuPath = buildMenuPath(scene, { skip: o => o.isSkinnedMesh || inAmb(o) });
@@ -1474,7 +1500,9 @@ async function boot() {
   S.look = CH.normLook(S.look, S.who); await ensureProto(S.look.t);
   applyState(S);
   shadowProxies.rescan();
-  t0 = performance.now(); renderer.compile(scene, camera); bmark('compile', t0);
+  detailLod = initDetailLod(scene, { radius: LOD_R[getQuality().level] || 34 }); detailLod.update(camera.position, true);   // мелкая растительность: только вблизи (lod.js)
+  // шейдеры заранее в обоих вариантах — с уличными лампами и без, чтобы в сумерках и у костра не было подвисания
+  t0 = performance.now(); setOutdoorLights(true); renderer.compile(scene, camera); setOutdoorLights(false); renderer.compile(scene, camera); bmark('compile', t0);
   $('progWrap').style.display = 'none'; bmark('menu');
   ['mContinue', 'mNew', 'mLoad'].forEach(id => $(id).disabled = false);
   renderMenu();
@@ -1485,7 +1513,7 @@ async function boot() {
 boot().catch(e => { console.error(e); $('mContinue').style.display = ''; $('mContinue').textContent = 'Ошибка загрузки: ' + e.message; });
 
 // для отладки
-window.__hutor = { shadowProxies, get S() { return S; }, get mode() { return mode; }, get slot() { return slot; }, camera, scene, renderer, get cam() { return { yaw: camYaw, pitch: camPitch, dist: camDist }; }, get target() { return currentTarget && currentTarget.id; }, act, tp(x, z) { P.g.position.set(x, 0, z); }, setMin(m) { S.min = m; }, inter, sleep, P: () => P,
+window.__hutor = { shadowProxies, shadowCache, get detailLod() { return detailLod; }, get S() { return S; }, get mode() { return mode; }, get slot() { return slot; }, camera, scene, renderer, get cam() { return { yaw: camYaw, pitch: camPitch, dist: camDist }; }, get target() { return currentTarget && currentTarget.id; }, act, tp(x, z) { P.g.position.set(x, 0, z); }, setMin(m) { S.min = m; }, inter, sleep, P: () => P,
   CH, PAL, ENV, get amb() { return amb; }, get menuPath() { return menuPath; }, setMenuT(t) { menuT = t; mcInit = false; }, addAnimal(k) { const rec = { k, fed: false, ready: 0, petted: false }; S.animals.push(rec); spawnAnimal(rec, S.animals.length - 1); return animals[animals.length - 1]; },
   setCam(yaw, pitch, dist, fp) { if (fp != null) fpPitch = fp; if (yaw != null) camYaw = yaw; if (pitch != null) camPitch = pitch; if (dist != null) camDist = dist; }, setFirstPerson,
   step(n = 1, dt = 1 / 30) { stepDt = dt; try { for (let i = 0; i < n; i++) frameInner(); } finally { stepDt = null; } clk.getDelta(); },

@@ -102,6 +102,7 @@ void main(){
 }`;
 
 // MSAA в HDR-буфере на Iris Xe дорог (×4 ≈ +3.4 мс), поэтому края сглаживает FXAA, а на «высокой» ему помогает MSAA ×2
+const MSAA_MAX_PX = 2.3e6;
 const LEVELS = { high: { bloom: 5, samples: 2, grain: 0.02, pr: 2 }, medium: { bloom: 4, samples: 0, grain: 0, pr: 1.5 }, low: { bloom: 0, samples: 0, grain: 0, pr: 1 } };
 
 export function initPost({ renderer, scene, camera, isTouch }) {
@@ -126,10 +127,13 @@ export function initPost({ renderer, scene, camera, isTouch }) {
   let main = null, mips = [], w = 0, h = 0, cfg = LEVELS[quality];
   function alloc() {
     const size = renderer.getDrawingBufferSize(new THREE.Vector2());
-    if (main && size.x === w && size.y === h && main.samples === cfg.samples && mips.length === cfg.bloom) return;
+    // MSAA в HDR-буфере — самая дорогая часть кадра (замер: ~5 мс на 2560×1440). На плотных экранах
+    // ступеньки и так мельче пикселя, края дочищает FXAA, поэтому там MSAA не включаем
+    const samples = size.x * size.y > MSAA_MAX_PX ? 0 : cfg.samples;
+    if (main && size.x === w && size.y === h && main.samples === samples && mips.length === cfg.bloom) return;
     w = size.x; h = size.y;
     if (main) main.dispose(); mips.forEach(m => m.dispose()); mips = [];
-    main = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: cfg.samples, colorSpace: THREE.LinearSRGBColorSpace });
+    main = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples, colorSpace: THREE.LinearSRGBColorSpace });
     let mw = w >> 1, mh = h >> 1;
     for (let i = 0; i < cfg.bloom; i++) {
       mips.push(new THREE.WebGLRenderTarget(Math.max(1, mw), Math.max(1, mh), { type: THREE.HalfFloatType, depthBuffer: false }));

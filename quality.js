@@ -23,7 +23,7 @@ const KEY = 'tihiy-hutor-quality';
 const DPR = typeof devicePixelRatio === 'number' ? devicePixelRatio : 1;
 
 export const PRESETS = {
-  high:   { label: 'высокая', pixelRatio: 2,   minPixelRatio: 1,    shadows: true,  shadowSize: 2048, shadowSoft: true,  shadowEvery: 2, maxShadowEvery: 3, density: 1, budget: 3.0e6 },
+  high:   { label: 'высокая', pixelRatio: 2,   minPixelRatio: 1,    shadows: true,  shadowSize: 2048, shadowSoft: true,  shadowEvery: 1, maxShadowEvery: 3, density: 1, budget: 3.0e6 },
   medium: { label: 'средняя', pixelRatio: 1.5, minPixelRatio: 1,    shadows: true,  shadowSize: 1024, shadowSoft: false, shadowEvery: 2, maxShadowEvery: 3, density: 0.5, budget: 1.8e6 },
   low:    { label: 'низкая',  pixelRatio: 1,   minPixelRatio: 0.75, shadows: false, shadowSize: 1024, shadowSoft: false, shadowEvery: 4, maxShadowEvery: 4, density: 0.5, budget: 1.1e6 },
 };

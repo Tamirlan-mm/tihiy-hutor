@@ -79,7 +79,7 @@ export function build() {
   const { scene } = G;
   buildWater(); buildShore(); buildReeds(); buildPads(); buildDock();
   // поплавок
-  bobber = new THREE.Group();
+  bobber = new THREE.Group(); bobber.userData.dyn = true;
   const top = new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#e8412c', roughness: 0.4 }));
   const bot = new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 6, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#f4f1e8', roughness: 0.4 }));
   antMat = new THREE.MeshStandardMaterial({ color: '#e8412c', emissive: new THREE.Color('#9dff6a'), emissiveIntensity: 0, roughness: 0.4 });
@@ -89,7 +89,7 @@ export function build() {
   const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(17 * 3), 3));
   line = new THREE.Line(lg, new THREE.LineBasicMaterial({ color: 0xf2f0e6, transparent: true, opacity: 0.75 })); line.frustumCulled = false; line.visible = false; scene.add(line);
   // удочка
-  rod = new THREE.Group(); rod.visible = false; scene.add(rod); rodChanged();
+  rod = new THREE.Group(); rod.visible = false; rod.userData.dyn = true; scene.add(rod); rodChanged();   // dyn: тень каждый кадр (shadowcache.js)
   // круги на воде
   const rg = new THREE.RingGeometry(0.86, 1, 28); rg.rotateX(-Math.PI / 2);
   for (let i = 0; i < 26; i++) { const m = new THREE.Mesh(rg, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false })); m.visible = false; m.renderOrder = 3; scene.add(m); ripples.push({ m, t: 1, life: 1, s: 1 }); }
@@ -346,6 +346,7 @@ function fishMesh(f, tint) {
   for (const s of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.022, 6, 5), eye); e.position.set(s * 0.06, f.h * 0.1, 0.34); grp.add(e); }
   if (f.whiskers) for (const s of [-1, 1]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.22, 3), fin); w.rotation.set(1.2, 0, s * 0.6); w.position.set(s * 0.07, -0.02, 0.5); grp.add(w); }
   grp.scale.setScalar(f.len * 1.35);   // чуть крупнее жизни, чтобы улов было видно
+  grp.userData.dyn = true;
   grp.traverse(o => { if (o.isMesh) o.castShadow = true; });
   return grp;
 }
