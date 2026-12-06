@@ -528,7 +528,7 @@ export function lieDown(bed = {}) {
 export function getUp() {
   const i = PL.inst; if (!i || PL.mode !== 'lie') return 0;
   const c = getClip(i.proto, 'lay_to_idle');
-  const a = play(i, 'lay_to_idle', { fade: 0.15, loop: false, restart: true, speed: 1 });
+  const a = play(i, 'lay_to_idle', { fade: 0, loop: false, restart: true, speed: 1 });   // тот же клип: без затухания, иначе на кадр проваливается
   const L = PL.lie; L.phase = 'up'; L.t = 0; L.D = c.duration;
   L.from = { x: i.g.position.x, z: i.g.position.z, rot: i.g.rotation.y, y: i.g.position.y };
   const st = L.standAt || { x: i.g.position.x, z: i.g.position.z };

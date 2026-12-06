@@ -1173,7 +1173,7 @@ function blanket(dt, r, PL) {
   const hip = r.pos('Body', V()), head = r.pos('Head', V());
   const ax = V(head.x - hip.x, 0, head.z - hip.z); if (ax.lengthSq() < 1e-6) ax.set(Math.sin(r.yaw), 0, Math.cos(r.yaw)); ax.normalize();
   const top = V().copy(hip).addScaledVector(ax, 0.3);
-  BL.position.set(top.x, Math.max(hip.y + 0.02, (L ? L.target.y : hip.y)) , top.z);
+  BL.position.set(top.x, hip.y + 0.07, top.z);
   BL.rotation.set(0, Math.atan2(ax.x, ax.z), 0);
   BL.scale.set(1, 1, Math.max(0.01, EASE.out(blK) * 1.15));
 }
