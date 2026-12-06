@@ -1106,7 +1106,7 @@ SCRIPTS.cook = (act, opts, r) => {
   const ws = workSpot(opts); if (!ws) return null;
   const D = act.D, ld = PR.ladle(); world.add(ld); ld.scale.setScalar(0.001);
   let pot = r.toL(V(ws.x, 0, ws.z)); const pd = Math.hypot(pot.x, pot.z), m = Math.min(pd, 0.52) / (pd || 1);
-  pot = r.W(pot.x * m, 0.82, pot.z * m);
+  pot = r.W(pot.x * m, 0.8, pot.z * m);
   const K = { w: [[0, 0], [0.25, 1, 'out'], [D - 0.45, 1], [D - 0.15, 0, 'io']], lean: [[0, 0], [0.4, 0.22], [D - 0.45, 0.22], [D - 0.15, 0]] };
   return {
     update(dt, r, t) {

@@ -337,7 +337,8 @@ export function initInterior(G) {
     const I = (id, x, z, r, label, ok, act, extra = {}) => { const p = L(x, z); G.inter.push({ id, x: p.x, z: p.z, r, label, ok, act, ...extra }); };
     I('in_door', 1.8, hd - 0.75, 1.0, () => 'Выйти на улицу', () => true, () => exit());
     I('in_bed', BD.x - 0.5, BD.z + 1.2, 1.0, () => S().min >= 18 * 60 ? 'Лечь спать' : 'Вздремнуть пару часов', () => true, () => bedAct());
-    I('in_stove', ST.x + 1.05, ST.z + 0.15, 0.9, () => 'Печь: готовить', () => true, () => openCook());
+    I('in_stove', ST.x + 1.05, ST.z + 0.15, 0.9, () => 'Печь: готовить', () => true, () => openCook(),
+      { spot: () => { const p = L(ST.x + 1.05, ST.z + 0.15), q = L(ST.x + 0.82, ST.z + 0.42); return { x: p.x, z: p.z, fx: q.x, fz: q.z }; } });   // стоим у печи лицом к котелку
     I('in_table', TB.x, TB.z + 1.05, 1.1, () => tableLabel(), () => tableOk(), () => tableAct());
     I('in_chest', BD.x - 1.75, -hd + 1.25, 0.8, () => 'Сундук: дневник и письма', () => true, () => openDiary());
     I('in_fire', FP.x, FP.z + 1.15, 1.0, () => S().house.fire ? 'Погреться у камина' : (S().prod.wood > 0 ? 'Разжечь камин (1 полено)' : 'Нужны дрова для камина'),
