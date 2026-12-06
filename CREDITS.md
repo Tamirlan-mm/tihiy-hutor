@@ -6,7 +6,7 @@
 
 | Пак | Страница | Что взято |
 |---|---|---|
-| LowPoly Crops Pack | https://opengameart.org/content/lowpoly-crops-pack | стадии роста овощей, урожай (`assets/crops.glb`) |
+| LowPoly Crops Pack | https://opengameart.org/content/lowpoly-crops-pack | стадии роста овощей, урожай (`assets/crops.glb`); апельсиновое дерево, ягодный куст, плоды для сада и леса (`assets/content.glb`) |
 | LowPoly Medieval Village Pack | https://opengameart.org/content/lowpoly-medieval-village-pack | домик, мельница, хлев, колодец, забор, сено, лавка, костёр (`assets/village.glb`) |
 | LowPoly Survival Pack | https://opengameart.org/content/lowpoly-survival-pack | топор, брёвна (`assets/village.glb`) |
 | Stylized Nature MegaKit | https://opengameart.org/content/stylized-nature-megakit | деревья, ели, кусты, трава, цветы, камни (`assets/nature.glb`) |
@@ -16,6 +16,8 @@
 | Universal Animation Library 2 (Standard) | https://opengameart.org/content/universal-animation-library-2 | посадка, полив, сбор урожая, рубка дров, «ура», бросок (заброс удочки), лечь/встать и др. (`assets/anim/ual.json`) |
 
 Статичные модели переконвертированы из OBJ в GLB, текстуры уменьшены до 512 px. У персонажей перекрашена кожа; сетки героев пересохранены в компактный JSON. Анимации библиотек UAL переносятся на скелет героев прямо в игре (character.js), из файлов взяты только нужные клипы.
+
+Пруд (вода, камыш, кувшинки), мостки, удочка, поплавок, рыбы, стрекозы, боровики, рамки грядок, парники, дождеватель и кормушка — собраны прямо в коде игры (`pond.js`, `forage.js`, `content.js`), без сторонних ресурсов.
 
 ## Звуки и музыка — OpenGameArt (CC0)
 

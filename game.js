@@ -3,6 +3,7 @@ import { GLTFLoader } from './lib/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from './lib/addons/utils/SkeletonUtils.js';
 import { FBXLoader } from './lib/addons/loaders/FBXLoader.js';
 import * as CH from './character.js';
+import * as X from './content.js';   // пруд и рыбалка, сад, дары леса, улучшения
 
 /* =================================================================
    Тихий хутор — спокойная 3D-игра про домик и огород.
@@ -439,11 +440,11 @@ function bedAct(i) {
   const b = S.bed[i], p = bedPos(i);
   if (!b.c) return doAction('PickUp', 0.85, () => { S.seeds[S.sel]--; b.c = S.sel; b.st = 0; b.w = false; b.t = 0; sfx('dig_' + (1 + (Math.random() * 2 | 0)), 0.7); progress('plant'); refreshBed(i); updateBar(); });
   if (b.st >= 3) return doAction('PickUp', 0.85, () => {
-    const id = b.c, n = id === 'wheat' ? 2 : 1; S.crops[id] = (S.crops[id] || 0) + n;
+    const id = b.c, n = (id === 'wheat' ? 2 : 1) * X.harvestMul(b); S.crops[id] = (S.crops[id] || 0) + n;
     b.c = null; b.st = 0; b.w = false; b.t = 0; sfx('pop_' + (1 + (Math.random() * 2 | 0)), 0.8);
     popAt(p.x, 1.3, p.z, `+${n} ${CROPS[id].name.toLowerCase()}`); flyProduce(id, p.x, p.z); progress('harvest'); refreshBed(i); updateBar();
   });
-  if (!b.w) return doAction('PickUp', 0.8, () => { S.water--; b.w = true; splash(p.x, p.z); sfx('water_2', 0.45); progress('water'); refreshBed(i); updateBar(); });
+  if (!b.w) return doAction('PickUp', 0.8, () => { S.water--; b.w = true; X.watered(b); splash(p.x, p.z); sfx('water_2', 0.45); progress('water'); refreshBed(i); updateBar(); });
 }
 function refreshBed(i) {
   const o = bedObjs[i], b = S.bed[i]; const vis = i < S.beds;
@@ -454,6 +455,7 @@ function refreshBed(i) {
     if (key) { const m = make(CROPS[b.c].model + '_' + (b.st + 1), { s: 0.55, noAdd: true }); m.rotation.y = i * 1.3; o.holder.add(m); o.holder.userData.pop = 0; }
   }
   soilMat[i].color.set(b.w ? '#5a3e26' : '#8a6440');
+  X.bedDeco(i);
 }
 function flyProduce(id, x, z) {
   const m = make(CROPS[id].model + '_Crop', { h: 0.35, x, z, y: 0.3, shadow: false });
@@ -640,6 +642,18 @@ function sitDown() {
   } };
 }
 function standUp() { const D = CH.standUp(); sitting = false; busy = D; busyFn = null; }
+// анимации новых занятий (пруд, сад, дары леса, дом) — через систему действий героя
+function actAnim(kind, dur, fn) {
+  if (!dur) { if (kind === 'fish_wait' || kind === 'fish_reel') CH.playAction(kind, { loop: true }); else if (CH.stopAction) CH.stopAction(); return 0; }
+  if (busy > 0 || P.approach || sitting || CH.playerMode() === 'lie') return 0;
+  if (/^fish|cheer/.test(kind)) { startAction(kind, dur, fn, null, null); return busy; }
+  const t = currentTarget, sp = t ? standSpot(t, kind) : null;
+  const go = () => startAction(kind, dur, fn, t, sp);
+  P.focus = sp ? { x: sp.fx, z: sp.fz } : t ? { x: t.x, z: t.z } : null;
+  if (sp && Math.hypot(sp.x - P.g.position.x, sp.z - P.g.position.z) > 0.08) P.approach = { x: sp.x, z: sp.z, t: 0, then: go };
+  else go();
+  return dur;
+}
 function collide(p) {
   for (const c of colliders) { const dx = p.x - c.x, dz = p.z - c.z, d = Math.hypot(dx, dz), r = c.r + 0.35; if (d < r && d > 1e-4) { p.x = c.x + dx / d * r; p.z = c.z + dz / d * r; } }
   for (const s of segs) {
@@ -663,6 +677,7 @@ function updatePlayer(dt) {
     if (busy <= 0) busy = 0;
     return;
   }
+  if (X.holdsPlayer()) return;   // рыбалка: стоим на мостках
   let ix = input.x, iz = input.z;
   if (keys.has('KeyW') || keys.has('ArrowUp')) iz -= 1; if (keys.has('KeyS') || keys.has('ArrowDown')) iz += 1;
   if (keys.has('KeyA') || keys.has('ArrowLeft')) ix -= 1; if (keys.has('KeyD') || keys.has('ArrowRight')) ix += 1;
@@ -724,7 +739,7 @@ function findTarget() {
   }
   return best;
 }
-function act() { if (busy > 0 || !P || P.approach) return; if (sitting) { standUp(); return; } const t = currentTarget; if (!t) return; if (!t.ok()) { sfx('click', 0.3); toast(t.label()); return; } t.act(); }
+function act() { if (X.onAct()) return; if (busy > 0 || !P || P.approach) return; if (sitting) { standUp(); return; } const t = currentTarget; if (!t) return; if (!t.ok()) { sfx('click', 0.3); toast(t.label()); return; } t.act(); }
 
 /* ---------------- время, погода, свет ---------------- */
 const C = (h) => new THREE.Color(h);
@@ -774,7 +789,7 @@ const TASKS = {
   sit:     { t: () => 'Посидеть у костра', n: () => 1 },
 };
 function newTasks() {
-  const pool = ['water', 'plant', 'harvest', 'wood', 'sell', 'pet'];
+  const pool = ['water', 'plant', 'harvest', 'wood', 'sell', 'pet', ...X.taskPool()];
   if (S.animals.some(a => ANIMALS[a.k].product)) pool.push('feed', 'collect');
   const pick = new Set(['water']);
   if (S.day === 1) { pick.add('plant'); pick.add('wood'); pick.add('fire'); }
@@ -802,14 +817,15 @@ function sleep() {
   setTimeout(() => {
     const ok = S.tasks.filter(t => t.c >= t.n).length, earned = S.earned;
     S.day++; S.totalDays++; S.min = DAY_START; S.fire = false; S.earned = 0;
-    for (const b of S.bed) { if (b.c && b.w && b.st < 3) { b.st++; b.w = false; b.t = 0; } else b.w = false; }
+    for (const b of S.bed) { if (b.c && b.w && b.st < 3) { b.st++; b.w = X.stageUp(b); b.t = 0; } else b.w = false; }
     for (const a of S.animals) { a.fed = false; a.ready = 0; a.petted = false; }
     S.rain = Math.random() < 0.28 ? rand(90, 200) : 0;
+    const note = X.newDay();
     newTasks(); renderTasks(); for (let i = 0; i < MAX_BEDS; i++) refreshBed(i);
     P.g.position.set(HOUSE.x + 1, 0, HOUSE.z + 4.6); P.g.rotation.y = 0.3; sitting = false; P.approach = null; CH.setPlayer(P.a);
     save(); updateBar(); updateHud();
     fade.style.opacity = '0';
-    info(`Утро, день ${S.day}`, `<p>Вчера сделано дел: ${ok}. Заработано: ${coinsW(earned)}.</p><p>Политые грядки за ночь подросли.${S.rain ? ' Сегодня будет дождь: он польёт грядки сам.' : ''}</p>`);
+    info(`Утро, день ${S.day}`, `<p>Вчера сделано дел: ${ok}. Заработано: ${coinsW(earned)}.</p><p>Политые грядки за ночь подросли.${S.rain ? ' Сегодня будет дождь: он польёт грядки сам.' : ''}${note}</p>`);
   }, 900);
 }
 
@@ -830,18 +846,19 @@ function renderShop() {
     const items = [];
     for (const id in S.crops) if (S.crops[id] > 0) items.push([CROPS[id].name, S.crops[id], CROPS[id].sell, () => { S.crops[id] = 0; }]);
     for (const id in S.prod) if (S.prod[id] > 0) items.push([PRODUCTS[id].name, S.prod[id], PRODUCTS[id].sell, () => { S.prod[id] = 0; }]);
-    if (!items.length) rows.push({ html: '<p>Пока нечего продать. Урожай, молоко, шерсть и дрова принимают здесь.</p>' });
+    if (!items.length) rows.push({ html: '<p>Пока нечего продать. Урожай, молоко, шерсть, дрова, рыбу, фрукты, грибы и ягоды принимают здесь.</p>' });
     items.forEach(([n, c, p, clear]) => rows.push(row(`${n} × ${c}`, `по ${coinsW(p)}`, `+${c * p}`, false, reg(() => { S.coins += c * p; S.earned += c * p; clear(); sfx('coins', 0.6); progress('sell'); }))));
     if (items.length > 1) rows.push(row('Продать всё', '', `+${sellValue()}`, false, reg(() => { const v = sellValue(); S.coins += v; S.earned += v; S.crops = {}; S.prod = { wood: 0 }; sfx('coins', 0.6); progress('sell'); })));
   } else if (shopTab === 'seeds') {
     rows.push({ html: '<p>Пакетик — 1 грядка. Полить можно раз в стадию; спелое собирай.</p>' });
     for (const id of CROP_IDS) { const c = CROPS[id]; rows.push(row(`${c.name} <small style="font-weight:600;color:#6c7560">есть ${S.seeds[id] || 0}</small>`, `продаётся по ${c.sell} · растёт ${Math.round(c.grow * 3 / 60 * 10) / 10} мин`, `${c.seed} ×1`, S.coins < c.seed, reg(() => { S.coins -= c.seed; S.seeds[id] = (S.seeds[id] || 0) + 1; sfx('click', 0.4); }))); }
-  } else {
+  } else if (shopTab === 'farm') {
     if (S.beds < MAX_BEDS) { const pr = BED_PRICES[S.beds]; rows.push(row('Ещё одна грядка', `сейчас ${S.beds} из ${MAX_BEDS}`, `${pr}`, S.coins < pr, reg(() => { S.coins -= pr; S.beds++; refreshBed(S.beds - 1); sfx('dig_1', 0.6); }))); }
     rows.push(row('Сено ×5', `корм для животных, есть ${S.feed}`, '12', S.coins < 12, reg(() => { S.coins -= 12; S.feed += 5; sfx('wood_drop', 0.5); })));
     if (S.canCap < 20) { const pr = S.canCap < 14 ? 70 : 160; rows.push(row('Лейка побольше', `${S.canCap} → ${S.canCap < 14 ? 14 : 20} поливов`, `${pr}`, S.coins < pr, reg(() => { S.coins -= pr; S.canCap = S.canCap < 14 ? 14 : 20; S.water = S.canCap; }))); }
     for (const k in ANIMALS) { const d = ANIMALS[k], have = S.animals.filter(a => a.k === k).length; if (have >= 3) continue; rows.push(row(d.name, d.product ? `даёт: ${PRODUCTS[d.product].name.toLowerCase()} · есть ${have}` : `просто радует · есть ${have}`, `${d.price}`, S.coins < d.price || S.animals.length >= 8, reg(() => { S.coins -= d.price; const rec = { k, fed: false, ready: 0, petted: false }; S.animals.push(rec); spawnAnimal(rec, S.animals.length - 1); sfx('coins', 0.5); toast(`${d.name} уже в загоне`); }))); }
   }
+  X.shopRows(shopTab, rows, row, reg);
   body.innerHTML = rows.map(r => r.html).join('');
   body.querySelectorAll('[data-fn]').forEach(b => b.onclick = () => { shopFns[b.dataset.fn](); updateBar(); updateHud(); renderShop(); save(); });
 }
@@ -857,7 +874,8 @@ function updateBar() {
   h += `<div class="chip static">Лейка <span class="can"><b style="width:${S.water / S.canCap * 100}%"></b></span><small>${S.water}</small></div>`;
   h += `<div class="chip static">Дрова <small>${S.prod.wood || 0}</small></div>`;
   if (S.feed) h += `<div class="chip static">Сено <small>${S.feed}</small></div>`;
-  const goods = Object.values(S.crops).reduce((a, b) => a + b, 0) + ['milk', 'wool', 'truffle'].reduce((a, k) => a + (S.prod[k] || 0), 0);
+  h += X.barChips();
+  const goods = Object.values(S.crops).reduce((a, b) => a + b, 0) + Object.keys(S.prod).reduce((a, k) => a + (k !== 'wood' && PRODUCTS[k] ? S.prod[k] || 0 : 0), 0);
   if (goods) h += `<div class="chip static">В корзине <small>${goods}</small></div>`;
   bar.innerHTML = h;
   bar.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { S.sel = b.dataset.s; sfx('click', 0.3); updateBar(); });
@@ -1038,13 +1056,13 @@ function frameInner() {
   // рост
   for (let i = 0; i < S.beds; i++) {
     const b = S.bed[i]; if (!b.c) continue;
-    if (S.rain > 0 && !b.w && b.st < 3) { b.w = true; refreshBed(i); }
-    if (b.w && b.st < 3) { b.t += gdt; if (b.t >= CROPS[b.c].grow) { b.st++; b.t = 0; b.w = false; refreshBed(i); bedObjs[i].holder.userData.pop = 0; } }
+    if (S.rain > 0 && !b.w && b.st < 3) { b.w = true; X.watered(b); refreshBed(i); }
+    if (b.w && b.st < 3) { b.t += gdt * X.growMul(b); if (b.t >= CROPS[b.c].grow) { b.st++; b.t = 0; b.w = X.stageUp(b); refreshBed(i); bedObjs[i].holder.userData.pop = 0; } }
     const h = bedObjs[i].holder; if (h.userData.pop !== undefined && h.userData.pop < 1) { h.userData.pop = Math.min(1, h.userData.pop + dt * 3); const k = h.userData.pop; h.scale.setScalar(0.6 + 0.4 * (1 - Math.pow(1 - k, 3)) + Math.sin(k * Math.PI) * 0.08); }
     if (b.st >= 3) h.rotation.y = Math.sin(windU.value * 2 + i) * 0.04;
   }
   if (S.rain > 0) S.rain -= gdt;
-  updatePlayer(dt); updateAnimals(dt, gdt);
+  updatePlayer(dt); updateAnimals(dt, gdt); X.update(dt, gdt);
   currentTarget = findTarget(); updatePrompt();
   // камера
   const pp = P.g.position;
@@ -1206,9 +1224,13 @@ const HELP_HTML = `<p>Подходи к вещам и жми <b>E</b>, проб�
   <p><b>Огород.</b> Выбери семена внизу и посади. Набери воды у колодца и полей. Политая грядка подрастает на стадию, потом её снова надо полить. Спелое собери и продай в лавке.</p>
   <p><b>Животные.</b> Покорми сеном или пшеницей — через какое-то время можно подоить или остричь.</p>
   <p><b>Вечер.</b> Наколи дров, разожги костёр и посиди у огня. Спать можно с 18:00: за ночь политые грядки подрастут.</p>
+  <p><b>Пруд.</b> Встань на край мостков и закинь удочку. Поплавок нырнул — жми сразу. Потом держи кнопку, чтобы тянуть, и отпускай, когда натяжение доходит до красного. Ночью и в дождь клюёт другая рыба.</p>
+  <p><b>Сад.</b> Саженцы яблони и апельсина продаются в лавке. Сад — за поленницей. Посади и поливай: за пару дней вырастет дерево, потом оно даёт плоды. Полил — созреют быстрее.</p>
+  <p><b>Дары леса.</b> Каждое утро у опушки вырастают грибы, ягоды и цветы. После дождя грибов больше.</p>
+  <p><b>Улучшения.</b> В лавке можно удобрить грядки, провести капельный полив, поставить парники, дождеватель, кормушку и купить удочку получше.</p>
   <p><b>Сохранение.</b> Игра сохраняется сама каждые несколько секунд и когда ложишься спать. Сохранить вручную и выйти в меню — через Esc или кнопку меню.</p>`;
 const CREDITS_HTML = `<p>Игра сделана для отдыха. Все готовые ресурсы — под лицензией CC0 (общественное достояние).</p>
-  <p><b>3D-модели:</b> Quaternius — паки Crops, Medieval Village, Survival, Stylized Nature MegaKit, Farm Animals, Ultimate Animated Characters.</p>
+  <p><b>3D-модели:</b> Quaternius — паки Crops (с апельсином и ягодным кустом), Medieval Village, Survival, Stylized Nature MegaKit, Farm Animals, Ultimate Animated Characters. Пруд, мостки, рыбы, удочка, парники и дождеватель собраны в коде игры.</p>
   <p><b>Анимации героев:</b> Quaternius — Universal Animation Library 1 и 2.</p>
   <p><b>Музыка:</b> «Etirwer» — Kistol; «A Small Fire Will Do» — Trex0n.</p>
   <p><b>Звуки:</b> OpenGameArt — Forest Ambience, Crickets, Rain loopable, Fire crackling, 100 CC0 SFX, 80 CC0 RPG SFX, 25 CC0 mud SFX.</p>
@@ -1223,7 +1245,7 @@ function startAudio() {
   if (!loops.day) { loops.day = loop('amb_day', 0); loops.night = loop('amb_night', 0); loops.rain = loop('rain', 0); loops.fire = loop('fire', 0); musWait = 6; }
 }
 function applyState(d) {
-  S = d;
+  S = d; X.migrate(S);
   for (const an of animals) scene.remove(an.a.g);
   animals.length = 0;
   for (let i = inter.length - 1; i >= 0; i--) if (inter[i].animal) inter.splice(i, 1);
@@ -1233,6 +1255,7 @@ function applyState(d) {
   if (P) scene.remove(P.g);
   makePlayer(); sitting = false; busy = 0; busyFn = null;
   camPos.set(P.g.position.x + Math.sin(camYaw) * 10, 7, P.g.position.z + Math.cos(camYaw) * 10); camLook.copy(P.g.position);
+  X.applyState();
   lastPrompt = ''; updateBar(); renderTasks(); updateHud();
 }
 async function startGame(n, d, isNew) {
@@ -1263,19 +1286,27 @@ $('pMenu').onclick = () => {
 };
 $('ui').style.display = 'none';
 
+// контекст для модулей новых занятий (content.js и др.)
+X.init({
+  THREE, scene, camera, T, inter, colliders, avoid, inAvoid, groundY, make, pathStrip, addWind, makeSoilTexture, windU, skyU,
+  CROPS, PRODUCTS, ANIMALS, TASKS, MAX_BEDS, bedPos, bedObjs, soilMat, refreshBed, PEN, SHOP, CHOP, isTouch, keys, input,
+  actAnim, sfx, hasSfx: n => !!SND[n], toast, popAt, progress, done, updateBar, updateHud, info, splash, rand, clamp, lerp, smooth, plural, coinsW,
+  get S() { return S; }, get P() { return P; }, get mode() { return mode; }, get dayF() { return dayF; }, get busy() { return busy; },
+  get camYaw() { return camYaw; }, set camYaw(v) { camYaw = v; },
+});
 async function boot() {
   initAudio(); paintAudio();
   const sounds = ['amb_day.mp3', 'amb_night.mp3', 'rain.ogg', 'fire.ogg', 'music_1.ogg', 'music_2.mp3', 'dig_1.ogg', 'dig_2.ogg', 'water_1.ogg', 'water_2.ogg', 'pop_1.ogg', 'pop_2.ogg', 'chop_1.ogg', 'chop_2.ogg', 'chop_3.ogg', 'coins.ogg', 'door.ogg', 'click.ogg', 'wood_drop.ogg'];
   const l0 = latestSlot();
   const jobs = [
-    loadPack('assets/village.glb'), loadPack('assets/crops.glb'), loadPack('assets/nature.glb'),
+    loadPack('assets/village.glb'), loadPack('assets/crops.glb'), loadPack('assets/nature.glb'), loadPack('assets/content.glb'),
     CH.loadAnimLib().then(tick), ensureProto(CH.normLook(l0 && l0.d.look, l0 && l0.d.who).t).then(tick),
     loadAnim('cow', 'assets/cow.fbx'), loadAnim('sheep', 'assets/sheep.fbx'), loadAnim('pig', 'assets/pig.fbx'), loadAnim('horse', 'assets/horse.fbx'),
     ...sounds.map(f => loadSound(f.replace(/\.(mp3|ogg)$/, ''), 'assets/sfx/' + f)),
   ];
   await Promise.all(jobs); loaded = TOTAL - 1; tick();
   borrowWalk('cow', 'sheep', 'WalkSlow'); borrowWalk('cow', 'pig', 'WalkSlow');
-  buildWorld(); annotateInter();
+  buildWorld(); annotateInter(); X.build();
   // в меню на фоне — хутор из последнего сохранения (или новый)
   const l = latestSlot(); if (l) { S = l.d; slot = l.n; }
   S.look = CH.normLook(S.look, S.who); await ensureProto(S.look.t);

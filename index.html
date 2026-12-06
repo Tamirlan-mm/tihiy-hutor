@@ -108,6 +108,23 @@ canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
 .vol span{width:70px;font-weight:700}
 .vol input{flex:1;accent-color:var(--leaf);height:28px}
 #pause .card{display:flex;flex-direction:column;gap:8px}
+/* рыбалка: панель вываживания и подсказка «подсекай» */
+#fishUI{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(max(12px,env(safe-area-inset-bottom)) + 124px);width:min(300px,72vw);padding:10px 14px;display:none;font-size:14px;font-weight:700}
+#fishUI.show{display:block}
+#fishUI .fh{display:flex;justify-content:space-between;color:var(--dim);margin-bottom:6px}
+#fishUI .fh b{color:var(--ink)}
+.fbar{position:relative;height:12px;border-radius:6px;background:linear-gradient(90deg,#cfe3c0 0,#cfe3c0 82%,#f0b9a6 82%,#e98d72 100%);overflow:hidden}
+.fbar i{position:absolute;top:0;bottom:0;width:4px;margin-left:-2px;background:var(--ink);border-radius:2px}
+.fprog{height:6px;border-radius:3px;background:#e3dfcf;overflow:hidden;margin-top:6px}
+.fprog b{display:block;height:100%;width:0;background:#4f9ad6}
+#act.bite,#prompt.bite{animation:bite .35s ease-in-out infinite alternate}
+#act.bite{background:#f07a4a;color:#fff}
+@keyframes bite{to{transform:scale(1.08)}}
+#prompt.bite{animation:none;background:#fff1d6}
+.tabs{flex-wrap:wrap}
+.tabs button{flex:1 1 auto}
+.row .n small.lv{display:inline-block;margin-left:4px}
+.row .two{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 @media (max-width:700px){#menu{align-items:flex-end;justify-content:center;padding:14px;background:linear-gradient(0deg,rgba(18,26,14,.7),rgba(18,26,14,0) 70%)}}
 #fade{position:fixed;inset:0;background:#0d120a;opacity:0;pointer-events:none;transition:opacity .8s;z-index:15}
 @media (max-width:600px){#clock .t{font-size:19px}#tasks{font-size:13px}.chip{font-size:13px;padding:4px 8px}#bar{max-width:calc(100vw - 120px);left:12px;transform:none}}
@@ -130,6 +147,7 @@ canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
   </div>
   <div id="toasts"></div>
   <div class="card" id="prompt"></div>
+  <div class="card" id="fishUI"><div class="fh"><b id="fishT">Тянем…</b><span id="fishH"></span></div><div class="fbar"><i id="fishTen"></i></div><div class="fprog"><b id="fishProg"></b></div></div>
   <div class="card" id="bar"></div>
   <button id="act"></button>
   <div id="joy"><b></b></div>
@@ -138,7 +156,7 @@ canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
 
 <div class="modal" id="shop"><div class="card">
   <div style="display:flex;justify-content:space-between;align-items:center"><h2>Лавка</h2><button class="btn ghost" data-close>Закрыть</button></div>
-  <div class="tabs" id="shopTabs"><button data-t="sell" class="on">Продать</button><button data-t="seeds">Семена</button><button data-t="farm">Хозяйство</button></div>
+  <div class="tabs" id="shopTabs"><button data-t="sell" class="on">Продать</button><button data-t="seeds">Семена</button><button data-t="farm">Хозяйство</button><button data-t="up">Улучшения</button></div>
   <div id="shopBody"></div>
 </div></div>
 
