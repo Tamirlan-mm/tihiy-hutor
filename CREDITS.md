@@ -10,6 +10,7 @@
 | LowPoly Medieval Village Pack | https://opengameart.org/content/lowpoly-medieval-village-pack | домик, мельница, хлев, колодец, забор, сено, лавка, костёр (`assets/village.glb`) |
 | LowPoly Survival Pack | https://opengameart.org/content/lowpoly-survival-pack | топор, брёвна (`assets/village.glb`) |
 | Stylized Nature MegaKit | https://opengameart.org/content/stylized-nature-megakit | деревья, ели, кусты, трава, цветы, камни (`assets/nature.glb`) |
+| LowPoly Medieval Village Pack + Stylized Nature MegaKit | см. выше | мельница и колодец (переконвертированы без «проволоки»), мешок, коробка, камушек; из MegaKit — ель Pine_4, сухое дерево, папоротник, растения, цветы, клевер, камушки, высокая трава; из LowPoly Crops Pack — ягодный куст, трава, гриб (`assets/world.glb`) |
 | LowPoly Animated Farm Animal Pack | https://opengameart.org/content/lowpoly-animated-farm-animal-pack | корова, овца, свинья, лошадь (`assets/*.fbx`) |
 | Ultimate Animated Character Pack | https://opengameart.org/content/animated-characters-pack | 8 героев для создания персонажа: Cowboy_Female/Male, Casual_Female, Casual2_Female/Male, Casual3_Female/Male, Casual_Bald (`assets/chars/*.json` — только сетка и скелет, без анимаций) |
 | Universal Animation Library (Standard) | https://opengameart.org/content/universal-animation-library | ходьба, бег, стояние, сидение, подбор, работа на коленях и др. (`assets/anim/ual.json`) |
@@ -18,6 +19,8 @@
 Статичные модели переконвертированы из OBJ в GLB, текстуры уменьшены до 512 px. У персонажей перекрашена кожа; сетки героев пересохранены в компактный JSON. Анимации библиотек UAL переносятся на скелет героев прямо в игре (character.js), из файлов взяты только нужные клипы.
 
 Пруд (вода, камыш, кувшинки), мостки, удочка, поплавок, рыбы, стрекозы, боровики, рамки грядок, парники, дождеватель и кормушка — собраны прямо в коде игры (`pond.js`, `forage.js`, `content.js`), без сторонних ресурсов.
+В OBJ мельницы и колодца есть пара отдельных рёбер (`l`), из-за которых загрузчик делал весь объект линиями; при конвертации `assets/world.glb` они вырезаны. Рельеф, горы, дальний лес (спрайты), облака, пламя, искры и дым костра нарисованы кодом (`world.js`, `fire.js`).
+
 
 ## Звуки и музыка (CC0)
 

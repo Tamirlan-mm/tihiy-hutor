@@ -5,6 +5,9 @@ import { FBXLoader } from './lib/addons/loaders/FBXLoader.js';
 import * as CH from './character.js';
 import * as X from './content.js';   // пруд и рыбалка, сад, дары леса, улучшения
 import { SND, setLoop, initAudio, loadAudio, startAudio, sfx, onFootstep, animalCall, updateAudio, paintAudio, bindAudioUI } from './audio.js';
+import { heightAt, buildTerrain, buildForest, buildClouds, updateWorld, spinMill, pathMaterial, pathGeometry, isReserved, RESERVED } from './world.js';
+import { createFire } from './fire.js';
+import { buildDecor } from './decor.js';
 
 /* =================================================================
    Тихий хутор — спокойная 3D-игра про домик и огород.
@@ -72,7 +75,7 @@ renderer.toneMappingExposure = 1.05;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 400);
+const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 1000);   // далеко: горы до ~500 м, облака до ~800 м
 function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
 addEventListener('resize', resize); resize();
 
@@ -82,7 +85,7 @@ sun.castShadow = true; sun.shadow.mapSize.set(isTouch ? 1024 : 2048, isTouch ? 1
 Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 24, bottom: -24, near: 1, far: 120 });
 sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
 scene.add(sun, sun.target);
-scene.fog = new THREE.Fog(0xcfe8f5, 38, 95);
+scene.fog = new THREE.Fog(0xcfe8f5, 35, 470);   // радиальный (см. world.js): лес и горы уходят в дымку
 
 // небо: купол с градиентом
 const skyU = { top: { value: new THREE.Color() }, hor: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3() }, sunCol: { value: new THREE.Color() } };
@@ -90,14 +93,17 @@ const sky = new THREE.Mesh(new THREE.SphereGeometry(200, 32, 16), new THREE.Shad
   uniforms: skyU, side: THREE.BackSide, depthWrite: false, fog: false,
   vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
   fragmentShader: `uniform vec3 top, hor, sunDir, sunCol; varying vec3 vP;
-    void main(){ float h = clamp(vP.y, -0.2, 1.); vec3 c = mix(hor, top, pow(max(h,0.), .55));
-      float s = max(dot(normalize(vP), normalize(sunDir)), 0.); c += sunCol * (pow(s, 600.) * 2.5 + pow(s, 12.) * .25);
+    void main(){ float h = clamp(vP.y, -1., 1.); vec3 c = mix(hor, top, pow(max(h, 0.), .5));
+      float s = max(dot(normalize(vP), normalize(sunDir)), 0.);
+      c = mix(c, mix(hor, vec3(1.), .18), exp(-abs(h) * 14.) * .55);           // светлая дымка у горизонта
+      c += sunCol * (pow(s, 600.) * 2.5 + pow(s, 12.) * .25 + pow(s, 3.) * .08 * exp(-max(h, 0.) * 4.));
+      c = mix(c, hor, 1. - smoothstep(-.08, 0., h));                                // ниже горизонта — цвет тумана
       gl_FragColor = vec4(c, 1.); }`,
 }));
 sky.renderOrder = -1; scene.add(sky);
-const starGeo = new THREE.BufferGeometry(); { const p = []; for (let i = 0; i < 700; i++) { const a = Math.random() * 6.283, y = Math.random() * 0.9 + 0.08, r = Math.sqrt(1 - y * y); p.push(Math.cos(a) * r * 180, y * 180, Math.sin(a) * r * 180); } starGeo.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); }
+const starGeo = new THREE.BufferGeometry(); { const p = []; for (let i = 0; i < 700; i++) { const a = Math.random() * 6.283, y = Math.random() * 0.9 + 0.08, r = Math.sqrt(1 - y * y); p.push(Math.cos(a) * r * 900, y * 900, Math.sin(a) * r * 900); } starGeo.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); }
 const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 1.4, sizeAttenuation: false, transparent: true, opacity: 0, fog: false, depthWrite: false }));
-scene.add(stars);
+stars.renderOrder = -1; scene.add(stars);   // дальше гор (900 м), рисуются раньше облаков
 
 // ветер: общий uniform для травы и листвы
 const windU = { value: 0 };
@@ -114,46 +120,32 @@ function addWind(mat, strength, instanced) {
 }
 
 /* ---------------- земля ---------------- */
-function noise2(x, z) { return Math.sin(x * 0.11 + Math.sin(z * 0.07) * 2) * 0.5 + Math.sin(z * 0.13 + x * 0.05) * 0.5; }
-const groundGeo = new THREE.PlaneGeometry(260, 260, 130, 130); groundGeo.rotateX(-Math.PI / 2);
-{
-  const pos = groundGeo.attributes.position, col = [];
-  const g1 = new THREE.Color('#6f9a45'), g2 = new THREE.Color('#8fae52'), g3 = new THREE.Color('#5a843c'), c = new THREE.Color();
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i), z = pos.getZ(i), r = Math.hypot(x, z);
-    const hill = r > 34 ? Math.pow((r - 34) / 40, 1.6) * 9 * (0.6 + 0.4 * noise2(x * 1.7, z * 1.7)) : 0;
-    pos.setY(i, hill + noise2(x, z) * 0.06);
-    const n = noise2(x * 2.3, z * 2.3) * 0.5 + 0.5;
-    c.copy(g1).lerp(g2, n).lerp(g3, smooth(34, 70, r) * 0.6); col.push(c.r, c.g, c.b);
-  }
-  groundGeo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); groundGeo.computeVertexNormals();
-}
-const ground = new THREE.Mesh(groundGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }));
-ground.receiveShadow = true; scene.add(ground);
+// поляна строго на y = 0 (r < 31), дальше холмы, лес и горы — см. world.js
+const ground = buildTerrain(scene, renderer);
 
 // утоптанная тропинка (декаль)
 function pathStrip(pts, w) {
-  const shape = new THREE.Shape(); const g = new THREE.BufferGeometry(), v = [], idx = [];
-  pts.forEach((p, i) => { const q = pts[Math.min(i + 1, pts.length - 1)], o = pts[Math.max(i - 1, 0)]; const dx = q[0] - o[0], dz = q[1] - o[1], l = Math.hypot(dx, dz) || 1; const nx = -dz / l * w, nz = dx / l * w; v.push(p[0] + nx, 0.08, p[1] + nz, p[0] - nx, 0.08, p[1] - nz); if (i) { const a = i * 2; idx.push(a - 2, a - 1, a, a - 1, a + 1, a); } });
-  g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setIndex(idx); g.computeVertexNormals();
-  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: '#b39a6c', roughness: 1, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 }));
-  m.receiveShadow = true; scene.add(m); void shape;
+  const m = new THREE.Mesh(pathGeometry(pts, w * 1.25), pathMaterial()); m.renderOrder = 1;
+  m.receiveShadow = true; scene.add(m);
+  // трава на тропинке не растёт
+  for (let i = 1; i < pts.length; i++) { const [ax, az] = pts[i - 1], [bx, bz] = pts[i], n = Math.ceil(Math.hypot(bx - ax, bz - az) / 0.7); for (let k = 0; k <= n; k++) avoid.push({ x: lerp(ax, bx, k / n), z: lerp(az, bz, k / n), r: w + 0.15 }); }
 }
 
 /* ---------------- загрузка ассетов ---------------- */
 const loader = new GLTFLoader();
 const T = {};          // статичные модели по имени
 const A = {};          // анимированные gltf
-let loaded = 0; const TOTAL = 10;   // 9 моделей + звук одним заданием
+let loaded = 0; const TOTAL = 12;   // модели + анимации + звук
 const tick = () => { loaded++; $('prog').style.width = Math.round(loaded / TOTAL * 100) + '%'; };
-async function loadPack(url) {
+async function loadPack(url, prio = 0) {   // prio: модель из пака с большим prio заменяет одноимённую
   const g = await loader.loadAsync(url); tick();
   const root = g.scene.getObjectByName('pack') || g.scene; root.position.set(0, 0, 0); root.updateMatrixWorld(true);
   for (const ch of [...root.children]) {
+    if (T[ch.name] && T[ch.name].prio > prio) continue;
     ch.position.set(0, 0, 0); ch.rotation.set(0, 0, 0); ch.scale.set(1, 1, 1); ch.updateMatrixWorld(true);
     const b = new THREE.Box3().setFromObject(ch); const s = b.getSize(new THREE.Vector3()), c = b.getCenter(new THREE.Vector3());
     ch.traverse(m => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; const mats = [].concat(m.material); mats.forEach(mt => { if (!mt.userData.fixed) { mt.userData.fixed = 1; if (!mt.map) mt.color.convertLinearToSRGB(); } if (mt.map) mt.map.colorSpace = THREE.SRGBColorSpace; if (/Leav|Grass|Flower|Clover|Pine/i.test(mt.name)) { mt.alphaTest = 0.45; mt.transparent = false; mt.side = THREE.DoubleSide; addWind(mt, /Grass|Clover|Flower/i.test(mt.name) ? 0.08 : 0.012, false); } }); } });
-    T[ch.name] = { obj: ch, sy: s.y || 1, sx: s.x, sz: s.z, cx: c.x, cz: c.z, minY: b.min.y };
+    T[ch.name] = { obj: ch, sy: s.y || 1, sx: s.x, sz: s.z, cx: c.x, cz: c.z, minY: b.min.y, prio };
   }
 }
 async function loadAnim(key, url) {
@@ -224,81 +216,101 @@ function play(a, name, fade = 0.25, once = false) {
 const colliders = [];   // {x,z,r}
 const segs = [];        // {ax,az,bx,bz}
 const inter = [];       // интерактивные точки
-const HOUSE = { x: -9, z: -7 }, WELL = { x: -2.5, z: -9.5 }, SHOP = { x: 7, z: 5.5 }, FIRE = { x: -3, z: 6.5 }, CHOP = { x: -12, z: 1.5 };
+// Масштаб построек и реквизита средневекового пака Quaternius. Герой — 1.75 м,
+// при K = 3.2 дверь домика ≈ 2.3 м, забор ≈ 1 м, сиденье скамьи ≈ 0.5 м, колодец по пояс.
+const K = 3.2;
+const HOUSE = { x: -10.5, z: -8.5 }, WELL = { x: -2.5, z: -9.5 }, SHOP = { x: 6, z: 4.8 }, FIRE = { x: -3, z: 6.5 }, CHOP = { x: -12, z: 1.5 };
 const PEN = { x: 15.5, z: -8, hw: 4.5, hd: 3.6 };
+const MILL = { x: -36, z: -28 };   // на холме за опушкой, видна с поляны
 const BEDS0 = { x: 1.2, z: -4.2, dx: 1.75, dz: 1.75, cols: 5 };
 const bedPos = i => ({ x: BEDS0.x + (i % BEDS0.cols) * BEDS0.dx, z: BEDS0.z + Math.floor(i / BEDS0.cols) * BEDS0.dz });
 const avoid = [];       // зоны без травы
 const inAvoid = (x, z) => avoid.some(a => a.r ? Math.hypot(x - a.x, z - a.z) < a.r : (Math.abs(x - a.x) < a.hw && Math.abs(z - a.z) < a.hd));
+// крупное (деревья, камни, постройки) не ставим у двери домика, в пруду, в саду, у мельницы
+RESERVED.push({ x: HOUSE.x, z: HOUSE.z + 5.6, hw: 2.8, hd: 2.4 }, { x: MILL.x, z: MILL.z, r: 9 });
+for (let i = 0; i < 4; i++) { const t = 0.68 + i * 0.1; RESERVED.push({ x: MILL.x * t, z: MILL.z * t, r: 3.5 + i * 0.8 }); }   // просвет на мельницу
+const freeSpot = (x, z, pad = 0) => !isReserved(x, z, pad) && !colliders.some(c => Math.hypot(c.x - x, c.z - z) < c.r + pad)
+  && !avoid.some(a => a.r ? Math.hypot(x - a.x, z - a.z) < a.r + pad * 0.6 : (Math.abs(x - a.x) < a.hw + pad && Math.abs(z - a.z) < a.hd + pad));
+// прямоугольный коллайдер из отрезков (стены построек)
+function rectSegs(cx, cz, x0, z0, x1, z1, rot = 0) {
+  const c = Math.cos(rot), s = Math.sin(rot), P = (x, z) => [cx + x * c + z * s, cz - x * s + z * c];
+  const p = [P(x0, z0), P(x1, z0), P(x1, z1), P(x0, z1)];
+  for (let i = 0; i < 4; i++) { const a = p[i], b = p[(i + 1) % 4]; segs.push({ ax: a[0], az: a[1], bx: b[0], bz: b[1] }); }
+}
 
-let fireLight, fireMesh, fireUnlit, lantern, lanternGlow, bedObjs = [], soilMat = [], sparks;
+let fireLight, fireMesh, fireUnlit, fire, decor, lantern, lanternGlow, bedObjs = [], soilMat = [];
 const animals = [];
 
 function buildWorld() {
-  // домик
-  make('House_1', { h: 5.6, x: HOUSE.x, z: HOUSE.z, r: 0 });
-  colliders.push({ x: HOUSE.x, z: HOUSE.z, r: 2.9 });
-  avoid.push({ x: HOUSE.x, z: HOUSE.z, r: 4.2 });
+  // домик: стены первого этажа ±0.76 × ±0.83 модели, крыльцо до +1.07 (дверь смотрит на +z)
+  make('House_1', { s: K, x: HOUSE.x, z: HOUSE.z, r: 0 });
+  rectSegs(HOUSE.x, HOUSE.z, -0.78 * K, -0.82 * K, 0.78 * K, 0.86 * K);
+  rectSegs(HOUSE.x, HOUSE.z, -0.27 * K, 0.86 * K, 0.27 * K, 1.09 * K);          // ступенька крыльца
+  colliders.push({ x: HOUSE.x, z: HOUSE.z, r: 2.4 });
+  avoid.push({ x: HOUSE.x, z: HOUSE.z + 0.2, hw: 0.95 * K, hd: 1.05 * K });
   inter.push({ id: 'house', x: HOUSE.x + 0.2, z: HOUSE.z + 3.4, r: 1.6,
     label: () => S.min >= 18 * 60 ? 'Лечь спать' : 'Отдохнуть (спать можно с 18:00)', ok: () => S.min >= 18 * 60, act: () => sleep() });
   // фонарь у двери
-  lantern = new THREE.PointLight(0xffb45c, 0, 9, 1.6); lantern.position.set(HOUSE.x + 1.4, 2.1, HOUSE.z + 3.1); scene.add(lantern);
-  lanternGlow = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffc070 }));
+  const LP = { x: HOUSE.x + 1.6, z: HOUSE.z + 0.86 * K + 1.1 };
+  lantern = new THREE.PointLight(0xffb45c, 0, 11, 1.6); lantern.position.set(LP.x, 2.45, LP.z); scene.add(lantern);
+  lanternGlow = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffc070 }));
   lanternGlow.position.copy(lantern.position); scene.add(lanternGlow);
-  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 2.1, 6), new THREE.MeshStandardMaterial({ color: '#5a4029', roughness: 1 }));
-  post.position.set(HOUSE.x + 1.4, 1.05, HOUSE.z + 3.25); post.castShadow = true; scene.add(post);
-  make('Barrel', { h: 0.95, x: HOUSE.x - 2.2, z: HOUSE.z + 2.6 });
-  make('Bench_2', { h: 0.45, x: HOUSE.x - 1.2, z: HOUSE.z + 3.3, r: 0 });
-  make('Mill', { h: 8, x: -26, z: -22, r: 0.6 });
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.075, 2.5, 6), new THREE.MeshStandardMaterial({ color: '#5a4029', roughness: 1 }));
+  post.position.set(LP.x, 1.25, LP.z + 0.02); post.castShadow = true; scene.add(post);
+  colliders.push({ x: LP.x, z: LP.z, r: 0.12 });
+  make('Barrel', { s: K * 1.3, x: HOUSE.x - 1.6, z: HOUSE.z + 0.86 * K + 0.55 }); colliders.push({ x: HOUSE.x - 1.6, z: HOUSE.z + 0.86 * K + 0.55, r: 0.4 });
+  make('Bench_2', { s: K * 0.82, x: HOUSE.x + 0.78 * K + 0.5, z: HOUSE.z + 0.6, r: Math.PI / 2 });
+  colliders.push({ x: HOUSE.x + 0.78 * K + 0.5, z: HOUSE.z - 0.2, r: 0.35 }, { x: HOUSE.x + 0.78 * K + 0.5, z: HOUSE.z + 1.4, r: 0.35 });
+  // мельница на холме, крылья к хутору и медленно вращаются
+  const mill = make('Mill', { s: K, x: MILL.x, z: MILL.z, r: Math.atan2(-MILL.x, -MILL.z), y: heightAt(MILL.x, MILL.z) - 0.4 });
+  spinMill(mill, 0.3);
   // тропинки
-  pathStrip([[HOUSE.x + 0.2, HOUSE.z + 3], [HOUSE.x + 1.5, -2], [-1, 1], [3, 3], [SHOP.x - 1, SHOP.z - 1]], 0.75);
+  const door = [HOUSE.x, HOUSE.z + 1.09 * K + 0.1];
+  pathStrip([door, [HOUSE.x + 1.2, -2.2], [-1, 1], [3, 3], [SHOP.x - 1.2, SHOP.z - 1.4]], 0.75);
   pathStrip([[-1, 1], [FIRE.x, FIRE.z - 1.5]], 0.6);
-  pathStrip([[HOUSE.x + 1.5, -2], [WELL.x, WELL.z + 1.2]], 0.55);
+  pathStrip([[HOUSE.x + 1.2, -2.2], [WELL.x, WELL.z + 1.6]], 0.55);
   pathStrip([[3, 3], [PEN.x - 2, PEN.z + PEN.hd + 0.3], [PEN.x, PEN.z + PEN.hd - 0.5]], 0.6);
-  pathStrip([[HOUSE.x + 1.5, -2], [CHOP.x + 1.2, CHOP.z]], 0.55);
-  // колодец
-  make('Well', { h: 2.3, x: WELL.x, z: WELL.z, r: 0.3 });
-  colliders.push({ x: WELL.x, z: WELL.z, r: 1.1 }); avoid.push({ x: WELL.x, z: WELL.z, r: 2 });
-  inter.push({ id: 'well', x: WELL.x, z: WELL.z + 1.4, r: 1.5,
+  pathStrip([[HOUSE.x + 1.2, -2.2], [CHOP.x + 1.2, CHOP.z]], 0.55);
+  // колодец (модель уходит на 0.25 под землю — шахта)
+  make('Well', { s: K, x: WELL.x, z: WELL.z, r: 0.3, y: -0.25 * K });
+  colliders.push({ x: WELL.x, z: WELL.z, r: 1.15 }); avoid.push({ x: WELL.x, z: WELL.z, r: 2.1 });
+  inter.push({ id: 'well', x: WELL.x, z: WELL.z + 1.6, r: 1.5,
     label: () => S.water >= S.canCap ? 'Лейка полная' : 'Набрать воды', ok: () => S.water < S.canCap,
     act: () => doAction('PickUp', 0.9, () => { S.water = S.canCap; sfx('water_1', 0.6); toast('Лейка полная'); updateBar(); }) });
   // лавка
-  make('MarketStand_1', { h: 2.6, x: SHOP.x, z: SHOP.z, r: -Math.PI / 2 + 0.3 });
-  make('Crate', { h: 0.6, x: SHOP.x - 1.6, z: SHOP.z + 0.8 }); make('Bags', { h: 0.45, x: SHOP.x + 1.4, z: SHOP.z + 1.2 });
-  make('Cart', { h: 1.5, x: SHOP.x + 3, z: SHOP.z - 1.5, r: 0.9 });
-  colliders.push({ x: SHOP.x, z: SHOP.z, r: 1.6 }, { x: SHOP.x + 3, z: SHOP.z - 1.5, r: 1.1 }); avoid.push({ x: SHOP.x + 1, z: SHOP.z, r: 3.4 });
+  make('MarketStand_1', { s: K, x: SHOP.x, z: SHOP.z, r: -Math.PI / 2 + 0.3 });
+  make('Crate', { s: K * 1.15, x: SHOP.x - 2.2, z: SHOP.z + 1.1, r: 0.3 }); make('Crate', { s: K, x: SHOP.x - 2.35, z: SHOP.z + 1.15, y: 0.6, r: 0.9 });
+  make('Bags', { s: K, x: SHOP.x + 1.9, z: SHOP.z + 1.7 });
+  make('Cart', { s: K, x: SHOP.x + 3.6, z: SHOP.z - 1.8, r: 0.9 });
+  colliders.push({ x: SHOP.x, z: SHOP.z, r: 1.9 }, { x: SHOP.x - 2.25, z: SHOP.z + 1.1, r: 0.45 }, { x: SHOP.x + 1.9, z: SHOP.z + 1.7, r: 0.4 },
+    { x: SHOP.x + 3.6 - 0.6, z: SHOP.z - 1.8 - 0.48, r: 0.9 }, { x: SHOP.x + 3.6 + 0.6, z: SHOP.z - 1.8 + 0.48, r: 0.9 });
+  avoid.push({ x: SHOP.x + 0.8, z: SHOP.z, r: 3.6 });
   inter.push({ id: 'shop', x: SHOP.x - 1.2, z: SHOP.z + 1.8, r: 1.8, label: () => 'Лавка: купить и продать', ok: () => true, act: () => openShop() });
   // костёр и скамейки
-  fireUnlit = make('Bonfire', { s: 1.7, x: FIRE.x, z: FIRE.z });
-  fireMesh = make('Bonfire_Lit', { s: 1.7, x: FIRE.x, z: FIRE.z, shadow: false });
-  make('Bench_1', { h: 0.55, x: FIRE.x, z: FIRE.z + 2, r: 0 }); make('Bench_1', { h: 0.55, x: FIRE.x - 2, z: FIRE.z + 0.2, r: Math.PI / 2 });
+  fireUnlit = make('Bonfire', { s: 2.6, x: FIRE.x, z: FIRE.z });
+  fireMesh = make('Bonfire_Lit', { s: 2.6, x: FIRE.x, z: FIRE.z, shadow: false });
+  fireMesh.traverse(m => { if (m.isMesh) [].concat(m.material).forEach(mt => { if (mt.name === 'Fire') mt.visible = false; }); });   // белые «шипы» заменяет живое пламя
+  fire = createFire(scene, FIRE.x, FIRE.z, { ash: 2.1 });
+  make('Bench_1', { s: K, x: FIRE.x, z: FIRE.z + 2, r: Math.PI }); make('Bench_1', { s: K, x: FIRE.x - 2.1, z: FIRE.z + 0.2, r: Math.PI / 2 });   // сиденьем к огню, как и первая
+  colliders.push({ x: FIRE.x - 0.55, z: FIRE.z + 2.05, r: 0.42 }, { x: FIRE.x + 0.55, z: FIRE.z + 2.05, r: 0.42 }, { x: FIRE.x - 2.15, z: FIRE.z - 0.35, r: 0.42 }, { x: FIRE.x - 2.15, z: FIRE.z + 0.75, r: 0.42 });
   make('WoodLog', { s: 0.3, x: FIRE.x + 2.1, z: FIRE.z - 0.3, r: 0.4 });
-  fireLight = new THREE.PointLight(0xff9a3c, 0, 14, 1.5); fireLight.position.set(FIRE.x, 1, FIRE.z); scene.add(fireLight);
-  colliders.push({ x: FIRE.x, z: FIRE.z, r: 0.7 }); avoid.push({ x: FIRE.x, z: FIRE.z, r: 3.2 });
+  fireLight = new THREE.PointLight(0xff9a3c, 0, 14, 1.5); fireLight.position.set(FIRE.x, 1.1, FIRE.z); scene.add(fireLight);
+  colliders.push({ x: FIRE.x, z: FIRE.z, r: 0.75 }); avoid.push({ x: FIRE.x, z: FIRE.z, r: 3.2 });
   inter.push({ id: 'fire', x: FIRE.x, z: FIRE.z + 1.3, r: 1.7,
     label: () => S.fire ? 'Посидеть у костра' : (S.prod.wood > 0 ? 'Разжечь костёр (1 полено)' : 'Нужны дрова для костра'),
     ok: () => S.fire || S.prod.wood > 0,
     act: () => { if (!S.fire) { S.prod.wood--; S.fire = true; sfx('wood_drop', 0.7); done('fire'); updateBar(); toast('Костёр разгорелся'); } else sitDown(); } });
-  {
-    const g = new THREE.BufferGeometry(), n = 40, p = new Float32Array(n * 3); g.setAttribute('position', new THREE.BufferAttribute(p, 3));
-    sparks = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffb050, size: 0.09, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
-    sparks.userData.life = Array.from({ length: n }, () => Math.random()); scene.add(sparks);
-  }
-  // колода для дров
-  make('WoodLog', { s: 0.32, x: CHOP.x - 1, z: CHOP.z - 1.2, r: 0.2 }); make('WoodLog', { s: 0.32, x: CHOP.x - 1.1, z: CHOP.z - 0.6, r: 0.1 });
-  make('WoodLog', { s: 0.32, x: CHOP.x - 1.05, z: CHOP.z - 0.9, y: 0.32, r: 0.15 });
-  const stump = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.45, 0.55, 12), new THREE.MeshStandardMaterial({ color: '#7a5636', roughness: 1 }));
-  stump.position.set(CHOP.x, 0.27, CHOP.z); stump.castShadow = stump.receiveShadow = true; scene.add(stump);
-  const top = new THREE.Mesh(new THREE.CircleGeometry(0.38, 16), new THREE.MeshStandardMaterial({ color: '#c9a575', roughness: 1 }));
-  top.rotation.x = -Math.PI / 2; top.position.set(CHOP.x, 0.552, CHOP.z); scene.add(top);
-  make('Axe', { h: 0.85, x: CHOP.x + 0.15, z: CHOP.z, y: 0.3, r: 0.4 });
-  colliders.push({ x: CHOP.x - 0.4, z: CHOP.z - 0.5, r: 1.2 }); avoid.push({ x: CHOP.x - 0.5, z: CHOP.z - 0.5, r: 2.4 });
+  // колода для дров: пень с кольцами, топор вбит лезвием в срез
+  make('WoodLog', { s: 0.32, x: CHOP.x - 1.1, z: CHOP.z - 1.25, r: 0.2 }); make('WoodLog', { s: 0.32, x: CHOP.x - 1.2, z: CHOP.z - 0.6, r: 0.1 });
+  make('WoodLog', { s: 0.32, x: CHOP.x - 1.15, z: CHOP.z - 0.92, y: 0.32, r: 0.15 });
+  buildStump(CHOP.x, CHOP.z);
+  colliders.push({ x: CHOP.x, z: CHOP.z, r: 0.55 }, { x: CHOP.x - 1.15, z: CHOP.z - 0.9, r: 0.85 }); avoid.push({ x: CHOP.x - 0.5, z: CHOP.z - 0.5, r: 2.4 });
   inter.push({ id: 'chop', x: CHOP.x + 1.1, z: CHOP.z + 0.4, r: 1.5, label: () => 'Наколоть дров', ok: () => true,
     act: () => doAction('Punch', 0.75, () => { sfx('chop_' + (1 + (Math.random() * 3 | 0)), 0.8); S.chops++; if (S.chops % 2 === 0) { S.prod.wood++; popAt(CHOP.x, 1.2, CHOP.z, '+1 полено'); progress('wood'); updateBar(); } }) });
   // загон
-  const fenceH = 0.9;
+  const fenceH = 0.32 * K;
   const fenceLine = (ax, az, bx, bz, gate) => {
-    const len = Math.hypot(bx - ax, bz - az), n = Math.round(len / 2.1), ang = Math.atan2(bz - az, bx - ax);
+    const len = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.round(len / 2.4)), ang = Math.atan2(bz - az, bx - ax);
     for (let i = 0; i < n; i++) {
       if (gate && i === Math.floor(n / 2)) continue;
       const t0 = i / n, t1 = (i + 1) / n, cx = lerp(ax, bx, (t0 + t1) / 2), cz = lerp(az, bz, (t0 + t1) / 2);
@@ -310,9 +322,17 @@ function buildWorld() {
   fenceLine(px - hw, pz - hd, px + hw, pz - hd); fenceLine(px + hw, pz - hd, px + hw, pz + hd);
   fenceLine(px + hw, pz + hd, px - hw, pz + hd, true); fenceLine(px - hw, pz + hd, px - hw, pz - hd);
   avoid.push({ x: px, z: pz, hw: hw + 0.5, hd: hd + 0.5 });
-  make('Stable', { h: 3.3, x: px + 2, z: pz - hd - 3.6, r: Math.PI });
-  colliders.push({ x: px + 0.5, z: pz - hd - 3.6, r: 2.4 }, { x: px + 3.5, z: pz - hd - 3.6, r: 2.4 });
-  make('Hay', { h: 0.9, x: px - hw + 1, z: pz - hd + 0.9 }); make('Hay', { h: 0.8, x: px - hw + 1.9, z: pz - hd + 0.8, r: 1 });
+  // хлев за загоном (Г-образный: корпус и пристройка); K чуть меньше — дальний план
+  const KS = 2.9, ST = { x: px + 2, z: pz - hd - 6 };
+  make('Stable', { s: KS, x: ST.x, z: ST.z, r: Math.PI });
+  // при r = π: мир = центр − (модель − центр_коробки) · KS; центр коробки (−1.31, 0.385)
+  const sx = mx => ST.x - (mx + 1.31) * KS, sz = mz => ST.z - (mz - 0.385) * KS;
+  rectSegs(0, 0, sx(0.77), sz(0.44), sx(-3.42), sz(-0.8)); rectSegs(0, 0, sx(0.77), sz(1.72), sx(-0.77), sz(0.44));
+  colliders.push({ x: (sx(0.77) + sx(-3.42)) / 2, z: (sz(0.44) + sz(-0.8)) / 2, r: 1.6 });
+  avoid.push({ x: (sx(1.04) + sx(-3.66)) / 2, z: (sz(2.05) + sz(-1.28)) / 2, hw: 2.4 * KS, hd: 1.7 * KS });
+  RESERVED.push({ x: (sx(1.04) + sx(-3.66)) / 2, z: (sz(2.05) + sz(-1.28)) / 2, hw: 2.5 * KS, hd: 1.8 * KS });
+  make('Hay', { s: K * 1.4, x: px - hw + 1, z: pz - hd + 0.9 }); make('Hay', { s: K * 1.3, x: px - hw + 1.9, z: pz - hd + 0.8, r: 1 });
+  make('Hay', { s: K * 1.3, x: px - hw + 1.4, z: pz - hd + 0.85, y: 0.25 * K * 1.4 * 0.75, r: 0.5 });
   // грядки
   const soilTex = makeSoilTexture();
   for (let i = 0; i < MAX_BEDS; i++) {
@@ -325,39 +345,72 @@ function buildWorld() {
     inter.push({ id: 'bed' + i, bed: idx, x: p.x, z: p.z, r: 1.05, label: () => bedLabel(idx), ok: () => bedOk(idx), act: () => bedAct(idx) });
   }
   avoid.push({ x: BEDS0.x + BEDS0.dx * 2, z: BEDS0.z + BEDS0.dz, hw: 5.2, hd: 3.9 });
-  // знак-табличка у огорода
-  // деревья, камни, кусты
+  avoid.push({ x: 12, z: 10, r: 5.5 });   // пруд — без травы
+  // деревья на поляне (с коллайдерами): несколько уютных и случайные ближе к опушке
   const trees = ['CommonTree_3', 'CommonTree_4', 'CommonTree_5'], pines = ['Pine_2', 'Pine_5'];
+  [[-19, -15], [4, -15.5], [-7, 16.5], [22, 2.5], [-12.5, 17.5]].forEach(([x, z], i) => {
+    if (!freeSpot(x, z, 1.5)) return;
+    make(trees[i % 3], { h: rand(6.5, 8.5), x, z, r: i }); colliders.push({ x, z, r: 0.6 }); avoid.push({ x, z, r: 1.2 });
+  });
   let placed = 0, tries = 0;
-  while (placed < 70 && tries++ < 2000) {
-    const a = Math.random() * Math.PI * 2, r = rand(17, 52), x = Math.cos(a) * r, z = Math.sin(a) * r;
-    if (inAvoid(x, z) || colliders.some(c => Math.hypot(c.x - x, c.z - z) < c.r + 2.2)) continue;
-    const pine = r > 30 ? Math.random() < 0.6 : Math.random() < 0.25;
+  while (placed < (isTouch ? 16 : 24) && tries++ < 3000) {
+    const a = Math.random() * Math.PI * 2, r = rand(16, 29.5), x = Math.cos(a) * r, z = Math.sin(a) * r;
+    if (!freeSpot(x, z, 2.6) || Math.abs(Math.hypot(x + 2, z + 3) - 24) < 3.2) continue;   // не на круге камеры меню
+    const pine = Math.random() < 0.3 + (r - 16) / 30;
     const name = pine ? pines[Math.random() * 2 | 0] : trees[Math.random() * 3 | 0];
-    make(name, { h: pine ? rand(7, 10) : rand(5.5, 8), x, z, r: Math.random() * 6.28, y: r > 34 ? groundY(x, z) - 0.1 : 0 });
+    make(name, { h: pine ? rand(8, 11.5) : rand(6.5, 9), x, z, r: Math.random() * 6.28 });
     colliders.push({ x, z, r: 0.6 }); placed++;
   }
-  // пара деревьев поближе для уюта
-  [[-15, -10], [4, -14], [-17, 11], [16, 8], [-12, 17]].forEach(([x, z], i) => { make(trees[i % 3], { h: rand(6, 7.5), x, z, r: i }); colliders.push({ x, z, r: 0.6 }); avoid.push({ x, z, r: 1.2 }); });
-  for (let i = 0; i < 26; i++) {
-    const a = Math.random() * 6.28, r = rand(9, 40), x = Math.cos(a) * r, z = Math.sin(a) * r;
-    if (inAvoid(x, z)) continue;
-    const kind = Math.random();
-    if (kind < 0.35) { make('Rock_Medium_' + (1 + (Math.random() * 3 | 0)), { h: rand(0.6, 1.6), x, z, r: Math.random() * 6, y: groundY(x, z) - 0.1 }); colliders.push({ x, z, r: 0.9 }); }
-    else make(Math.random() < 0.5 ? 'Bush_Common' : 'Bush_Common_Flowers', { h: rand(0.9, 1.4), x, z, r: Math.random() * 6, y: groundY(x, z) });
+  for (let i = 0; i < 30; i++) {
+    const a = Math.random() * 6.28, r = rand(9, 29.5), x = Math.cos(a) * r, z = Math.sin(a) * r;
+    if (!freeSpot(x, z, 1.2)) continue;
+    if (Math.random() < 0.35) { const h = rand(0.6, 1.5); make('Rock_Medium_' + (1 + (Math.random() * 3 | 0)), { h, x, z, r: Math.random() * 6, y: -0.1 }); colliders.push({ x, z, r: 0.35 + h * 0.45 }); }
+    else make(Math.random() < 0.5 ? 'Bush_Common' : 'Bush_Common_Flowers', { h: rand(0.9, 1.4), x, z, r: Math.random() * 6 });
   }
+  // жизнь на поляне: рощицы, берёзы, кусты, камни, брёвна, пни, стога, фонари, указатель, цветы
+  decor = buildDecor({ scene, T, make, colliders, segs, freeSpot, inter, touch: isTouch, wind: (m, k) => addWind(m, k, true), P: { HOUSE, WELL, SHOP, FIRE, CHOP, PEN, K } });
+  // лес вокруг: опушка из настоящих деревьев, дальше — спрайты до самых гор
+  buildForest({ scene, renderer, T, touch: isTouch, wind: (m, k) => addWind(m, k, true), isFree: (x, z, pad) => !isReserved(x, z, pad) && !inAvoid(x, z) });
+  buildClouds(scene);
   // камушки-ступеньки к костру
   for (let i = 0; i < 5; i++) make('RockPath_Round_Small_' + (1 + i % 2), { s: 0.55, x: -1.5 - i * 0.35, z: 2 + i * 0.85, r: i, shadow: false });
-  scatterInstanced('Grass_Common_Short', isTouch ? 450 : 900, 0.32, 0.55, 46);
-  scatterInstanced('Grass_Wispy_Short', isTouch ? 200 : 400, 0.35, 0.6, 46);
+  // трава гуще на поляне и не тратится под деревьями за опушкой
+  scatterInstanced('Grass_Common_Short', isTouch ? 380 : 760, 0.32, 0.55, 35);
+  scatterInstanced('Grass_Wispy_Short', isTouch ? 120 : 230, 0.35, 0.6, 35);
+  scatterInstanced('Grass_Common_Tall', isTouch ? 50 : 100, 0.5, 0.85, 34);
   scatterInstanced('Flower_3_Group', 70, 0.35, 0.55, 30);
-  scatterInstanced('Flower_4_Group', 60, 0.35, 0.6, 30);
-  scatterInstanced('Clover_2', 140, 0.18, 0.3, 30);
+  scatterInstanced('Flower_4_Group', isTouch ? 25 : 40, 0.35, 0.6, 30);
+  scatterInstanced('Clover_2', isTouch ? 70 : 110, 0.18, 0.3, 30);
   scatterInstanced('Mushroom_Common', 18, 0.18, 0.3, 40, true);
   scatterInstanced('Pebble_Round_1', 60, 0.05, 0.1, 30);
   buildFireflies(); buildRain(); buildWater();
 }
-function groundY(x, z) { const r = Math.hypot(x, z); return r > 34 ? Math.pow((r - 34) / 40, 1.6) * 9 * (0.6 + 0.4 * noise2(x * 1.7, z * 1.7)) : 0; }
+// пень-колода с годовыми кольцами и вбитым топором
+function buildStump(x, z) {
+  const H = 0.5;
+  const ring = document.createElement('canvas'); ring.width = ring.height = 128; {
+    const g = ring.getContext('2d'); g.fillStyle = '#c9a272'; g.fillRect(0, 0, 128, 128);
+    for (let r = 4; r < 62; r += 3 + Math.random() * 3) { g.strokeStyle = `rgba(120,80,45,${0.25 + Math.random() * 0.3})`; g.lineWidth = 1 + Math.random(); g.beginPath(); g.ellipse(64 + Math.random() * 2, 64, r, r * 0.97, 0, 0, 6.29); g.stroke(); }
+    g.strokeStyle = 'rgba(60,40,25,.55)'; g.lineWidth = 2; g.beginPath(); g.moveTo(64, 64); g.lineTo(118, 52); g.stroke();   // трещина
+    g.strokeStyle = '#6b4a2c'; g.lineWidth = 7; g.beginPath(); g.arc(64, 64, 60, 0, 6.29); g.stroke();
+  }
+  const topT = new THREE.CanvasTexture(ring); topT.colorSpace = THREE.SRGBColorSpace;
+  const bark = new THREE.MeshStandardMaterial({ color: '#6e4b2e', roughness: 1, flatShading: true });
+  const cut = new THREE.MeshStandardMaterial({ map: topT, roughness: 1 });
+  const geo = new THREE.CylinderGeometry(0.44, 0.52, H, 14, 1);
+  { const p = geo.attributes.position; for (let i = 0; i < p.count; i++) if (p.getY(i) < 0) { const k = 1 + Math.sin(Math.atan2(p.getZ(i), p.getX(i)) * 5) * 0.07; p.setX(i, p.getX(i) * k); p.setZ(i, p.getZ(i) * k); } geo.computeVertexNormals(); }
+  const stump = new THREE.Mesh(geo, [bark, cut, bark]);
+  stump.position.set(x, H / 2, z); stump.castShadow = stump.receiveShadow = true; scene.add(stump);
+  // топор: рукоять вдоль +y модели (голова сверху), лезвие смотрит в −x. Поворот на 118° вокруг z:
+  // лезвие уходит вниз в срез, рукоять торчит вверх-вбок под ~28°
+  const axe = make('Axe', { h: 0.85, noAdd: true }), inner = axe.children[0];
+  axe.rotation.set(0, 0.6, 2.06, 'YXZ'); axe.updateMatrixWorld(true);
+  const edge = inner.localToWorld(new THREE.Vector3(-0.8, 2.02, 0));          // середина лезвия в координатах модели
+  axe.position.set(x + 0.06, H - 0.07, z + 0.03).sub(edge);
+  axe.traverse(m => { if (m.isMesh) { m.castShadow = true; } });
+  scene.add(axe);
+}
+function groundY(x, z) { return heightAt(x, z); }   // 0 на всей поляне (r < 31)
 
 function scatterInstanced(name, count, hMin, hMax, R, nearTrees) {
   const t = T[name]; if (!t) return;
@@ -752,6 +805,7 @@ const PAL = {
 const tmpA = new THREE.Color(), tmpB = new THREE.Color();
 function mix3(key, d, n) { tmpA.copy(PAL.night[key]).lerp(PAL.dusk[key], d); return tmpB.copy(tmpA).lerp(PAL.day[key], n).clone(); }
 let dayF = 1;
+const ENV = { hor: new THREE.Color(), sun: new THREE.Color(), dayF: 1, rain: false, camera };   // для облаков и мира
 function updateLight(hOverride) {
   const h = hOverride ?? S.min / 60;
   const ang = Math.PI * (h - 5) / 15, elev = Math.sin(ang);
@@ -761,7 +815,8 @@ function updateLight(hOverride) {
   const top = mix3('top', duskF, dayF), hor = mix3('hor', duskF, dayF), sc = mix3('sun', duskF, dayF);
   if (rainK) { const grey = new THREE.Color('#8e979e').multiplyScalar(0.35 + 0.65 * dayF); top.lerp(grey, rainK); hor.lerp(grey, rainK); }
   skyU.top.value.copy(top); skyU.hor.value.copy(hor); skyU.sunCol.value.copy(sc).multiplyScalar(dayF * (1 - rainK));
-  scene.fog.color.copy(hor); scene.fog.near = rainK ? 20 : 38; scene.fog.far = rainK ? 70 : 95;
+  scene.fog.color.copy(hor); scene.fog.near = rainK ? 14 : 35; scene.fog.far = rainK ? 170 : 470;
+  ENV.hor.copy(hor); ENV.sun.copy(sc); ENV.dayF = dayF; ENV.rain = rainK > 0;
   const sd = elev > -0.05 ? new THREE.Vector3(Math.cos(ang) * 0.9, Math.max(elev, 0.12), 0.45) : new THREE.Vector3(-0.4, 0.8, 0.35);
   sd.normalize(); skyU.sunDir.value.copy(sd);
   const center = P ? P.g.position : new THREE.Vector3();
@@ -1001,8 +1056,8 @@ function frameInner() {
       menuAng += dt * 0.035;
       menuCamera(dt);
       sky.position.copy(camera.position); stars.position.copy(camera.position);
-      updateLight(17.4); updateAnimals(dt, 0); updateMenuPreview(dt);
-      fireMesh.visible = false; fireUnlit.visible = true; fireLight.intensity = 0; sparks.visible = false; rain.material.opacity = 0;
+      updateLight(17.4); updateWorld(dt, ENV); decor.update(dt, ENV); updateAnimals(dt, 0); updateMenuPreview(dt);
+      fireMesh.visible = false; fireUnlit.visible = true; fireLight.intensity = 0; fire.update(dt, false); rain.material.opacity = 0;
     }
     updateAudio(dt, audioState()); renderer.render(scene, camera); return;
   }
@@ -1026,15 +1081,11 @@ function frameInner() {
   const pp = P.g.position;
   updateCamera(dt, pp);
   sky.position.copy(camera.position); stars.position.copy(camera.position);
-  updateLight();
+  updateLight(); updateWorld(dt, ENV); decor.update(dt, ENV);
   // костёр
   fireMesh.visible = S.fire; fireUnlit.visible = !S.fire;
-  fireLight.intensity = S.fire ? (6 + Math.sin(windU.value * 13) * 1.2 + Math.sin(windU.value * 7.3) * 0.8) * (0.5 + 0.5 * (1 - dayF)) : 0;
-  {
-    const p = sparks.geometry.attributes.position.array, life = sparks.userData.life; sparks.visible = S.fire;
-    for (let i = 0; i < life.length; i++) { life[i] += dt * 0.5; if (life[i] > 1) life[i] = 0; const l = life[i]; p[i * 3] = FIRE.x + Math.sin(i * 7.1 + l * 4) * 0.25 * l; p[i * 3 + 1] = 0.4 + l * 2.2; p[i * 3 + 2] = FIRE.z + Math.cos(i * 3.7 + l * 3) * 0.25 * l; }
-    sparks.geometry.attributes.position.needsUpdate = true;
-  }
+  fireLight.intensity = S.fire ? (6 + Math.sin(windU.value * 13) * 1.2 + Math.sin(windU.value * 7.3) * 0.8) * (0.5 + 0.5 * (1 - dayF)) * Math.min(1, fire.k * 1.5) : 0;
+  fire.update(dt, S.fire, { dayF, camera, renderer });
   // светлячки
   if (flies.material.opacity > 0.01) {
     const p = flies.geometry.attributes.position.array, base = flies.userData.base, t = windU.value;
@@ -1253,6 +1304,7 @@ async function boot() {
   const l0 = latestSlot();
   const jobs = [
     loadPack('assets/village.glb'), loadPack('assets/crops.glb'), loadPack('assets/nature.glb'), loadPack('assets/content.glb'),
+    loadPack('assets/world.glb', 1),   // мельница и колодец без «проволоки», папоротник, высокая трава
     CH.loadAnimLib().then(tick), ensureProto(CH.normLook(l0 && l0.d.look, l0 && l0.d.who).t).then(tick),
     loadAnim('cow', 'assets/cow.fbx'), loadAnim('sheep', 'assets/sheep.fbx'), loadAnim('pig', 'assets/pig.fbx'), loadAnim('horse', 'assets/horse.fbx'),
     loadAudio().then(tick),
