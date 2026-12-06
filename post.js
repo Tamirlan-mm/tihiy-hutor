@@ -118,8 +118,9 @@ export function initPost({ renderer, scene, camera, isTouch }) {
 
   const pass = (mat, target) => { quad.material = mat; renderer.setRenderTarget(target); quad.render(renderer); };
   let t = 0;
+  renderer.info.autoReset = false;
   function render(dt = 0) {
-    t += dt;
+    t += dt; renderer.info.reset();
     if (!hdrOk) { renderer.setRenderTarget(null); renderer.render(scene, camera); return; }
     alloc();
     renderer.setRenderTarget(main); renderer.render(scene, camera);
@@ -134,7 +135,9 @@ export function initPost({ renderer, scene, camera, isTouch }) {
     }
     FU.tDiffuse.value = main.texture; FU.toneMappingExposure.value = exp; FU.uTime.value = t;
     pass(fin, null);
+    info.calls = renderer.info.render.calls; info.tris = renderer.info.render.triangles;
   }
+  const info = { calls: 0, tris: 0 };
 
   /* --- цвет по времени суток: env = { dayF, golden, night, rain, inside } --- */
   const G = {
@@ -163,7 +166,7 @@ export function initPost({ renderer, scene, camera, isTouch }) {
   return {
     render, setEnv,
     get quality() { return quality; },
-    get hdr() { return hdrOk; },
+    get hdr() { return hdrOk; }, info,
     setQuality(q) { if (!QUALITY.includes(q) || q === quality) return; quality = q; try { localStorage.setItem(KEY, q); } catch (e) {} applyQuality(); },
     onQuality(fn) { listeners.push(fn); fn(quality); },
     tune: { G, FU, pre, up },   // для отладки

@@ -91,15 +91,22 @@ scene.add(sun, sun.target);
 scene.fog = new THREE.Fog(0xcfe8f5, 35, 470);   // радиальный (см. world.js): лес и горы уходят в дымку
 
 // небо: купол с градиентом
-const skyU = { top: { value: new THREE.Color() }, hor: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3() }, sunCol: { value: new THREE.Color() } };
+const skyU = { top: { value: new THREE.Color() }, hor: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3() }, sunCol: { value: new THREE.Color() },
+  uGold: { value: 0 }, moonDir: { value: new THREE.Vector3(-0.4, 0.8, 0.35).normalize() }, uMoon: { value: 0 } };
 const sky = new THREE.Mesh(new THREE.SphereGeometry(200, 32, 16), new THREE.ShaderMaterial({
   uniforms: skyU, side: THREE.BackSide, depthWrite: false, fog: false,
   vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
-  fragmentShader: `uniform vec3 top, hor, sunDir, sunCol; varying vec3 vP;
-    void main(){ float h = clamp(vP.y, -1., 1.); vec3 c = mix(hor, top, pow(max(h, 0.), .5));
-      float s = max(dot(normalize(vP), normalize(sunDir)), 0.);
+  fragmentShader: `uniform vec3 top, hor, sunDir, sunCol, moonDir; uniform float uGold, uMoon; varying vec3 vP;
+    void main(){ vec3 v = normalize(vP); float h = clamp(v.y, -1., 1.); vec3 c = mix(hor, top, pow(max(h, 0.), .5));
+      float s = max(dot(v, normalize(sunDir)), 0.);
       c = mix(c, mix(hor, vec3(1.), .18), exp(-abs(h) * 14.) * .55);           // светлая дымка у горизонта
-      c += sunCol * (pow(s, 600.) * 2.5 + pow(s, 12.) * .25 + pow(s, 3.) * .08 * exp(-max(h, 0.) * 4.));
+      // солнце: чёткий диск (его подхватывает свечение), ореол, а на закате — тёплое зарево над горизонтом
+      float disc = smoothstep(.99955, .99975, s);
+      c += sunCol * (disc * 9. + pow(s, 60.) * .5 + pow(s, 12.) * .22 + pow(s, 3.) * .08 * exp(-max(h, 0.) * 4.));
+      c += sunCol * uGold * pow(s, 3.) * exp(-max(h, 0.) * 7.) * .7;
+      // луна ночью
+      float m = max(dot(v, moonDir), 0.);
+      c += vec3(.85, .9, 1.) * uMoon * (smoothstep(.99935, .9996, m) * 1.6 + pow(m, 80.) * .12 + pow(m, 8.) * .04);
       c = mix(c, hor, 1. - smoothstep(-.08, 0., h));                                // ниже горизонта — цвет тумана
       gl_FragColor = vec4(c, 1.);
       #include <tonemapping_fragment>
@@ -805,39 +812,48 @@ function act() { if (X.onAct()) return; if (busy > 0 || !P || P.approach) return
 
 /* ---------------- время, погода, свет ---------------- */
 const C = (h) => new THREE.Color(h);
+// палитры: ночь → синий час → золотой час → день (смешиваются по высоте солнца)
 const PAL = {
-  day:   { top: C('#4f9fe3'), hor: C('#cfe7f3'), sun: C('#fff1d9'), hemiS: C('#cfe6ff'), hemiG: C('#5b6b3a') },
-  dusk:  { top: C('#3b4d8a'), hor: C('#f2a96a'), sun: C('#ffb36b'), hemiS: C('#f5c49a'), hemiG: C('#4a4030') },
-  night: { top: C('#060a1c'), hor: C('#1b2443'), sun: C('#8fa7ff'), hemiS: C('#2b3a6e'), hemiG: C('#151a14') },
+  day:   { top: C('#3f8fdc'), hor: C('#cfe4ee'), sun: C('#ffeccc'), hemiS: C('#dfe9f0'), hemiG: C('#6f7d4c'), sunI: 2.7, hemiI: 1.05, exp: 0.95 },
+  gold:  { top: C('#4f78c0'), hor: C('#f4c690'), sun: C('#ffb877'), hemiS: C('#f6d2ae'), hemiG: C('#5e5236'), sunI: 2.5, hemiI: 0.85, exp: 1.0 },
+  dusk:  { top: C('#2c3a78'), hor: C('#e98f6e'), sun: C('#ff8a55'), hemiS: C('#c89aa8'), hemiG: C('#3a2e4a'), sunI: 0.8, hemiI: 0.6, exp: 1.12 },
+  night: { top: C('#070c22'), hor: C('#1c2a4c'), sun: C('#9fb6ff'), hemiS: C('#3a4f7a'), hemiG: C('#16161f'), sunI: 0.55, hemiI: 0.62, exp: 1.3 },
 };
-const tmpA = new THREE.Color(), tmpB = new THREE.Color();
-function mix3(key, d, n) { tmpA.copy(PAL.night[key]).lerp(PAL.dusk[key], d); return tmpB.copy(tmpA).lerp(PAL.day[key], n).clone(); }
+const tmpA = new THREE.Color();
+let palK = [0, 0, 0];
+function pal(key) {
+  const [k1, k2, k3] = palK, n = PAL.night[key];
+  if (typeof n === 'number') return lerp(lerp(lerp(n, PAL.dusk[key], k1), PAL.gold[key], k2), PAL.day[key], k3);
+  return tmpA.copy(n).lerp(PAL.dusk[key], k1).lerp(PAL.gold[key], k2).lerp(PAL.day[key], k3).clone();
+}
 let dayF = 1;
 const ENV = { hor: new THREE.Color(), sun: new THREE.Color(), dayF: 1, rain: false, camera };   // для облаков и мира
 function updateLight(hOverride) {
   const h = hOverride ?? S.min / 60;
   const ang = Math.PI * (h - 5) / 15, elev = Math.sin(ang);
   dayF = smooth(-0.05, 0.3, elev);
-  const duskF = smooth(-0.25, 0.05, elev);
+  palK = [smooth(-0.26, -0.02, elev), smooth(-0.04, 0.12, elev), smooth(0.14, 0.55, elev)];
   const rainK = S.rain > 0 ? 0.55 : 0;
-  const top = mix3('top', duskF, dayF), hor = mix3('hor', duskF, dayF), sc = mix3('sun', duskF, dayF);
+  const top = pal('top'), hor = pal('hor'), sc = pal('sun');
   if (rainK) { const grey = new THREE.Color('#8e979e').multiplyScalar(0.35 + 0.65 * dayF); top.lerp(grey, rainK); hor.lerp(grey, rainK); }
-  skyU.top.value.copy(top); skyU.hor.value.copy(hor); skyU.sunCol.value.copy(sc).multiplyScalar(dayF * (1 - rainK));
+  const golden = (1 - smooth(0.08, 0.5, elev)) * smooth(-0.12, 0.02, elev);
+  skyU.top.value.copy(top); skyU.hor.value.copy(hor); skyU.sunCol.value.copy(sc).multiplyScalar(smooth(-0.06, 0.04, elev) * Math.max(0, 1 - rainK * 1.5));
+  skyU.uGold.value = golden * (1 - rainK); skyU.uMoon.value = (1 - smooth(-0.2, 0.05, elev)) * (1 - rainK);
   scene.fog.color.copy(hor); scene.fog.near = rainK ? 14 : 35; scene.fog.far = rainK ? 170 : 470;
   ENV.hor.copy(hor); ENV.sun.copy(sc); ENV.dayF = dayF; ENV.rain = rainK > 0;
-  const sd = elev > -0.05 ? new THREE.Vector3(Math.cos(ang) * 0.9, Math.max(elev, 0.12), 0.45) : new THREE.Vector3(-0.4, 0.8, 0.35);
-  sd.normalize(); skyU.sunDir.value.copy(sd);
+  const sd = elev > -0.05 ? new THREE.Vector3(Math.cos(ang) * 0.9, Math.max(elev, 0.12), 0.45) : skyU.moonDir.value.clone();
+  sd.normalize(); skyU.sunDir.value.copy(elev > -0.05 ? sd : new THREE.Vector3(Math.cos(ang) * 0.9, elev, 0.45).normalize());
   const center = P ? P.g.position : new THREE.Vector3();
   sun.position.copy(center).addScaledVector(sd, 50); sun.target.position.copy(center);
-  sun.color.copy(sc); sun.intensity = (dayF * 2.6 + (1 - dayF) * 0.32) * (1 - rainK * 0.6);
-  hemi.color.copy(mix3('hemiS', duskF, dayF)); hemi.groundColor.copy(mix3('hemiG', duskF, dayF)); hemi.intensity = 0.35 + dayF * 0.85;
-  renderer.toneMappingExposure = 0.95 + (1 - dayF) * 0.35;
+  sun.color.copy(sc); sun.intensity = pal('sunI') * (1 - rainK * 0.6);
+  hemi.color.copy(pal('hemiS')); hemi.groundColor.copy(pal('hemiG')); hemi.intensity = pal('hemiI') * (1 - rainK * 0.15);
+  renderer.toneMappingExposure = pal('exp') + rainK * 0.08;
   stars.material.opacity = (1 - dayF) * (1 - rainK) * 0.9;
   const night = 1 - dayF;
   lantern.intensity = night * 9; lanternGlow.material.color.setRGB(1, 0.75, 0.4).multiplyScalar(0.4 + night * 0.8);
   flies.material.opacity = smooth(0.4, 0.9, night) * (1 - rainK) * 0.95;
-  ENV.golden = (1 - smooth(0.06, 0.45, elev)) * smooth(-0.12, 0.02, elev); ENV.night = 1 - smooth(-0.22, 0.04, elev); ENV.elev = elev; ENV.sunDir = sd; ENV.hour = h;
-  post.setEnv({ golden: ENV.golden * (1 - rainK), night: ENV.night, rain: rainK > 0, inside: IN.inside, menu: mode === 'menu' });
+  ENV.golden = golden; ENV.night = 1 - smooth(-0.22, 0.04, elev); ENV.elev = elev; ENV.sunDir = sd; ENV.hour = h; ENV.rainK = rainK;
+  post.setEnv({ golden: golden * (1 - rainK), night: ENV.night, rain: rainK > 0, inside: IN.inside, menu: mode === 'menu' });
 }
 function clockStr() { const m = Math.floor(S.min) % (24 * 60); return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(Math.floor(m % 60 / 10) * 10).padStart(2, '0'); }
 
@@ -1361,7 +1377,7 @@ boot().catch(e => { console.error(e); $('mContinue').style.display = ''; $('mCon
 
 // для отладки
 window.__hutor = { get S() { return S; }, get mode() { return mode; }, get slot() { return slot; }, camera, scene, renderer, get cam() { return { yaw: camYaw, pitch: camPitch, dist: camDist }; }, get target() { return currentTarget && currentTarget.id; }, act, tp(x, z) { P.g.position.set(x, 0, z); }, setMin(m) { S.min = m; }, inter, sleep, P: () => P,
-  CH, addAnimal(k) { const rec = { k, fed: false, ready: 0, petted: false }; S.animals.push(rec); spawnAnimal(rec, S.animals.length - 1); return animals[animals.length - 1]; },
+  CH, PAL, ENV, addAnimal(k) { const rec = { k, fed: false, ready: 0, petted: false }; S.animals.push(rec); spawnAnimal(rec, S.animals.length - 1); return animals[animals.length - 1]; },
   setCam(yaw, pitch, dist, fp) { if (fp != null) fpPitch = fp; if (yaw != null) camYaw = yaw; if (pitch != null) camPitch = pitch; if (dist != null) camDist = dist; }, setFirstPerson,
   step(n = 1, dt = 1 / 30) { stepDt = dt; try { for (let i = 0; i < n; i++) frameInner(); } finally { stepDt = null; } clk.getDelta(); },
   post, snap(q = 0.8) { post.render(0); return canvas.toDataURL('image/jpeg', q); } };
