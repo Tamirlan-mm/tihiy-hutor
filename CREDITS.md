@@ -12,8 +12,12 @@
 | Stylized Nature MegaKit | https://opengameart.org/content/stylized-nature-megakit | деревья, ели, кусты, трава, цветы, камни (`assets/nature.glb`) |
 | LowPoly Animated Farm Animal Pack | https://opengameart.org/content/lowpoly-animated-farm-animal-pack | корова, овца, свинья, лошадь (`assets/*.fbx`) |
 | Ultimate Animated Character Pack | https://opengameart.org/content/animated-characters-pack | фермерша (Cowboy_Female), фермер (Casual_Male) |
+| Ultimate House Interior Pack | https://opengameart.org/content/lowpoly-house-interior-pack | камин, комнатные растения, ковры, кресло (`assets/interior.glb`) |
+| Fantasy Props MegaKit (Standard) | https://opengameart.org/content/fantasy-props-megakit | кровать, сундук, стол, стулья, скамья, шкаф, книжный шкаф, свечи, фонарь, чугунок, кружка, тарелки, бочка яблок, вазы, книги, свиток, гобелен (`assets/interior.glb`) |
+| Ultimate Food Pack | https://opengameart.org/content/low-poly-food-pack | котелок с супом, сковорода, хлеб, банка, бутылка (`assets/interior.glb`) |
 
 Статичные модели переконвертированы из OBJ в GLB, текстуры уменьшены до 512 px. У персонажей перекрашена кожа.
+В доме окна взяты из Medieval Village Pack, у Fantasy Props отброшены карты нормалей; стены, пол, дверь и русская печь — процедурные (код игры).
 
 ## Звуки и музыка — OpenGameArt (CC0)
 
