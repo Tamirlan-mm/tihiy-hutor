@@ -12,7 +12,7 @@
 | Stylized Nature MegaKit | https://opengameart.org/content/stylized-nature-megakit | деревья, ели, кусты, трава, цветы, камни (`assets/nature.glb`) |
 | LowPoly Medieval Village Pack + Stylized Nature MegaKit | см. выше | мельница и колодец (переконвертированы без «проволоки»), мешок, коробка, камушек; из MegaKit — ель Pine_4, сухое дерево, папоротник, растения, цветы, клевер, камушки, высокая трава; из LowPoly Crops Pack — ягодный куст, трава, гриб (`assets/world.glb`) |
 | LowPoly Animated Farm Animal Pack | https://opengameart.org/content/lowpoly-animated-farm-animal-pack | корова, овца, свинья, лошадь (`assets/*.fbx`) |
-| Ultimate Animated Character Pack | https://opengameart.org/content/animated-characters-pack | 8 героев для создания персонажа: Cowboy_Female/Male, Casual_Female, Casual2_Female/Male, Casual3_Female/Male, Casual_Bald (`assets/chars/*.json` — только сетка и скелет, без анимаций) |
+| Ultimate Animated Character Pack | https://opengameart.org/content/animated-characters-pack | 18 героев для создания персонажа: Cowboy_Female/Male, Casual_Female, Casual_Male, Casual2_Female/Male, Casual3_Female/Male, Casual_Bald, Chef_Female/Male, Doctor_Female_Young/Old, Doctor_Male_Young, Kimono_Female, Suit_Female/Male, OldClassy_Male (одежда перекрашена в рабочую) (`assets/chars/*.json` — только сетка и скелет, без анимаций) |
 | Universal Animation Library (Standard) | https://opengameart.org/content/universal-animation-library | ходьба, бег, стояние, сидение, подбор, работа на коленях и др. (`assets/anim/ual.json`) |
 | Universal Animation Library 2 (Standard) | https://opengameart.org/content/universal-animation-library-2 | посадка, полив, сбор урожая, рубка дров, «ура», бросок (заброс удочки), лечь/встать и др. (`assets/anim/ual.json`) |
 

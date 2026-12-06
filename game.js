@@ -1380,7 +1380,7 @@ $('mStart').onclick = () => {
 };
 
 /* ---------------- создание героя: шаблон, кожа, цвета одежды, живой предпросмотр ---------------- */
-let look = CH.normLook(null, 'farmer'), preview = null, previewReq = 0;
+let look = CH.normLook(null, 'farmer'), preview = null, previewReq = 0, previewWait = null;
 const PREVIEW_AT = { x: -5.9, z: -1.25, r: 0.35 };     // на тропинке у дома
 function swatches(box, list, cur, def, pick) {
   box.innerHTML = '';
@@ -1400,20 +1400,27 @@ function renderCreator() {
     const row = document.createElement('div'); row.className = 'tplrow';
     row.innerHTML = `<span>${sex === 'f' ? 'Она' : 'Он'}</span>`;
     CH.TEMPLATES.filter(t => t.sex === sex).forEach(t => {
-      const b = document.createElement('button'); b.className = 'tplb' + (t.id === look.t ? ' on' : ''); b.textContent = t.name;
+      const b = document.createElement('button'); b.className = 'tplb' + (t.id === look.t ? ' on' : '') + (t.id === previewWait ? ' wait' : ''); b.textContent = t.name;
       b.onclick = () => { look.t = t.id; sfx('click', 0.3); renderCreator(); refreshPreview(true); };
       row.appendChild(b);
     });
     tb.appendChild(row);
   }
-  const defOf = role => { const p = PROTO[look.t]; if (!p) return '#999'; const m = p.mats.find(x => role === 'hair' ? x.n === 'Hair' : role === 'top' ? (x.n === 'Shirt' || x.n === 'Jacket') : x.n === 'Pants'); return m ? m.c : '#999'; };
+  const defOf = role => { const p = PROTO[look.t]; if (!p) return '#999'; const m = p.mats.find(x => x.role === role); return m ? m.c : '#999'; };
   swatches($('cSkin'), CH.SKINS, look.skin, null, v => look.skin = v);
   swatches($('cHair'), CH.HAIRS, look.hair, defOf('hair'), v => look.hair = v);
   swatches($('cTop'), CH.TOPS, look.top, defOf('top'), v => look.top = v);
   swatches($('cBottom'), CH.BOTTOMS, look.bottom, defOf('bottom'), v => look.bottom = v);
 }
 async function refreshPreview(cheer) {
-  const my = ++previewReq; const proto = await ensureProto(look.t); if (my !== previewReq) return;
+  // пока модель героя качается, прежнего прячем и помечаем кнопку — иначе кажется, что новый выбор «повторяет» старый
+  const my = ++previewReq; let proto = PROTO[look.t];
+  if (!proto) {
+    previewWait = look.t; renderCreator(); if (preview) preview.g.visible = false;
+    try { proto = await ensureProto(look.t); } catch (e) { if (my === previewReq) { previewWait = null; renderCreator(); toast('Герой не загрузился — нажми ещё раз'); } return; }
+    if (my !== previewReq) return;
+  }
+  previewWait = null;
   renderCreator();
   if (!preview || preview.proto !== proto) {
     if (preview) CH.disposeCharacter(preview);

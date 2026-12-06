@@ -373,12 +373,18 @@ export function initInterior(G) {
     const chim = new THREE.Group(); g.add(chim);
     box(0.5, 1.0, 0.56, -0.4, 2.4, -0.55, white, chim);     // труба до потолка
     box(0.56, 0.08, 0.62, -0.4, 1.96, -0.55, shade, chim);
-    // роспись: синяя полоса и красные «цветы»
-    box(0.012, 0.07, 1.6, 0.667, 1.2, 0, blue, g);
-    for (let i = 0; i < 5; i++) { const f = new THREE.Mesh(new THREE.CircleGeometry(0.045, 10), i % 2 ? blue : red); f.rotation.y = Math.PI / 2; f.position.set(0.668, 1.06, -0.6 + i * 0.3); g.add(f); }
+    // роспись: синяя полоса под карнизом (выше устья) и цветок на свободной стенке над подпечьем
+    box(0.012, 0.05, 1.6, 0.667, 1.27, 0, blue, g);
+    { const fl = new THREE.Group(); fl.position.set(0.668, 0.86, -0.45); fl.rotation.y = Math.PI / 2; g.add(fl);
+      const dot = (r, x, y, m) => { const c = new THREE.Mesh(new THREE.CircleGeometry(r, 14), m); c.position.set(x, y, 0); fl.add(c); };
+      for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; dot(0.05, Math.cos(a) * 0.075, Math.sin(a) * 0.075, red); }
+      const cen = new THREE.Mesh(new THREE.CircleGeometry(0.04, 14), blue); cen.position.z = 0.001; fl.add(cen); }
     // устье: тёмный полукруглый проём
     const mouth = new THREE.Group(); mouth.position.set(0.665, 0, 0.25); g.add(mouth);
     const archM = dark;
+    // обводка устья — как побелённый кирпичный свод
+    { const rim1 = new THREE.Mesh(new THREE.PlaneGeometry(0.66, 0.32), shade); rim1.rotation.y = Math.PI / 2; rim1.position.set(0.001, 0.74, 0); mouth.add(rim1);
+      const rim2 = new THREE.Mesh(new THREE.CircleGeometry(0.33, 20, 0, Math.PI), shade); rim2.rotation.y = Math.PI / 2; rim2.position.set(0.001, 0.9, 0); mouth.add(rim2); }
     const mrect = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.32), archM); mrect.rotation.y = Math.PI / 2; mrect.position.set(0.002, 0.74, 0); mouth.add(mrect);
     const marc = new THREE.Mesh(new THREE.CircleGeometry(0.28, 16, 0, Math.PI), archM); marc.rotation.y = Math.PI / 2; marc.position.set(0.002, 0.9, 0); mouth.add(marc);
     const glowM = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false });

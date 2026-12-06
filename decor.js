@@ -101,7 +101,9 @@ export function buildDecor(ctx) {
 
   /* ---------- кусты, живая изгородь вдоль тропинки ---------- */
   const bushes = {};
-  const bush = (x, z, name, h, c = 0.4) => { if (!ok(x, z, 0.35) || !T[name]) return false; add(bushes, name, { x, z, y: 0, s: h / T[name].sy, rot: R() * 6.283 }); if (c) col(x, z, c); return true; };
+  // просвет перед героем в окне «Новая игра»: между ним (тропинка у дома) и камерой кусты не сажаем
+  const inView = (x, z) => { const ax = -5.9, az = -1.25, vx = 1.7, vz = 4.7, t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / (vx * vx + vz * vz))); return Math.hypot(x - ax - vx * t, z - az - vz * t) < 1.7; };
+  const bush = (x, z, name, h, c = 0.4) => { if (!ok(x, z, 0.35) || !T[name] || inView(x, z)) return false; add(bushes, name, { x, z, y: 0, s: h / T[name].sy, rot: R() * 6.283 }); if (c) col(x, z, c); return true; };
   { // изгородь вдоль тропы от дома к развилке (с южной стороны)
     const a = [HOUSE.x + 1.2, -2.2], b = [-1, 1], dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz), nx = -dz / l, nz = dx / l;
     for (let t = 0.12; t < 0.78; t += 1.05 / l) bush(a[0] + dx * t + nx * 1.75, a[1] + dz * t + nz * 1.75, R() < 0.6 ? 'BushBerries_2' : 'Bush_Common_Flowers', rr(0.75, 1.0), 0.35);

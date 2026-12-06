@@ -17,10 +17,21 @@ export const TEMPLATES = [
   { id: 'brownf',   file: 'Casual_Female',  sex: 'f', name: 'Каштановые пряди' },
   { id: 'redf',     file: 'Casual2_Female', sex: 'f', name: 'Рыжая чёлка' },
   { id: 'longf',    file: 'Casual3_Female', sex: 'f', name: 'Длинные волосы' },
+  // герои из того же набора в другой одежде: roles — какие материалы красятся как «верх»/«низ», tint — рабочая одежда вместо костюма
+  { id: 'braidf',   file: 'Chef_Female',         sex: 'f', name: 'Коса набок',      roles: { Clothes: 'top', DarkClothes: 'top2' }, tint: { Clothes: '#5f7d4c', DarkClothes: '#4b6540', Band: '#c9a227', Hat: '#e8dfcc' } },
+  { id: 'bobf',     file: 'Doctor_Female_Young', sex: 'f', name: 'Каре с косичкой', roles: { Main: 'top', Brown: 'bottom' }, tint: { Main: '#a5553f', Black: '#e8dfcc', Brown: '#3d2a1d' } },
+  { id: 'greyf',    file: 'Doctor_Female_Old',   sex: 'f', name: 'Седой хвост',     roles: { Main: 'top', Brown: 'bottom' }, tint: { Main: '#4f6b3a', Black: '#e8dfcc', Brown: '#3d2a1d' } },
+  { id: 'brightf',  file: 'Kimono_Female',       sex: 'f', name: 'Яркое каре',      roles: { Clothes: 'top' }, tint: { Clothes: '#e8dfcc', Band: '#8a5a32' } },
+  { id: 'neatf',    file: 'Suit_Female',         sex: 'f', name: 'Тёмный хвост',    roles: { Black: 'top' }, tint: { Black: '#4a5b77', Shirt: '#e8dfcc', Details: '#7c3b36' } },
   { id: 'cowboy',   file: 'Cowboy_Male',    sex: 'm', name: 'Ковбой с усами' },
   { id: 'spiky',    file: 'Casual2_Male',   sex: 'm', name: 'Короткий ёжик' },
   { id: 'wavy',     file: 'Casual3_Male',   sex: 'm', name: 'Тёмные волны' },
   { id: 'bald',     file: 'Casual_Bald',    sex: 'm', name: 'Бритый' },
+  { id: 'beardm',   file: 'Casual_Male',       sex: 'm', name: 'С бородкой' },
+  { id: 'sidem',    file: 'Suit_Male',         sex: 'm', name: 'Зачёс набок',   roles: { Black: 'top' }, tint: { Black: '#5a4632', Shirt: '#e8dfcc', Details: '#7c3b36' } },
+  { id: 'grandpa',  file: 'OldClassy_Male',    sex: 'm', name: 'Дед в цилиндре' },
+  { id: 'blondm',   file: 'Doctor_Male_Young', sex: 'm', name: 'Светлые волны', roles: { Main: 'top', Brown: 'bottom' }, tint: { Main: '#4a5b77', Black: '#e8dfcc', Brown: '#3d2a1d' } },
+  { id: 'greym',    file: 'Chef_Male',         sex: 'm', name: 'Седой зачёс',   roles: { Clothes: 'top', DarkClothes: 'top2' }, tint: { Clothes: '#7c3b36', DarkClothes: '#63302c', Band: '#c9a227' } },
 ];
 export const SKINS = ['#f1c9a8', '#e6b48e', '#cf9a73', '#a8714d', '#704a33'];
 export const SKIN_NAMES = ['Светлая', 'Светло-бежевая', 'Смуглая', 'Тёмная', 'Очень тёмная'];
@@ -47,7 +58,10 @@ export async function loadAnimLib(url = 'assets/anim/ual.json') {
 }
 export function loadTemplate(id) {
   const t = templateOf(id);
-  if (!protos[t.file]) protos[t.file] = fetch(`assets/chars/${t.file}.json`).then(r => r.json()).then(buildProto);
+  if (!protos[t.file]) protos[t.file] = fetch(`assets/chars/${t.file}.json`).then(r => { if (!r.ok) throw new Error('char ' + r.status); return r.json(); }).then(d => {
+    for (const m of d.mesh.mats) { if (t.tint && t.tint[m.n]) m.c = t.tint[m.n]; m.role = (t.roles && t.roles[m.n]) || ROLE[m.n] || null; }
+    return buildProto(d);
+  }).catch(e => { delete protos[t.file]; throw e; });   // сбой сети не запоминаем: следующий клик попробует снова
   return protos[t.file];
 }
 
@@ -244,15 +258,17 @@ export function createCharacter(proto, look) {
   if (look) applyLook(inst, look);
   return inst;
 }
+const _tc = new THREE.Color();
 export function applyLook(inst, look) {
   inst.look = look;
   inst.mesh.material.forEach((m, i) => {
-    const def = inst.proto.mats[i].c, role = ROLE[m.name];
+    const def = inst.proto.mats[i].c, role = inst.proto.mats[i].role;
     let c = def;
     if (m.name === 'Skin') c = SKINS[look.skin] || SKINS[0];
     else if (m.name === 'Face') c = '#2a1d16';
     else if (role === 'hair' && look.hair) c = look.hair;
     else if (role === 'top' && look.top) c = look.top;
+    else if (role === 'top2' && look.top) c = _tc.set(look.top).multiplyScalar(0.8).getStyle();   // отделка — чуть темнее верха
     else if (role === 'bottom' && look.bottom) c = look.bottom;
     m.color.set(c);
   });
