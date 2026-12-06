@@ -22,38 +22,38 @@ export const BANK = {
   step_grass: { f: N('step_grass', 6), v: 0.34, r: [0.92, 1.08] },
   step_dirt:  { f: N('step_dirt', 6),  v: 0.3,  r: [0.92, 1.08] },
   step_wood:  { f: N('step_wood', 6),  v: 0.36, r: [0.94, 1.06] },
-  water:      { f: N('water', 2), v: 0.7 },            // полив из лейки
+  water:      { f: N('water', 2), v: 1.0 },            // полив из лейки
   well:       { f: N('well', 2), v: 0.75 },            // ворот колодца + вода в ведро
-  dig:        { f: N('dig', 3), v: 0.75 },             // мягкая земля, посадка
-  harvest:    { f: N('harvest', 3), v: 0.75 },         // шорох листьев + выдернуть
+  dig:        { f: N('dig', 3), v: 0.6 },             // мягкая земля, посадка
+  harvest:    { f: N('harvest', 3), v: 0.6 },         // шорох листьев + выдернуть
   chop:       { f: N('chop', 4), v: 0.6, r: [0.95, 1.05] },
-  feed:       { f: N('feed', 2), v: 0.8 },             // сено + хруст
+  feed:       { f: N('feed', 2), v: 0.55 },             // сено + хруст
   eat:        { f: ['eat_1'], v: 0.6 },
-  collect:    { f: ['collect'], v: 0.7 },              // в корзину / в сумку
+  collect:    { f: ['collect'], v: 0.55 },              // в корзину / в сумку
   wood_drop:  { f: N('wood', 2), v: 0.7 },
-  coins:      { f: N('coins', 2), v: 0.7, r: [0.97, 1.03] },
-  click:      { f: ['click'], v: 0.9, r: [0.96, 1.04] },
-  door:       { f: ['door'], v: 0.8 },
-  door_open:  { f: ['door_open'], v: 0.8 },
-  door_close: { f: ['door_close'], v: 0.6 },
-  cast:       { f: ['cast'], v: 0.75 },
-  reel:       { f: ['reel'], v: 0.6 },
+  coins:      { f: N('coins', 2), v: 1.0, r: [0.97, 1.03] },
+  click:      { f: ['click'], v: 1.6, r: [0.96, 1.04] },
+  door:       { f: ['door'], v: 1.2 },
+  door_open:  { f: ['door_open'], v: 0.5 },
+  door_close: { f: ['door_close'], v: 0.45 },
+  cast:       { f: ['cast'], v: 0.5 },
+  reel:       { f: ['reel'], v: 0.5 },
   fish_bite:  { f: ['fish_bite'], v: 0.8 },           // поплавок дёрнулся дважды
-  plop:       { f: ['plop'], v: 0.8 },                // наживка упала в воду
-  rustle:     { f: N('rustle', 3), v: 0.7 },          // листва, кусты
-  splash:     { f: ['splash'], v: 0.8 },
-  stove:      { f: ['stove'], v: 0.8 },
-  bed:        { f: ['bed'], v: 0.8 },
-  upgrade:    { f: ['upgrade'], v: 0.7 },
-  pick_mushroom: { f: ['mushroom'], v: 0.75 },
-  apple:      { f: ['apple'], v: 0.75 },
-  cow:   { f: N('cow', 3), v: 0.8, ref: 5, r: [0.96, 1.03] },
-  sheep: { f: N('sheep', 3), v: 0.7, ref: 4, r: [0.95, 1.05] },
-  pig:   { f: N('pig', 4), v: 0.65, ref: 3.5, r: [0.94, 1.06] },
-  horse: { f: N('horse', 3), v: 0.75, ref: 4, r: [0.95, 1.04] },
-  horse_neigh: { f: ['horse_neigh'], v: 0.6, ref: 6 },
-  bird:  { f: N('bird', 10), v: 0.5, ref: 7, r: [0.92, 1.08] },
-  owl:   { f: N('owl', 3), v: 0.55, ref: 8, r: [0.97, 1.03] },
+  plop:       { f: ['plop'], v: 0.45 },                // наживка упала в воду
+  rustle:     { f: N('rustle', 3), v: 0.55 },          // листва, кусты
+  splash:     { f: ['splash'], v: 0.6 },
+  stove:      { f: ['stove'], v: 0.5 },
+  bed:        { f: ['bed'], v: 0.55 },
+  upgrade:    { f: ['upgrade'], v: 0.55 },
+  pick_mushroom: { f: ['mushroom'], v: 0.55 },
+  apple:      { f: ['apple'], v: 0.55 },
+  cow:   { f: N('cow', 3), v: 0.45, ref: 5, r: [0.96, 1.03] },
+  sheep: { f: N('sheep', 3), v: 0.45, ref: 4, r: [0.95, 1.05] },
+  pig:   { f: N('pig', 4), v: 0.45, ref: 3.5, r: [0.94, 1.06] },
+  horse: { f: N('horse', 3), v: 0.45, ref: 4, r: [0.95, 1.04] },
+  horse_neigh: { f: ['horse_neigh'], v: 0.4, ref: 6 },
+  bird:  { f: N('bird', 10), v: 0.4, ref: 7, r: [0.92, 1.08] },
+  owl:   { f: N('owl', 3), v: 0.5, ref: 8, r: [0.97, 1.03] },
 };
 // старые имена из game.js и других веток → новые звуки
 const ALIAS = {
@@ -79,7 +79,7 @@ try { const o = JSON.parse(localStorage.getItem(KEY) || '{}'); musicOn = o.m !==
 /* ---------------- граф ---------------- */
 export const SND = {};
 let actx = null, master, comp, limiter, meter, musG, ambG, ambDuck, sfxG, sfxIn, ambIn, musIn, started = false;
-const MUS_K = 0.55, AMB_K = 0.9;
+const MUS_K = 0.6, AMB_K = 0.9;
 
 function param(p, v, t, tc) { if (!p) return; if (tc) p.setTargetAtTime(v, t, tc); else p.value = v; }
 export function initAudio() {
@@ -320,8 +320,8 @@ export function updateAudio(dt, st) {
   beds.amb_day.set(0.5 * smooth(0.2, 0.7, dayF) * (1 - 0.7 * rain), 1.5);
   beds.amb_wind.set((0.32 + 0.18 * night) * (1 - 0.4 * rain), 1.5);
   beds.amb_night.set(0.55 * smooth(0.35, 0.85, night) * (1 - 0.6 * rain), 2);
-  beds.rain.set(0.75 * rain, 2.5);
-  beds.fire.set(st.fire ? 1 : 0, st.fire ? 1.2 : 0.6);
+  beds.rain.set(0.55 * rain, 2.5);
+  beds.fire.set(st.fire ? 0.8 : 0, st.fire ? 1.2 : 0.6);
   if (st.firePos) setPos(fireP, st.firePos.x, 0.6, st.firePos.z);
   pumpAll();
   // приглушить фон, пока играет музыка
