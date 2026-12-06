@@ -401,7 +401,7 @@ function showProp(name, on) {
 function hideProps() { for (const k in PL.props) PL.props[k].visible = false; }
 
 /* --- ходьба и стояние --- */
-export const GAIT_FIX = { walk: 0.88, jog: 0.88, sprint: 1.0, carry: 1.0 };   // по скорости опорной стопы в клипе (замер: шаг ≈0.55, трусца ≈3 м/с)
+export const GAIT_FIX = { walk: 0.88, jog: 0.92, sprint: 1.0, carry: 1.0 };   // по скорости опорной стопы в клипе (замер: шаг ≈0.55, трусца ≈3 м/с)
 function gaitSpeed(name) { const c = getClip(PL.inst.proto, name); return Math.max(0.2, c.userData.speed * PL.inst.scale * (GAIT_FIX[name] || 1)); }
 // Вызывать каждый кадр, когда игрок свободен. speed — м/с по земле
 export function locomote(speed, dt) {
