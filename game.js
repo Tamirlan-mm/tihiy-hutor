@@ -1259,6 +1259,7 @@ $('pHelp').onclick = () => { closePause(); info('Как тут жить', HELP_H
 $('pMenu').onclick = () => {
   save(); $('pause').classList.remove('show'); document.querySelectorAll('.modal.show').forEach(m => m.classList.remove('show'));
   mode = 'menu'; $('ui').style.display = 'none'; renderMenu(); showView('main'); $('menu').classList.remove('hide'); $('xhair').style.display = 'none';
+  CH.setFirstPerson(false); camera.near = 0.1; camera.updateProjectionMatrix();   // в меню герой виден целиком; режим вернётся при входе в игру
 };
 $('ui').style.display = 'none';
 
