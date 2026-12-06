@@ -343,6 +343,7 @@ function musicStop(sec = 2) {
   mus.src = null; mus.wait = rand(40, 80);
 }
 async function musicStart(part) {
+  if (mus.src || mus.loading) return;
   const pool = Object.keys(TRACKS).filter(n => TRACKS[n].when.includes(part) && !mus.recent.includes(n));
   const list = pool.length ? pool : Object.keys(TRACKS).filter(n => TRACKS[n].when.includes(part));
   const name = list[(Math.random() * list.length) | 0];
