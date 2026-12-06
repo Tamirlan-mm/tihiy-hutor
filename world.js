@@ -169,7 +169,8 @@ export const isReserved = (x, z, pad = 0) => RESERVED.some(a => a.r ? Math.hypot
 /* ---------- инстансинг готовой модели (лес у края поляны, папоротники) ---------- */
 export function instanceModel(scene, t, list, opt = {}) {
   // list: [{x,y,z,s,rot}] → по секторам, чтобы камера отсекала невидимые
-  const SECT = opt.sectors || 6, groups = Array.from({ length: SECT }, () => []);
+  // сектор ради отсечения камерой имеет смысл, только если в нём хватает экземпляров: каждый сектор — свой вызов отрисовки
+  const SECT = Math.max(1, Math.min(opt.sectors || 6, Math.round(list.length / 12))), groups = Array.from({ length: SECT }, () => []);
   for (const p of list) groups[Math.floor(((Math.atan2(p.z, p.x) / (Math.PI * 2)) + 1) % 1 * SECT) % SECT].push(p);
   t.obj.updateMatrixWorld(true);
   const off = new THREE.Matrix4().makeTranslation(-t.cx, -t.minY, -t.cz), M = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), S = new THREE.Vector3(), P = new THREE.Vector3();

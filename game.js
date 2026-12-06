@@ -9,6 +9,7 @@ import { createFire } from './fire.js';
 import { buildDecor } from './decor.js';
 import { initInterior } from './interior.js';
 import { initShadowProxies } from './shadows.js';
+import { initQuality, qualityFrame, getQuality } from './quality.js';
 
 /* =================================================================
    Тихий хутор — спокойная 3D-игра про домик и огород.
@@ -69,7 +70,6 @@ function save() {
 /* ---------------- рендер ---------------- */
 const canvas = $('gl');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, isTouch ? 1.5 : 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
@@ -86,6 +86,8 @@ sun.castShadow = true; sun.shadow.mapSize.set(isTouch ? 1024 : 2048, isTouch ? 1
 Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 24, bottom: -24, near: 1, far: 120 });
 sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
 scene.add(sun, sun.target);
+initQuality(renderer, sun);   // pixelRatio, тип/размер теней, адаптация — см. quality.js
+const lowDetail = isTouch || getQuality().density < 1;   // меньше травы и деревьев (телефон или «средняя»/«низкая»)
 const shadowProxies = initShadowProxies(renderer, scene);   // неподвижные тени — склеенными мешами по клеткам (shadows.js)
 scene.fog = new THREE.Fog(0xcfe8f5, 35, 470);   // радиальный (см. world.js): лес и горы уходят в дымку
 
@@ -356,7 +358,7 @@ function buildWorld() {
     make(trees[i % 3], { h: rand(6.5, 8.5), x, z, r: i }); colliders.push({ x, z, r: 0.6 }); avoid.push({ x, z, r: 1.2 });
   });
   let placed = 0, tries = 0;
-  while (placed < (isTouch ? 16 : 24) && tries++ < 3000) {
+  while (placed < (lowDetail ? 16 : 24) && tries++ < 3000) {
     const a = Math.random() * Math.PI * 2, r = rand(16, 29.5), x = Math.cos(a) * r, z = Math.sin(a) * r;
     if (!freeSpot(x, z, 2.6) || Math.abs(Math.hypot(x + 2, z + 3) - 24) < 3.2) continue;   // не на круге камеры меню
     const pine = Math.random() < 0.3 + (r - 16) / 30;
@@ -371,19 +373,19 @@ function buildWorld() {
     else make(Math.random() < 0.5 ? 'Bush_Common' : 'Bush_Common_Flowers', { h: rand(0.9, 1.4), x, z, r: Math.random() * 6 });
   }
   // жизнь на поляне: рощицы, берёзы, кусты, камни, брёвна, пни, стога, фонари, указатель, цветы
-  decor = buildDecor({ scene, T, make, colliders, segs, freeSpot, inter, touch: isTouch, wind: (m, k) => addWind(m, k, true), P: { HOUSE, WELL, SHOP, FIRE, CHOP, PEN, K } });
+  decor = buildDecor({ scene, T, make, colliders, segs, freeSpot, inter, touch: lowDetail, wind: (m, k) => addWind(m, k, true), P: { HOUSE, WELL, SHOP, FIRE, CHOP, PEN, K } });
   // лес вокруг: опушка из настоящих деревьев, дальше — спрайты до самых гор
-  buildForest({ scene, renderer, T, touch: isTouch, wind: (m, k) => addWind(m, k, true), isFree: (x, z, pad) => !isReserved(x, z, pad) && !inAvoid(x, z) });
+  buildForest({ scene, renderer, T, touch: lowDetail, wind: (m, k) => addWind(m, k, true), isFree: (x, z, pad) => !isReserved(x, z, pad) && !inAvoid(x, z) });
   buildClouds(scene);
   // камушки-ступеньки к костру
   for (let i = 0; i < 5; i++) make('RockPath_Round_Small_' + (1 + i % 2), { s: 0.55, x: -1.5 - i * 0.35, z: 2 + i * 0.85, r: i, shadow: false });
   // трава гуще на поляне и не тратится под деревьями за опушкой
-  scatterInstanced('Grass_Common_Short', isTouch ? 380 : 760, 0.32, 0.55, 35);
-  scatterInstanced('Grass_Wispy_Short', isTouch ? 120 : 230, 0.35, 0.6, 35);
-  scatterInstanced('Grass_Common_Tall', isTouch ? 50 : 100, 0.5, 0.85, 34);
+  scatterInstanced('Grass_Common_Short', lowDetail ? 380 : 760, 0.32, 0.55, 35);
+  scatterInstanced('Grass_Wispy_Short', lowDetail ? 120 : 230, 0.35, 0.6, 35);
+  scatterInstanced('Grass_Common_Tall', lowDetail ? 50 : 100, 0.5, 0.85, 34);
   scatterInstanced('Flower_3_Group', 70, 0.35, 0.55, 30);
-  scatterInstanced('Flower_4_Group', isTouch ? 25 : 40, 0.35, 0.6, 30);
-  scatterInstanced('Clover_2', isTouch ? 70 : 110, 0.18, 0.3, 30);
+  scatterInstanced('Flower_4_Group', lowDetail ? 25 : 40, 0.35, 0.6, 30);
+  scatterInstanced('Clover_2', lowDetail ? 70 : 110, 0.18, 0.3, 30);
   scatterInstanced('Mushroom_Common', 18, 0.18, 0.3, 40, true);
   scatterInstanced('Pebble_Round_1', 60, 0.05, 0.1, 30);
   buildFireflies(); buildRain(); buildWater();
@@ -1064,6 +1066,7 @@ const audioState = () => {
     lx: menu ? 1 : P.g.position.x, lz: menu ? -3 : P.g.position.z, yaw: menu ? menuAng : camYaw, animals };
 };
 function frameInner() {
+  qualityFrame();   // карта теней не каждый кадр на слабых уровнях, адаптивное разрешение
   const dt = stepDt ?? Math.min(0.05, clk.getDelta());
   if (mode !== 'play') {
     windU.value += dt;
