@@ -10,10 +10,13 @@
 | LowPoly Medieval Village Pack | https://opengameart.org/content/lowpoly-medieval-village-pack | домик, мельница, хлев, колодец, забор, сено, лавка, костёр (`assets/village.glb`) |
 | LowPoly Survival Pack | https://opengameart.org/content/lowpoly-survival-pack | топор, брёвна (`assets/village.glb`) |
 | Stylized Nature MegaKit | https://opengameart.org/content/stylized-nature-megakit | деревья, ели, кусты, трава, цветы, камни (`assets/nature.glb`) |
+| LowPoly Medieval Village Pack + Stylized Nature MegaKit | см. выше | мельница и колодец (переконвертированы без «проволоки»), папоротник, высокая трава (`assets/world.glb`) |
 | LowPoly Animated Farm Animal Pack | https://opengameart.org/content/lowpoly-animated-farm-animal-pack | корова, овца, свинья, лошадь (`assets/*.fbx`) |
 | Ultimate Animated Character Pack | https://opengameart.org/content/animated-characters-pack | фермерша (Cowboy_Female), фермер (Casual_Male) |
 
 Статичные модели переконвертированы из OBJ в GLB, текстуры уменьшены до 512 px. У персонажей перекрашена кожа.
+
+В OBJ мельницы и колодца есть пара отдельных рёбер (`l`), из-за которых загрузчик делал весь объект линиями; при конвертации `assets/world.glb` они вырезаны. Рельеф, горы, дальний лес (спрайты), облака, пламя, искры и дым костра нарисованы кодом (`world.js`, `fire.js`).
 
 ## Звуки и музыка — OpenGameArt (CC0)
 
