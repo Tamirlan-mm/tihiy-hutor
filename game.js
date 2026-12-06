@@ -1325,25 +1325,30 @@ const IN = initInterior({
   radio: { get on() { return !$('bMusic').classList.contains('off'); }, get playing() { return !$('bMusic').classList.contains('off'); }, toggle() { $('bMusic').click(); }, playNow() {} },
 });
 
+// профиль загрузки: performance.getEntriesByType('mark') / window.__hutorBoot
+const BOOT = {}; const bmark = (n, t0) => { const t = performance.now(); BOOT[n] = Math.round(t0 != null ? t - t0 : t); try { performance.mark('hutor:' + n); } catch (e) {} };
+const timed = (n, p) => p.then(v => { bmark(n); return v; });   // момент готовности (от начала навигации)
+window.__hutorBoot = BOOT;
 async function boot() {
+  bmark('boot');
   initAudio(); paintAudio();
   const l0 = latestSlot();
   const jobs = [
-    loadPack('assets/village.glb'), loadPack('assets/crops.glb'), loadPack('assets/nature.glb'), loadPack('assets/content.glb'),
-    loadPack('assets/world.glb', 1),   // мельница и колодец без «проволоки», папоротник, высокая трава
-    CH.loadAnimLib().then(tick), ensureProto(CH.normLook(l0 && l0.d.look, l0 && l0.d.who).t).then(tick),
-    loadAnim('cow', 'assets/cow.fbx'), loadAnim('sheep', 'assets/sheep.fbx'), loadAnim('pig', 'assets/pig.fbx'), loadAnim('horse', 'assets/horse.fbx'),
-    loadAudio().then(tick),
+    timed('village', loadPack('assets/village.glb')), timed('crops', loadPack('assets/crops.glb')), timed('nature', loadPack('assets/nature.glb')), timed('content', loadPack('assets/content.glb')),
+    timed('world', loadPack('assets/world.glb', 1)),   // мельница и колодец без «проволоки», папоротник, высокая трава
+    timed('animlib', CH.loadAnimLib().then(tick)), timed('proto', ensureProto(CH.normLook(l0 && l0.d.look, l0 && l0.d.who).t).then(tick)),
+    timed('cow', loadAnim('cow', 'assets/cow.fbx')), timed('sheep', loadAnim('sheep', 'assets/sheep.fbx')), timed('pig', loadAnim('pig', 'assets/pig.fbx')), timed('horse', loadAnim('horse', 'assets/horse.fbx')),
+    timed('audio', loadAudio().then(tick)),
   ];
-  await Promise.all(jobs); loaded = TOTAL - 1; tick();
+  await Promise.all(jobs); loaded = TOTAL - 1; tick(); bmark('assets');
   borrowWalk('cow', 'sheep', 'WalkSlow'); borrowWalk('cow', 'pig', 'WalkSlow');
-  buildWorld(); annotateInter(); X.build();
+  let t0 = performance.now(); buildWorld(); bmark('buildWorld', t0); t0 = performance.now(); annotateInter(); X.build(); bmark('contentBuild', t0);
   // в меню на фоне — хутор из последнего сохранения (или новый)
   const l = latestSlot(); if (l) { S = l.d; slot = l.n; }
   S.look = CH.normLook(S.look, S.who); await ensureProto(S.look.t);
   applyState(S);
-  renderer.compile(scene, camera);
-  $('progWrap').style.display = 'none';
+  t0 = performance.now(); renderer.compile(scene, camera); bmark('compile', t0);
+  $('progWrap').style.display = 'none'; bmark('menu');
   ['mContinue', 'mNew', 'mLoad'].forEach(id => $(id).disabled = false);
   renderMenu();
   document.addEventListener('pointerdown', startAudio, { once: true });
