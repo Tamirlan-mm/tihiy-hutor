@@ -20,6 +20,7 @@ const ROOT = { x: POND.x + DD.x * (R_DOCK + 0.95), z: POND.z + DD.z * (R_DOCK + 
 const TIP = { x: ROOT.x - DD.x * DOCK_LEN, z: ROOT.z - DD.z * DOCK_LEN };                 // над водой
 const SPOT = { x: TIP.x + DD.x * 0.5, z: TIP.z + DD.z * 0.5 };                            // где стоим с удочкой
 const FACE = Math.atan2(-DD.x, -DD.z);                                                     // лицом к пруду
+const BUCKET = new THREE.Vector3(SPOT.x + PERP.x * 0.42 + DD.x * 0.6, DECK_Y, SPOT.z + PERP.z * 0.42 + DD.z * 0.6);   // ведёрко для улова
 const waveH = (x, z, t) => 0.012 * (Math.sin(x * 1.4 + t * 1.2) + Math.sin(z * 1.7 - t * 0.9) + 0.5 * Math.sin((x + z) * 2.6 + t * 1.9));
 
 /* ---------- рыба ---------- */
@@ -42,7 +43,7 @@ export const RODS = [null,
 ];
 const rodP = () => RODS[Math.min(3, Math.max(1, G.S.rod || 1))];
 function tod() { const h = (G.S.min / 60) % 24; return h >= 7 && h < 18 ? 0 : (h >= 5 && h < 7) || (h >= 18 && h < 21.5) ? 1 : 2; }
-function pickFish() {
+export function pickFish() {
   const t = tod(), rain = G.S.rain > 0, r = rodP();
   const ws = FISH.map(f => f.w[t] * (rain && f.rain ? f.rain : 1) * (1 + r.rare * f.rar));
   let x = Math.random() * ws.reduce((a, b) => a + b, 0);
@@ -73,6 +74,7 @@ export const holdsPlayer = () => st === 'cast' || st === 'wait' || st === 'bite'
 
 /* ---------- постройка ---------- */
 let water, rod, rodMesh, reelMesh, line, bobber, pads = [], ripples = [], splashP, jumper, flies = [], handBone = null, handOwner = null;
+let lamp = null, antMat = null;   // ночной фонарик на мостках и светящийся поплавок
 export function build() {
   const { scene } = G;
   buildWater(); buildShore(); buildReeds(); buildPads(); buildDock();
@@ -80,7 +82,8 @@ export function build() {
   bobber = new THREE.Group();
   const top = new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#e8412c', roughness: 0.4 }));
   const bot = new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 6, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#f4f1e8', roughness: 0.4 }));
-  const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.09, 5), top.material); ant.position.y = 0.075;
+  antMat = new THREE.MeshStandardMaterial({ color: '#e8412c', emissive: new THREE.Color('#9dff6a'), emissiveIntensity: 0, roughness: 0.4 });
+  const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.09, 5), antMat); ant.position.y = 0.075;
   bobber.add(top, bot, ant); bobber.visible = false; scene.add(bobber);
   // леска
   const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(17 * 3), 3));
@@ -147,10 +150,10 @@ function buildWater() {
         float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, V), 0.0), 5.0);
         vec3 R = reflect(-V, n);
         vec3 sky = mix(uHor, uTop, smoothstep(0.0, 0.5, R.y));
-        float light = clamp(dot(uTop + uHor, vec3(0.3, 0.55, 0.15)) * 1.6, 0.1, 1.0);
+        float light = clamp(0.13 + dot(uSunCol, vec3(0.3, 0.55, 0.15)) * 0.95, 0.13, 1.0);   // как освещено всё вокруг: день, сумерки, ночь, дождь
         float deep = smoothstep(0.15, 0.85, 1.0 - vEdge);
         vec3 body = mix(uShallow, uDeep, deep) * light;
-        vec3 col = mix(body, sky * 0.9, clamp(fres, 0.0, 0.85));
+        vec3 col = mix(body, sky * (0.25 + 0.4 * light), clamp(fres, 0.0, 0.7));
         float spec = pow(max(dot(R, normalize(uSunDir)), 0.0), 500.0);
         col += uSunCol * spec * 1.4;
         float rim = smoothstep(0.84, 1.0, vEdge);
@@ -262,7 +265,21 @@ function buildDock() {
   const wtr = new THREE.Mesh(new THREE.CircleGeometry(0.14, 12), new THREE.MeshStandardMaterial({ color: '#3f6f74', roughness: 0.2 })); wtr.rotation.x = -Math.PI / 2; wtr.position.y = 0.2;
   const hdl = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.006, 4, 16, Math.PI), bm); hdl.position.y = 0.26;
   bucket.add(b, bb, wtr, hdl); bucket.traverse(o => { if (o.isMesh) o.castShadow = true; });
-  bucket.position.set(SPOT.x + PERP.x * 0.42 + DD.x * 0.6, DECK_Y, SPOT.z + PERP.z * 0.42 + DD.z * 0.6); G.scene.add(bucket);
+  // фонарик на крайнем столбике и тёплое пятно света на воде (без лишних источников света — дёшево для телефона)
+  const LP = new THREE.Vector3(TIP.x + PERP.x * (DOCK_W / 2 - 0.03) + DD.x * 0.12, DECK_Y + 0.62, TIP.z + PERP.z * (DOCK_W / 2 - 0.03) + DD.z * 0.12);
+  const frame = new THREE.MeshStandardMaterial({ color: '#2f2a24', roughness: 0.6, metalness: 0.4 });
+  const glass = new THREE.MeshStandardMaterial({ color: '#ffe2a8', emissive: new THREE.Color('#ffb45c'), emissiveIntensity: 0.2, roughness: 0.3 });
+  const lg = new THREE.Group(); lg.position.copy(LP);
+  lg.add(box3(0.13, 0.02, 0.13, frame, 0, 0.1, 0), box3(0.13, 0.02, 0.13, frame, 0, -0.08, 0), box3(0.085, 0.15, 0.085, glass, 0, 0.01, 0));
+  const hook = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.006, 4, 10), frame); hook.position.y = 0.14; lg.add(hook);
+  const c = document.createElement('canvas'); c.width = c.height = 64; const x2 = c.getContext('2d'), gr = x2.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.35, 'rgba(255,255,255,.35)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); x2.fillStyle = gr; x2.fillRect(0, 0, 64, 64);
+  const gt = new THREE.CanvasTexture(c);
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: gt, color: 0xffb45c, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending })); halo.scale.setScalar(1.1); lg.add(halo);
+  const pool = new THREE.Mesh(new THREE.PlaneGeometry(5, 5).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: gt, color: 0xffa24a, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
+  pool.position.set(LP.x, WATER_Y + 0.03, LP.z); pool.renderOrder = 4; G.scene.add(lg, pool);
+  lamp = { glass, halo, pool };
+  bucket.position.copy(BUCKET); G.scene.add(bucket);
   // место для рыбалки и доска с журналом
   G.inter.push({ id: 'fish', x: SPOT.x, z: SPOT.z, r: 0.9, label: fishLabel, ok: () => true, act: () => { if (!repeatKey) startCast(); } });
 }
@@ -327,11 +344,12 @@ function fishMesh(f, tint) {
   const eye = new THREE.MeshStandardMaterial({ color: '#141414', roughness: 0.2 });
   for (const s of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.022, 6, 5), eye); e.position.set(s * 0.06, f.h * 0.1, 0.34); grp.add(e); }
   if (f.whiskers) for (const s of [-1, 1]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.22, 3), fin); w.rotation.set(1.2, 0, s * 0.6); w.position.set(s * 0.07, -0.02, 0.5); grp.add(w); }
-  grp.scale.setScalar(f.len);
+  grp.scale.setScalar(f.len * 1.35);   // чуть крупнее жизни, чтобы улов было видно
   grp.traverse(o => { if (o.isMesh) o.castShadow = true; });
   return grp;
 }
 const clamp01 = v => Math.max(0, Math.min(1, v));
+const box3 = (w, h, d, mat, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); m.castShadow = true; return m; };
 function dragonfly(i) {
   const g = new THREE.Group();
   const body = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.012, 0.13, 5), new THREE.MeshStandardMaterial({ color: i ? '#2f7fb8' : '#3aa07a', roughness: 0.3, metalness: 0.3 })); body.rotation.x = Math.PI / 2;
@@ -415,13 +433,14 @@ function catchFish() {
   splash(bob.x, bob.z, 22, 1); ripple(bob.x, bob.z, 1, 1.2); bobber.visible = false;
   G.sfx('water_2', 0.45); G.sfx('pop_1', 0.6);
   // рыба взлетает из воды к рукам
-  const m = fishMesh(f); G.scene.add(m); const from = bob.clone(), t0 = performance.now();
+  // рыба выпрыгивает из воды, бьёт хвостом в воздухе и плюхается в ведёрко
+  const m = fishMesh(f); G.scene.add(m); const from = bob.clone(), to = BUCKET.clone().add(new THREE.Vector3(0, 0.22, 0)), t0 = performance.now();
   const step = () => {
-    const t = Math.min(1, (performance.now() - t0) / 850), to = grip.clone().add(new THREE.Vector3(0, 0.1, 0));
-    m.position.lerpVectors(from, to, t); m.position.y += Math.sin(t * Math.PI) * 1.1;
-    m.rotation.set(-Math.cos(t * Math.PI) * 0.9, Math.atan2(to.x - from.x, to.z - from.z), Math.sin(performance.now() / 50) * 0.35);
-    if (t > 0.8) m.scale.setScalar(f.len * (1 - (t - 0.8) / 0.2 * 0.9));
-    if (t < 1) requestAnimationFrame(step); else G.scene.remove(m);
+    const t = Math.min(1, (performance.now() - t0) / 1300), e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+    m.position.lerpVectors(from, to, e); m.position.y += Math.sin(t * Math.PI) * 1.9;
+    m.rotation.set(-Math.cos(t * Math.PI) * 1.1, Math.atan2(to.x - from.x, to.z - from.z), Math.sin(performance.now() / 45) * 0.45 * (1 - t));
+    if (t > 0.85) m.scale.setScalar(f.len * 1.35 * (1 - (t - 0.85) / 0.15 * 0.9));
+    if (t < 1) requestAnimationFrame(step); else { G.scene.remove(m); G.sfx('pop_2', 0.4); }
   };
   step();
   G.popAt(SPOT.x, 2.1, SPOT.z, `+1 ${f.name.toLowerCase()}`);
@@ -471,7 +490,7 @@ export function update(dt) {
   if (st === 'cast' || st === 'wait' || st === 'bite' || st === 'reel') {
     // стоим на краю мостков, камера мягко за спиной
     P.g.position.x += (SPOT.x - P.g.position.x) * Math.min(1, dt * 6); P.g.position.z += (SPOT.z - P.g.position.z) * Math.min(1, dt * 6);
-    if (camAssist > 0) { camAssist -= dt; const want = Math.atan2(DD.x, DD.z) + 0.25, d = Math.atan2(Math.sin(want - G.camYaw), Math.cos(want - G.camYaw)); G.camYaw += d * Math.min(1, dt * 3); }
+    if (camAssist > 0) { camAssist -= dt; const want = Math.atan2(DD.x, DD.z) + 0.6, d = Math.atan2(Math.sin(want - G.camYaw), Math.cos(want - G.camYaw)); G.camYaw += d * Math.min(1, dt * 3); }
   }
   const R = rodP(), wy = WATER_Y + waveH(bob.x, bob.z, t);
   let pitchWant = 0.6, yawOff = 0.12, sag = 0.3;
@@ -500,7 +519,7 @@ export function update(dt) {
       break;
     }
     case 'reel': reel(dt, R, wy); pitchWant = 0.95 - (pulling ? 0.3 + Math.sin(stT * 14) * 0.05 : 0); yawOff = 0.12 + (pulling ? Math.sin(stT * 3) * 0.15 : 0); sag = 0.02; break;
-    case 'catch': pitchWant = 1.2; sag = 0.4; if (stT > 1.3) { endFishing('ready'); } break;
+    case 'catch': pitchWant = 1.2; sag = 0.4; if (stT > 1.6) { endFishing('ready'); } break;
     case 'ready': pitchWant = 0.75; sag = 0; break;
   }
   rodPitch += (pitchWant - rodPitch) * Math.min(1, dt * (st === 'cast' ? 14 : 6));
@@ -557,6 +576,8 @@ function placeRod(yawOff) {
 /* ---------- жизнь пруда: волны под кувшинками, круги, рыбки, стрекозы ---------- */
 let rainT = 0;
 function ambient(dt, t) {
+  const night = 1 - (G.dayF ?? 1);
+  if (lamp) { const k = Math.max(0, (night - 0.25) / 0.75), fl = 1 + Math.sin(t * 7.3) * 0.04 + Math.sin(t * 13.1) * 0.03; lamp.glass.emissiveIntensity = 0.2 + k * 2.2 * fl; lamp.halo.material.opacity = k * 0.8 * fl; lamp.pool.material.opacity = k * 0.42 * fl; antMat.emissiveIntensity = k * 2.5; }
   for (const p of pads) { p.m.position.y = WATER_Y + 0.008 + waveH(p.x, p.z, t); p.m.rotation.y += Math.sin(t * 0.3 + p.p) * dt * 0.03; }
   for (const r of ripples) {
     if (r.t >= r.life) { r.m.visible = false; continue; }
