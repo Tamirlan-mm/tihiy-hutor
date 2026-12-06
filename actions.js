@@ -206,7 +206,7 @@ function idleLook(dt, r, PL) {
 
 /* ---------- инициализация ---------- */
 export function initActions(ctx) {
-  G = ctx; window.__AC = { TUNE, FX, layer };
+  G = ctx; window.__AC = { TUNE, FX, layer, rotBoneW, bone };
   FX.init(ctx.scene);
   CH.setActionLayer(layer);
   ctx.scene.add(world);
@@ -439,18 +439,35 @@ function animalTop(an, p) {
   const hit = _ray.intersectObjects(meshes, false)[0];
   return hit ? hit.point.y : null;
 }
-const bone = (an, n) => (an._b || (an._b = {}))[n] !== undefined ? an._b[n] : (an._b[n] = an.a.obj.getObjectByName(n) || null);
+// кость животного. Если текущие клипы её не двигают — перед нашими поворотами возвращаем к позе покоя (иначе повороты копятся)
+const _tracked = new WeakMap();
+const tracked = clip => { let s = _tracked.get(clip); if (!s) _tracked.set(clip, s = new Set(clip.tracks.filter(t => /quaternion$/.test(t.name)).map(t => t.name.split('.')[0]))); return s; };
+function bone(an, n) {
+  const c = an._b || (an._b = {});
+  let b = c[n];
+  if (b === undefined) { b = c[n] = an.a.obj.getObjectByName(n) || null; if (b) b.userData.q0 = b.quaternion.clone(); }
+  if (!b) return null;
+  let anim = false;
+  for (const k in an.a.acts) { const a = an.a.acts[k]; if (a.isRunning() && a.getEffectiveWeight() > 0.001 && tracked(a.getClip()).has(n)) { anim = true; break; } }
+  if (!anim) b.quaternion.copy(b.userData.q0);
+  return b;
+}
+// поворот кости в мировой системе через матрицы (у FBX-скелетов бывает зеркальный масштаб — кватернионы тут врут)
+const _M1 = new THREE.Matrix4(), _M2 = new THREE.Matrix4(), _M3 = new THREE.Matrix4(), _pp = V(), _ss = V();
 function rotBoneW(b, axis, ang) {
   if (!b || !ang) return;
-  b.parent.getWorldQuaternion(_q2); b.getWorldQuaternion(_q3);
-  _q3.premultiply(_q.setFromAxisAngle(axis, ang));
-  b.quaternion.copy(_q2.invert().multiply(_q3)); b.updateMatrixWorld(true);
+  _M1.copy(b.parent.matrixWorld).invert(); _M2.makeRotationAxis(axis, ang);
+  _M3.multiplyMatrices(_M2, b.matrixWorld); _M3.premultiply(_M1);
+  _M3.decompose(_pp, b.quaternion, _ss); b.updateMatrixWorld(true);
 }
-export const TUNE = { graze: { cow: 1.5, sheep: 1.5, pig: 0.8, horse: 1.6 }, parts: [0.3, 0.5, 0.2] };
+export const TUNE = { graze: { cow: 1.3, sheep: 1.3, pig: 0.9, horse: 1.45 }, parts: [0.35, 0.45, 0.2] };
 const ANIM_LOOK = { cow: 1, sheep: 1, pig: 0.8, horse: 1 };
 export function animalPost(an, dt, walking) {
+  if (TUNE.off) return;
   const x = an._x || (an._x = { tail: Math.random() * 6, flick: rand(2, 6), flickA: 0, graze: 0, grazeW: 0, grazeT: rand(4, 14), look: 0, lookYaw: 0, pet: 0, eat: 0, chew: 0, ear: 0 });
-  const g = an.a.g, P = G && G.P && G.P.g; g.updateMatrixWorld(true);
+  const g = an.a.g, P = G && G.P && G.P.g;
+  const neck = bone(an, 'Neck'), head = bone(an, 'Head'), shoulders = bone(an, 'Shoulders'), tails = [1, 2, 3, 4].map(i => bone(an, 'Tail' + i));
+  g.updateMatrixWorld(true);
   const ry = g.rotation.y, F = V(Math.sin(ry), 0, Math.cos(ry)), pitchAx = V().crossVectors(_up, F).normalize();
   // --- что делаем ---
   x.pet = Math.max(0, x.pet - dt); x.eat = Math.max(0, x.eat - dt);
@@ -462,12 +479,11 @@ export function animalPost(an, dt, walking) {
   x.look += (wantLook - x.look) * Math.min(1, dt * 3);
   x.grazeW += (wantGraze - x.grazeW) * Math.min(1, dt * (wantGraze ? 1.6 : 2.4));
   // --- голова: опустить к траве / повернуть к игроку ---
-  const neck = bone(an, 'Neck'), head = bone(an, 'Head');
   if (x.grazeW > 0.01) {
     const down = (TUNE.graze[an.rec.k] ?? 0.9) * EASE.sio(x.grazeW);
     x.chew += dt * 7;
     const [k0, k1, k2] = TUNE.parts;
-    rotBoneW(bone(an, 'Shoulders'), pitchAx, down * k0);
+    rotBoneW(shoulders, pitchAx, down * k0);
     rotBoneW(neck, pitchAx, down * k1);
     rotBoneW(head, pitchAx, down * k2 + Math.sin(x.chew) * 0.06 * x.grazeW);
   }
@@ -488,7 +504,7 @@ export function animalPost(an, dt, walking) {
   const wag = x.pet > 0 ? Math.min(1, x.pet * 2) : 0;
   x.tail += dt * (5 + wag * 9);
   const amp = 0.08 + x.flickA * 0.45 + wag * 0.5;
-  for (let i = 1; i <= 4; i++) rotBoneW(bone(an, 'Tail' + i), _up, Math.sin(x.tail - i * 0.7) * amp * 0.35);
+  for (let i = 0; i < 4; i++) rotBoneW(tails[i], _up, Math.sin(x.tail - i * 0.7) * amp * 0.35);
   // еда: сено под мордой тает
   if (x.hay) {
     const h = x.hay; h.userData.t += dt;
