@@ -215,7 +215,7 @@ export function initActions(ctx) {
   FX.init(ctx.scene);
   CH.setActionLayer(layer);
   ctx.scene.add(world);
-  setupChop();
+  setupChop(); setupWell();
   FX.setPixelScale(ctx.renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(ctx.camera.fov / 2))));
 }
 export function resize(h) { if (G) FX.setPixelScale(h / (2 * Math.tan(THREE.MathUtils.degToRad(G.camera.fov / 2)))); }
@@ -275,6 +275,7 @@ function axeFromEdge(r, E, phi, yaw = 0) {
   setAxe(AXE, E, hd, ed, 0);
 }
 
+CAN.chop = () => !!AXE;
 SCRIPTS.chop = (act, opts, r) => {
   if (!AXE) return null;
   const D = act.D, c = V(CHOP.x, 0.5, CHOP.z);
@@ -526,6 +527,7 @@ export function animalPost(an, dt, walking) {
 }
 
 /* ---------- погладить ---------- */
+CAN.pet = o => !!(o.target && o.target.animal);
 SCRIPTS.pet = (act, opts, r) => {
   const an = opts.target && opts.target.animal; if (!an) return null;
   const D = act.D, k = an.rec.k;
@@ -582,6 +584,7 @@ SCRIPTS.pet = (act, opts, r) => {
 };
 
 /* ---------- покормить: охапка сена в руках → положить у морды → животное ест ---------- */
+CAN.feed = o => !!(o.target && o.target.animal);
 SCRIPTS.feed = (act, opts, r) => {
   const an = opts.target && opts.target.animal; if (!an) return null;
   const D = act.D;
@@ -854,3 +857,292 @@ SCRIPTS.harvest = (act, opts, r) => {
     stop() { clearMixes(); produceHeld = false; if (s.item) s.item.removeFromParent(); if (holder) { holder.scale.setScalar(1); holder.position.y = 0.15; holder.quaternion.identity(); } },
   };
 };
+
+/* =================================================================
+   ДОЙКА, СТРИЖКА, ТРЮФЕЛЬ
+   ================================================================= */
+CAN.milk = o => !!(o.target && o.target.animal);
+SCRIPTS.milk = (act, opts, r) => {
+  const an = opts.target.animal, D = act.D, k = an.rec.k;
+  const bk = PR.bucket(); world.add(bk); bk.scale.setScalar(0.001);
+  // ведро — под вымя (задняя половина брюха), на нашей стороне чуть ближе
+  const udder = animalPt(an, 0, -0.32); udder.y = 0;
+  const toMe = V().copy(r.o).sub(udder).setY(0).normalize();
+  const bp = V().copy(udder).addScaledVector(toMe, 0.12);
+  const uy = G.ANIMALS[k].h * 0.36;           // высота сосков
+  const teat = V(udder.x, uy, udder.z).addScaledVector(toMe, 0.06);
+  const T = { put: 0.55, sq0: 0.85, sq1: 3.05, up: D - 0.55, end: D - 0.15 };
+  const K = {
+    w: [[0, 0], [0.25, 1, 'out'], [T.up, 1], [T.end, 0, 'io']],
+    crouch: [[0, 0], [0.4, 1, 'out'], [T.up, 1], [T.end, 0, 'io']],
+    lean: [[0, 0], [0.4, 0.35, 'out'], [T.put, 0.5], [T.sq0, 0.4], [T.up, 0.4], [T.end, 0]],
+  };
+  const s = { fill: 0, n: 0, last: -1 };
+  if (an._x) an._x.pet = D * 0.6;
+  return {
+    update(dt, r, t) {
+      const w = key(K.w, t);
+      mixClip('crouch_idle', key(K.crouch, t));
+      r.spine(key(K.lean, t), 0, 0, w);
+      // ведро: из рук на землю под вымя, потом «в сумку»
+      const side = r.dirW(1, 0, 0);
+      if (t < T.put) {
+        const kk = EASE.sio(clamp((t - 0.1) / (T.put - 0.1), 0, 1));
+        bk.position.lerpVectors(r.W(0.05, 0.55, 0.3), bp, kk); bk.position.y += Math.sin(kk * Math.PI) * 0.08;
+        const sc = popScale(t, 0.05); bk.scale.set(sc, sc * (1 + 0.15 * Math.sin(clamp((t - 0.05) / 0.18, 0, 1) * Math.PI)), sc);
+        if (kk >= 1 && !s.thud) { s.thud = true; FX.dust(bp, 3, '#cbb894', 0.1); }
+      } else { bk.position.copy(bp); bk.scale.setScalar(t > T.up ? Math.max(0.001, 1 - EASE.in(clamp((t - T.up - 0.15) / 0.25, 0, 1))) : 1); }
+      bk.rotation.y = r.yaw;
+      // доим: попеременно правой и левой, на каждое сжатие — струйка молока в ведро
+      const ph = (t - T.sq0) / 0.36, i = Math.floor(ph), u = ph - i;
+      const squeezing = t >= T.sq0 && t < T.sq1;
+      for (const [sd, sg] of [['R', 1], ['L', -1]]) {
+        let p;
+        if (t < T.put) p = V().copy(bk.position).addScaledVector(side, sg * 0.14).add(V(0, 0.2, 0));      // руки на ведре
+        else {
+          const base = V().copy(teat).addScaledVector(side, sg * 0.06);
+          const mine = squeezing && (i % 2 === (sd === 'R' ? 0 : 1));
+          const pull = mine ? Math.sin(u * Math.PI) : 0;
+          p = base.add(V(0, -0.03 - pull * 0.07, 0));
+          if (t > T.up) p.lerp(r.W(sg * 0.2, 0.55, 0.15), EASE.sio(clamp((t - T.up) / 0.3, 0, 1)));
+        }
+        r.ik(sd, p.addScaledVector(toMe, 0.05), r.W(sg * 0.6, 0.3, -0.2), w);
+        r.hand(sd, V(0, -1, 0).addScaledVector(toMe, -0.4), side, w * 0.7);
+      }
+      if (squeezing && i !== s.last && u > 0.35) {
+        s.last = i; const sd = i % 2 === 0 ? 1 : -1;
+        const from = V().copy(teat).addScaledVector(side, sd * 0.06).add(V(0, -0.12, 0));
+        for (let j = 0; j < 7; j++) FX.drop(from.clone().add(V(rand(-0.01, 0.01), -j * 0.02, rand(-0.01, 0.01))), V(rand(-0.05, 0.05), -1.2 - j * 0.15, rand(-0.05, 0.05)).addScaledVector(V().copy(bp).sub(from).setY(0), 1.2), '#fbf8ef', rand(0.016, 0.024), bp.y + 0.03 + s.fill * 0.18, { life: 0.6 });
+        s.fill = Math.min(0.85, s.fill + 0.85 / 6);
+        G.sfx && G.sfx('water_2', 0.12);
+      }
+      bk.userData.setFill(Math.max(0, s.fill - 0.05));
+      r.look(teat, w);
+    },
+    stop() { clearMixes(); bk.removeFromParent(); },
+  };
+};
+
+CAN.collect = o => !!(o.target && o.target.animal);
+SCRIPTS.collect = (act, opts, r) => {
+  const an = opts.target.animal, D = act.D, k = an.rec.k, sheep = k === 'sheep';
+  const tool = sheep ? PR.shears() : null; if (tool) { world.add(tool); tool.scale.setScalar(0.001); }
+  const g = an.a.g;
+  // стрижём бок: три точки вдоль бока на нашей стороне; свинья — трюфель из земли у пятачка
+  const ry = g.rotation.y, lxP = (r.o.x - g.position.x) * Math.cos(ry) - (r.o.z - g.position.z) * Math.sin(ry);
+  const sx = Math.sign(lxP || 1);
+  const pts = sheep ? [0.35, 0.05, -0.25].map(fz => { const p = animalPt(an, sx * 0.85, fz); p.y = G.ANIMALS[k].h * 0.55; return p; }) : [animalPt(an, sx * 0.4, 1.15)];
+  if (!sheep) pts[0].y = 0.06;
+  const T = { reach: 0.45, end: D - 0.15, hit: D * (ACT_HIT.collect || 0.6) };
+  const K = {
+    w: [[0, 0], [0.25, 1, 'out'], [D - 0.45, 1], [T.end, 0, 'io']],
+    crouch: [[0, 0], [0.4, sheep ? 0.45 : 1, 'out'], [D - 0.45, sheep ? 0.45 : 1], [T.end, 0, 'io']],
+    lean: [[0, 0], [0.4, sheep ? 0.25 : 0.5, 'out'], [D - 0.45, sheep ? 0.25 : 0.45], [T.end, 0]],
+  };
+  const s = { snips: 0, item: null, dug: false };
+  if (an._x) an._x.pet = D * 0.5;
+  return {
+    update(dt, r, t) {
+      const w = key(K.w, t);
+      mixClip('crouch_idle', key(K.crouch, t));
+      r.spine(key(K.lean, t), 0, 0, w);
+      const side = r.dirW(1, 0, 0);
+      if (sheep) {
+        // ножницы: три прохода, на каждом — щёлк-щёлк и клочья шерсти
+        const sc = t < D - 0.45 ? popScale(t, 0.05) : Math.max(0.001, 1 - EASE.in(clamp((t - D + 0.45) / 0.25, 0, 1)));
+        tool.scale.setScalar(sc);
+        const seg = clamp((t - T.reach) / ((D - 0.6 - T.reach) / 3), 0, 2.999), i = Math.floor(seg), u = seg - i;
+        const p = V().lerpVectors(pts[Math.min(i, 2)], pts[Math.min(i + 1, 2)], i < 2 ? EASE.sio(u) * 0.5 : 0);
+        const reachK = EASE.sio(clamp(t / T.reach, 0, 1));
+        const hp = V().lerpVectors(r.W(0.22, 0.6, 0.2), p, reachK);
+        const open = 0.5 + 0.5 * Math.sin(t * 22);
+        tool.userData.setOpen(open);
+        tool.position.copy(hp); tool.quaternion.setFromUnitVectors(V(0, 1, 0), V().copy(p).sub(r.W(0, 0.9, 0)).normalize());
+        if (t > T.reach && Math.floor(t * 22 / Math.PI) !== s.snips) { s.snips = Math.floor(t * 22 / Math.PI); if (s.snips % 2 === 0) FX.wool(V().copy(p).add(V(0, 0.02, 0)), 1); }
+        r.ik('R', hp.clone().add(V(0, 0.03, 0)).addScaledVector(V().copy(r.o).sub(p).setY(0).normalize(), 0.05), r.W(0.6, 0.35, -0.2), w);
+        r.hand('R', V().copy(p).sub(hp).add(V(0, -0.2, 0)), side, w * 0.6);
+        // левая придерживает шерсть рядом
+        const lp = V().copy(p).addScaledVector(V().copy(pts[2]).sub(pts[0]).normalize(), -0.12).add(V(0, 0.08, 0));
+        r.ik('L', V().lerpVectors(r.W(-0.2, 0.55, 0.15), lp, reachK), r.W(-0.6, 0.35, -0.2), w);
+        r.look(p, w);
+      } else {
+        // пятачок нашёл: копнуть ладонью и достать трюфель
+        const p = pts[0], reachK = EASE.sio(clamp(t / T.reach, 0, 1));
+        const dig = t > T.reach && t < T.hit ? Math.abs(Math.sin((t - T.reach) * 9)) : 0;
+        if (t > T.reach && Math.random() < dt * 8 && t < T.hit) FX.soil(V().copy(p).add(V(0, 0.02, 0)), 2, 0.6);
+        if (!s.item && t >= T.hit) {
+          const m = new THREE.Mesh(new THREE.IcosahedronGeometry(0.05, 0), PR.M('#4a3426')); m.castShadow = true; world.add(m); s.item = m; FX.sparkle(p, 6);
+        }
+        let hp = V().lerpVectors(r.W(0.2, 0.55, 0.2), V().copy(p).add(V(0, 0.06 + dig * 0.05, 0)), reachK);
+        if (s.item) { const kk = EASE.out(clamp((t - T.hit) / 0.35, 0, 1)); hp = V().lerpVectors(V().copy(p).add(V(0, 0.06, 0)), r.W(0.3, 1.2, 0.2), kk); s.item.position.copy(hp).add(V(0, 0.05, 0)); s.item.rotation.y += dt * 4;
+          if (t > T.hit + 0.5 && !s.gone) { s.gone = true; const it = s.item, from = it.position.clone(), q = { t: 0 }; after(d => { q.t += d; const k2 = clamp(q.t / 0.3, 0, 1); it.position.lerpVectors(from, r.W(0.25, 0.75, -0.1), EASE.in(k2)); it.scale.setScalar(1 - k2 * 0.95); if (k2 >= 1) { it.removeFromParent(); return false; } }); } }
+        r.ik('R', hp, r.W(0.6, 0.35, -0.2), w); r.hand('R', V(0, -1, 0), side, w * 0.6);
+        r.look(p, w);
+      }
+    },
+    stop() { clearMixes(); if (tool) tool.removeFromParent(); if (s.item && !s.gone) s.item.removeFromParent(); },
+  };
+};
+const ACT_HIT = { collect: 0.62 };
+
+/* =================================================================
+   КОЛОДЕЦ: крутить ворот — ведро поднимается — перелить в лейку
+   ================================================================= */
+let WELLX = null;
+function setupWell() {
+  const W0 = G.WELL; if (!W0) return;
+  let wl = null; G.scene.traverse(o => { const c = o.children && o.children[0]; if (!wl && o.isGroup && c && /^Well/.test(c.name) && Math.hypot(o.position.x - W0.x, o.position.z - W0.z) < 1) wl = o; });
+  if (!wl) return;
+  wl.updateMatrixWorld(true);
+  const a = -wl.rotation.y;           // локальная система колодца: ось ворота — локальная z
+  const toLoc = v => { const dx = v.x - W0.x, dz = v.z - W0.z; return { x: dx * Math.cos(a) + dz * Math.sin(a), z: -dx * Math.sin(a) + dz * Math.cos(a) }; };
+  const toW = (lx, y, lz) => V(W0.x + lx * Math.cos(-a) + lz * Math.sin(-a), y, W0.z - lx * Math.sin(-a) + lz * Math.cos(-a));
+  // неподвижную ручку ворота из модели прячем (стягиваем её вершины в точку) — вместо неё своя, вращающаяся
+  const v = V(), inv = new THREE.Matrix4();
+  let hubY = 1.2, hubZ = 1.07, found = 0;
+  wl.traverse(o => {
+    if (!o.isMesh) return;
+    const p = o.geometry.attributes.position; inv.copy(o.matrixWorld).invert(); let changed = false;
+    for (let i = 0; i < p.count; i++) {
+      v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld); const l = toLoc(v);
+      if (l.z > 1.03 && Math.abs(l.x) < 0.3 && v.y > 0.9 && v.y < 1.4) { found++; const c = toW(0, 1.2, 1.05).applyMatrix4(inv); p.setXYZ(i, c.x, c.y, c.z); changed = true; }
+    }
+    if (changed) { p.needsUpdate = true; o.geometry.computeBoundingSphere(); }
+  });
+  const crank = new THREE.Group(); crank.name = 'prop_crank';
+  const wood = PR.M('#6e4b2e'), grip = PR.M('#8a6440');
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.26, 0.06), wood); arm.position.set(0, -0.12, 0); arm.castShadow = true; crank.add(arm);
+  const hg = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.32, 7), grip); hg.rotation.x = Math.PI / 2; hg.position.set(0, -0.24, 0.16); hg.castShadow = true; crank.add(hg);
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.08, 8), wood); hub.rotation.x = Math.PI / 2; crank.add(hub);
+  const piv = new THREE.Group(); piv.position.copy(toW(0, hubY, hubZ)); piv.rotation.y = -a; piv.add(crank); world.add(piv);
+  // ведро на верёвке внутри сруба
+  const bucket = PR.wellBucket(); bucket.visible = false; world.add(bucket);
+  const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 1, 4), PR.M('#b39a6a')); rope.visible = false; world.add(rope);
+  WELLX = { piv, crank, bucket, rope, toW, center: V(W0.x, 0, W0.z), found, axleY: 1.72 };
+  const it = G.inter.find(i => i.id === 'well');
+  if (it) it.spot = () => { const p = toW(0.0, 0, 1.75), h = toW(0, 0, 1.05); return { x: p.x, z: p.z, fx: h.x, fz: h.z }; };
+}
+CAN.fill = () => !!WELLX;
+SCRIPTS.fill = (act, opts, r) => {
+  const X = WELLX; if (!X) return null;
+  const D = act.D, turns = 2.25;
+  const can = PR.can(); world.add(can); can.visible = false;
+  const T = { reach: 0.35, crank1: 1.95, hop: 2.15, pour0: 2.45, pour1: 3.05, end: D - 0.15 };
+  const K = {
+    w: [[0, 0], [0.25, 1, 'out'], [T.end - 0.3, 1], [T.end, 0, 'io']],
+    turn: [[T.reach, 0], [T.crank1, turns, 'sio']],
+    lean: [[0, 0], [T.reach, 0.15], [T.crank1, 0.15], [T.hop + 0.1, 0.05], [T.pour0, 0.2], [T.pour1, 0.25], [T.end, 0]],
+  };
+  const s = { landed: false, emit: 0 };
+  const bucketTop = V().copy(X.center).setY(0.95);
+  return {
+    update(dt, r, t) {
+      const w = key(K.w, t);
+      const turn = key(K.turn, t), ang = turn * Math.PI * 2;
+      X.crank.rotation.z = ang;
+      X.piv.updateMatrixWorld(true);
+      const gripW = X.crank.localToWorld(V(0, -0.24, 0.1));
+      const gripOut = X.crank.localToWorld(V(0, -0.24, 0.24));
+      // корпус покачивается в такт: на себя — от себя
+      const sway = t > T.reach && t < T.crank1 ? Math.sin(ang) : 0;
+      r.spine(key(K.lean, t) + sway * 0.1, sway * 0.08, 0, w);
+      // ведро: из глубины к краю сруба, по пути капает
+      const rise = clamp(turn / turns, 0, 1);
+      if (t > T.reach) { X.bucket.visible = true; X.rope.visible = true; }
+      if (t < T.hop) {
+        X.bucket.position.copy(X.center).setY(lerp(-0.6, 0.78, EASE.sio(rise)));
+        X.bucket.rotation.z = Math.sin(t * 5) * 0.06 * rise;
+        if (rise > 0.3 && Math.random() < dt * 10) FX.drop(X.bucket.position.clone().add(V(rand(-0.08, 0.08), 0.02, rand(-0.08, 0.08))), V(0, -0.2, 0), '#8fd0ff', 0.018, -0.5, { life: 0.6 });
+      }
+      const ropeTop = V().copy(X.center).setY(X.axleY), ropeBot = X.bucket.position.clone().add(V(0, 0.2, 0));
+      X.rope.position.lerpVectors(ropeTop, ropeBot, 0.5); X.rope.scale.y = Math.max(0.01, ropeTop.distanceTo(ropeBot));
+      // руки на ручке ворота, потом — ведро в руки и перелить в лейку
+      const side = r.dirW(1, 0, 0);
+      if (t < T.hop) {
+        const reachK = EASE.sio(clamp(t / T.reach, 0, 1));
+        r.ik('R', V().lerpVectors(r.W(0.25, 0.6, 0.2), gripOut, reachK), r.W(0.6, 0.3, -0.2), w);
+        r.ik('L', V().lerpVectors(r.W(-0.25, 0.6, 0.2), gripW, reachK), r.W(-0.6, 0.3, -0.2), w);
+        const ax = V(0, 0, 1).transformDirection(X.crank.matrixWorld);
+        r.hand('R', V(0, -1, 0), ax, w * reachK * 0.7); r.hand('L', V(0, -1, 0), ax, w * reachK * 0.7);
+        r.look(X.bucket.position, w * 0.8);
+      } else {
+        // ведро «перепрыгивает» к нам в руки, лейка стоит у ног
+        const holdP = r.W(0, 0.78, 0.38);
+        const hk = EASE.sio(clamp((t - T.hop) / (T.pour0 - T.hop), 0, 1));
+        if (!s.from) { s.from = X.bucket.position.clone(); X.rope.visible = false; }
+        X.bucket.position.lerpVectors(s.from, holdP, hk); X.bucket.position.y += Math.sin(hk * Math.PI) * 0.4;
+        X.bucket.rotation.set(0, r.yaw, 0);
+        const canP = r.W(0.05, 0, 0.62);
+        can.visible = t >= T.hop + 0.1; can.position.copy(canP).add(V(0, 0.2, 0)); can.rotation.set(0, r.yaw + Math.PI / 2, 0);
+        const cs = popScale(t, T.hop + 0.1); can.scale.setScalar(t > T.end - 0.3 ? Math.max(0.001, 1 - EASE.in(clamp((t - T.end + 0.3) / 0.25, 0, 1))) : cs);
+        // наклон ведра над лейкой
+        const pk = clamp((t - T.pour0) / 0.25, 0, 1) * (1 - clamp((t - T.pour1) / 0.2, 0, 1));
+        X.bucket.quaternion.setFromAxisAngle(_up, r.yaw).multiply(_q.setFromAxisAngle(V(1, 0, 0), EASE.sio(pk) * 1.1));
+        X.bucket.updateMatrixWorld(true);
+        if (pk > 0.6) {
+          const lip = X.bucket.localToWorld(V(0, 0.18, 0.11));
+          s.emit += dt * 110; while (s.emit > 1) { s.emit--; FX.drop(lip.clone().add(V(rand(-0.02, 0.02), 0, rand(-0.02, 0.02))), r.dirW(0, -0.5, 0.5).multiplyScalar(rand(0.5, 0.8)), '#8fd0ff', rand(0.02, 0.03), 0.24, { life: 0.6 }); }
+          if (Math.random() < dt * 14) FX.splash(V().copy(canP).add(V(0, 0.24, 0)), 2);
+        }
+        if (t > T.pour1 + 0.15 && !s.gone) { s.gone = true; FX.sparkle(X.bucket.position, 4, '#bfe6ff'); }
+        const bs = s.gone ? Math.max(0.001, 1 - EASE.in(clamp((t - T.pour1 - 0.15) / 0.25, 0, 1))) : 1; X.bucket.scale.setScalar(bs);
+        const bl = X.bucket.localToWorld(V(-0.12, 0.12, 0)), br = X.bucket.localToWorld(V(0.12, 0.12, 0));
+        const wb = w * (s.gone ? bs : 1);
+        r.ik('L', bl, r.W(-0.6, 0.3, -0.2), wb); r.ik('R', br, r.W(0.6, 0.3, -0.2), wb);
+        r.look(canP, w);
+      }
+    },
+    stop() { can.removeFromParent(); X.bucket.visible = false; X.rope.visible = false; X.bucket.scale.setScalar(1); X.bucket.quaternion.identity(); X.crank.rotation.z = 0; },
+  };
+};
+
+/* =================================================================
+   ПЕЧЬ: помешать половником, пар из котелка
+   ================================================================= */
+CAN.cook = o => !!workSpot(o);
+SCRIPTS.cook = (act, opts, r) => {
+  const ws = workSpot(opts); if (!ws) return null;
+  const D = act.D, ld = PR.ladle(); world.add(ld); ld.scale.setScalar(0.001);
+  let pot = r.toL(V(ws.x, 0, ws.z)); const pd = Math.hypot(pot.x, pot.z), m = Math.min(pd, 0.52) / (pd || 1);
+  pot = r.W(pot.x * m, 0.82, pot.z * m);
+  const K = { w: [[0, 0], [0.25, 1, 'out'], [D - 0.45, 1], [D - 0.15, 0, 'io']], lean: [[0, 0], [0.4, 0.22], [D - 0.45, 0.22], [D - 0.15, 0]] };
+  return {
+    update(dt, r, t) {
+      const w = key(K.w, t);
+      r.spine(key(K.lean, t), 0, 0, w);
+      const sc = t < D - 0.45 ? popScale(t, 0.05) : Math.max(0.001, 1 - EASE.in(clamp((t - D + 0.45) / 0.25, 0, 1)));
+      ld.scale.setScalar(sc);
+      // по кругу в котелке, в конце — постучать о край
+      const a = (t - 0.3) * 6.5, stir = clamp((t - 0.3) / 0.3, 0, 1) * (1 - clamp((t - D + 0.6) / 0.3, 0, 1));
+      const tipP = V().copy(pot).add(V(Math.cos(a) * 0.08 * stir, -0.02, Math.sin(a) * 0.08 * stir));
+      const handP = V().copy(tipP).add(r.dirW(0.12, 0.3, -0.18));
+      const dir = V().copy(tipP).sub(handP).normalize();
+      ld.position.copy(handP).addScaledVector(dir, -0.08); ld.quaternion.setFromUnitVectors(V(0, 1, 0), dir);
+      r.ik('R', handP, r.W(0.6, 0.35, -0.2), w * clamp(t / 0.25, 0, 1));
+      r.hand('R', dir, r.dirW(0, 0, 1), w * 0.7);
+      // левая — на краю котелка
+      r.ik('L', V().copy(pot).add(r.dirW(-0.18, 0.04, -0.05)), r.W(-0.6, 0.35, -0.2), w * 0.8);
+      if (Math.random() < dt * 9) FX.steam(V().copy(pot).add(V(0, 0.05, 0)), 1);
+      if (Math.random() < dt * 4) FX.puff(V().copy(pot).add(V(rand(-0.06, 0.06), 0.01, rand(-0.06, 0.06))), V(0, 0.15, 0), 0.03, '#fff8e8', { life: 0.3, alpha: 0.8, grow: 1.6 });
+      r.look(pot, w);
+    },
+    stop() { ld.removeFromParent(); },
+  };
+};
+
+/* =================================================================
+   РЫБАЛКА: удочку держим двумя руками (удочка и леска — pond.js)
+   ================================================================= */
+let ROD = null;
+function findRod() { if (ROD && ROD.parent) return ROD; ROD = null; G.scene.traverse(o => { if (!ROD && o.isGroup && o.userData && o.userData.L && o.children.length) ROD = o; }); return ROD; }
+const fishScript = (act, opts, r) => ({
+  update(dt, r, t) {
+    const rod = findRod(); if (!rod || !rod.visible) return;
+    const w = clamp(t / 0.3, 0, 1);
+    const d = V(0, 1, 0).applyQuaternion(rod.quaternion);
+    const pL = V().copy(rod.position).addScaledVector(d, 0.52);
+    r.ik('L', pL, r.W(-0.6, 0.3, -0.2), w * 0.9);
+    r.hand('L', V().copy(pL).sub(r.pos('LowerArmL', V())).normalize(), d, w * 0.6);
+  },
+});
+SCRIPTS.fish_wait = fishScript; SCRIPTS.fish_reel = fishScript; SCRIPTS.fish_cast = fishScript;

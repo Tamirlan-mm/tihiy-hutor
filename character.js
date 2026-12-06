@@ -307,20 +307,20 @@ export const ACTIONS = {
   plant:     { clip: 'idle', D: 2.9, hit: 0.76, fb: { clip: 'plant', speed: 1.5, to: 0.92, hit: 0.55 } },
   water:     { clip: 'idle', D: 2.7, hit: 0.7, fb: { clip: 'water', speed: 1.5, to: 0.86, hit: 0.5, prop: 'can' } },
   harvest:   { clip: 'idle', D: 2.3, hit: 0.56, fb: { clip: 'harvest', speed: 1.45, to: 0.9, hit: 0.55 } },
-  chop:      { clip: 'idle', D: 3.0, hit: 0.677 },
-  feed:      { clip: 'idle', D: 2.6, hit: 0.615 },
-  pet:       { clip: 'idle', D: 3.2, hit: 0.62 },
-  milk:      { clip: 'kneel_fix',    speed: 1.9,  from: 0.05, to: 0.78, hit: 0.65, prop: 'bucket' },
-  collect:   { clip: 'harvest',      speed: 1.5,  to: 0.9,  hit: 0.55 },
-  fill:      { clip: 'chest_open',   speed: 1.1,  to: 0.95, hit: 0.55, prop: 'can' },
+  chop:      { clip: 'idle', D: 3.0, hit: 0.677, fb: { clip: 'chop', speed: 0.9, from: 0.5, len: 1, hit: 0.72, prop: 'axe' } },
+  feed:      { clip: 'idle', D: 2.6, hit: 0.615, fb: { clip: 'harvest', speed: 1.6, from: 0.15, to: 0.8, hit: 0.55, prop: 'hay' } },
+  pet:       { clip: 'idle', D: 3.2, hit: 0.62, fb: { clip: 'interact', speed: 1.15, from: 0.1, to: 0.85, hit: 0.5 } },
+  milk:      { clip: 'idle', D: 3.6, hit: 0.85, fb: { clip: 'kneel_fix', speed: 1.9, from: 0.05, to: 0.78, hit: 0.65, prop: 'bucket' } },
+  collect:   { clip: 'idle', D: 2.6, hit: 0.62, fb: { clip: 'harvest', speed: 1.5, to: 0.9, hit: 0.55 } },
+  fill:      { clip: 'idle', D: 3.5, hit: 0.85, fb: { clip: 'chest_open', speed: 1.1, to: 0.95, hit: 0.55, prop: 'can' } },
   pickup:    { clip: 'pickup_table', speed: 0.8,  hit: 0.5 },
-  cook:      { clip: 'interact',     speed: 1.0,  hit: 0.5 },
+  cook:      { clip: 'idle', D: 3.0, hit: 0.8, fb: { clip: 'interact', speed: 1.0, hit: 0.5 } },
   cheer:     { clip: 'yes',          speed: 1.25, to: 0.72, hit: 0.3 },
   dance:     { clip: 'dance',        loop: true },
   eat:       { clip: 'consume',      speed: 1.0,  hit: 0.5 },
-  fish_cast: { clip: 'throw',        speed: 1.0,  to: 0.85, hit: 0.42, prop: 'rod' },
-  fish_wait: { clip: 'idle_lantern', loop: true, prop: 'rod' },
-  fish_reel: { clip: 'push',         loop: true, speed: 1.8, prop: 'rod' },
+  fish_cast: { clip: 'throw',        speed: 1.0,  to: 0.85, hit: 0.42, overlay: true },   // удочка — своя у pond.js
+  fish_wait: { clip: 'idle_lantern', loop: true, overlay: true },
+  fish_reel: { clip: 'push',         loop: true, speed: 1.8, overlay: true },
   sit: { special: true }, sleep: { special: true }, carry: { special: true },
 };
 // старые имена клипов из game.js -> kind
@@ -460,7 +460,7 @@ export function playAction(kind, opts = {}) {
   PL.act = { kind, loop, t: 0, D, hitAt: (def.hit ?? 0.5) * D, hit: false, onHit: opts.onHit, onDone: opts.onDone, prop: opts.prop === false ? null : def.prop };
   hideProps();
   if (opts.face) faceTo(opts.face.x, opts.face.z, def.D ? 0.25 : 0.18);
-  if (LAYER && def.D) PL.act.dir = LAYER.start(kind, PL.act, opts) || null;
+  if (LAYER && (def.D || def.overlay)) PL.act.dir = LAYER.start(kind, PL.act, opts) || null;
   if (PL.act.prop && !(PL.act.dir && PL.act.dir.ownProps)) showProp(PL.act.prop, true);
   return D;
 }
