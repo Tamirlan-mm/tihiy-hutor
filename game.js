@@ -896,8 +896,8 @@ const HELP_HTML = `<p>Подходи к вещам и жми <b>E</b>, проб�
   <p><b>Сохранение.</b> Игра сохраняется сама каждые несколько секунд и когда ложишься спать. Сохранить вручную и выйти в меню — через Esc или кнопку меню.</p>`;
 const CREDITS_HTML = `<p>Игра сделана для отдыха. Все готовые ресурсы — под лицензией CC0 (общественное достояние).</p>
   <p><b>3D-модели:</b> Quaternius — паки Crops, Medieval Village, Survival, Stylized Nature MegaKit, Farm Animals, Ultimate Animated Characters.</p>
-  <p><b>Музыка:</b> «Etirwer» — Kistol; «A Small Fire Will Do» — Trex0n.</p>
-  <p><b>Звуки:</b> OpenGameArt — Forest Ambience, Crickets, Rain loopable, Fire crackling, 100 CC0 SFX, 80 CC0 RPG SFX, 25 CC0 mud SFX.</p>
+  <p><b>Музыка:</b> «Meadow Thoughts» — écrivain; «Wooden Inn» — indieteur; «Sunset Plains» и «First Light Particles» — yoiyami; «A Small Fire Will Do» — Trex0n (OpenGameArt).</p>
+  <p><b>Звуки:</b> Freesound (CC0) — bruno.auzet, Felix Blume, Defelozedd94, HECKFRICKER, Bricklover, aUREa, Breviceps, dhallcomposer, xkeril, gibarroule, Nox_Sound, Fission9, Jofae, el_boss, qubodup, satoristudios3, michaelperfect, Gerent, urupin и другие; OpenGameArt (CC0) — Kenney, qubodup, Fantozzi, isaiah658, kresiek-the-furry. Полный список — CREDITS.md.</p>
   <p><b>Движок:</b> three.js (MIT).</p>`;
 $('mHelp').onclick = () => { $('textT').textContent = 'Как играть'; $('textB').innerHTML = HELP_HTML; showView('text'); };
 $('mCredits').onclick = () => { $('textT').textContent = 'Авторы и лицензии'; $('textB').innerHTML = CREDITS_HTML; showView('text'); };
