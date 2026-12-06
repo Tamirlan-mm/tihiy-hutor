@@ -1040,5 +1040,5 @@ async function boot() {
 boot().catch(e => { console.error(e); $('mContinue').style.display = ''; $('mContinue').textContent = 'Ошибка загрузки: ' + e.message; });
 
 // для отладки
-window.__hutor = { get S() { return S; }, get mode() { return mode; }, get slot() { return slot; }, camera, scene, renderer, get cam() { return { yaw: camYaw, pitch: camPitch, dist: camDist }; }, get target() { return currentTarget && currentTarget.id; }, act, tp(x, z) { P.g.position.set(x, 0, z); }, setMin(m) { S.min = m; }, inter, sleep, P: () => P, IN,
+window.__hutor = { get S() { return S; }, get mode() { return mode; }, get slot() { return slot; }, camera, scene, renderer, get cam() { return { yaw: camYaw, pitch: camPitch, dist: camDist }; }, setCam(y, p, d) { camYaw = y ?? camYaw; camPitch = p ?? camPitch; camDist = d ?? camDist; }, get target() { return currentTarget && currentTarget.id; }, act, tp(x, z) { P.g.position.set(x, 0, z); }, setMin(m) { S.min = m; }, inter, sleep, P: () => P, IN,
   step(n = 1, dt = 1 / 30) { const g = clk.getDelta; clk.getDelta = () => dt; try { for (let i = 0; i < n; i++) frameInner(); } finally { clk.getDelta = g; } } };

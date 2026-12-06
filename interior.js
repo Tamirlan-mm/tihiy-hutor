@@ -141,7 +141,7 @@ export function initInterior(G) {
   const room = new THREE.Group(); room.position.set(ROOM.x, 0, ROOM.z); room.visible = false; G.scene.add(room);
   const decorG = new THREE.Group(); room.add(decorG);
   const cols = [], decorCols = [];          // {x,z,r} или {x,z,hx,hz} в координатах комнаты
-  const walls = [];
+  const walls = [], hideWith = [];          // hideWith: крупные вещи у стен, которые прячутся при срезе
   let ready = false, loading = null, inside = false, moving = false;
   let saved = { yaw: 0.6, pitch: 0.5, dist: 10.5 };
   let stoveHeat = 0, noteT = 0, flick = 0;
@@ -258,16 +258,18 @@ export function initInterior(G) {
 
     // ---- камин (северная стена) ----
     const FP = { x: -1.45, z: -hd + 0.42 };
-    put('I_Fireplace', { h: 1.75, x: FP.x, z: FP.z, r: 0 });
+    const fpG = new THREE.Group(); room.add(fpG); hideWith.push({ o: fpG, k: ['n'] });   // при срезанной северной стене прячем и камин
+    put('I_Fireplace', { h: 1.75, x: FP.x, z: FP.z, r: 0 }, fpG);
     cols.push({ x: FP.x, z: FP.z, hx: 1.15, hz: 0.45 });
-    parts.fireLit = put('Bonfire_Lit', { h: 0.55, x: FP.x, z: FP.z + 0.05 }); parts.fireLit.traverse(m => { if (m.isMesh) m.castShadow = false; });
-    parts.fireOff = put('Bonfire', { h: 0.3, x: FP.x, z: FP.z + 0.05 });
-    parts.fireLight = new THREE.PointLight(0xff8a3c, 0, 9, 1.5); parts.fireLight.position.set(FP.x, 0.7, FP.z + 0.6); room.add(parts.fireLight);
+    const hearth = 0.282 * 1.75;   // высота пода топки у этой модели камина
+    parts.fireLit = put('Bonfire_Lit', { h: 0.5, x: FP.x, z: FP.z + 0.02, y: hearth }, fpG); parts.fireLit.traverse(m => { if (m.isMesh) m.castShadow = false; });
+    parts.fireOff = put('Bonfire', { h: 0.22, x: FP.x, z: FP.z + 0.02, y: hearth }, fpG);
+    parts.fireLight = new THREE.PointLight(0xff8a3c, 0, 9, 1.5); parts.fireLight.position.set(FP.x, 0.95, FP.z + 0.75); room.add(parts.fireLight);
     parts.FP = FP;
 
     // ---- печь (западная стена), устье смотрит в комнату ----
     const ST = { x: -hw + 0.68, z: -1.05 };
-    buildStove(ST, wall('w'));
+    buildStove(ST);
     cols.push({ x: ST.x, z: ST.z, hx: 0.75, hz: 0.9 });
     parts.ST = ST;
     put('I_Bucket_Wooden_1', { h: 0.3, x: ST.x + 0.95, z: ST.z - 0.75, r: 0.4 });
@@ -353,7 +355,7 @@ export function initInterior(G) {
   }
   const T = n => G.T[n] || { sx: 1, sy: 1 };
 
-  function buildStove(ST, westWall) {
+  function buildStove(ST) {
     const g = new THREE.Group(); g.position.set(ST.x, 0, ST.z); room.add(g);
     const white = new THREE.MeshStandardMaterial({ color: '#efe5d0', roughness: 0.95 });
     const shade = new THREE.MeshStandardMaterial({ color: '#d2c3a6', roughness: 1 });
@@ -384,9 +386,10 @@ export function initInterior(G) {
     // чугунок и сковородка на шестке
     parts.stovePot = put('I_Pot_1', { h: 0.2, x: 0.82, z: 0.42, y: 0.58, r: 0.3 }, g);
     put('I_FryingPan', { h: 0.06, x: 0.82, z: 0.0, y: 0.58, r: 1.2 }, g);
-    parts.stoveLight = new THREE.PointLight(0xff7a2a, 0, 4.5, 1.5); parts.stoveLight.position.set(1.2, 0.8, 0.25); g.add(parts.stoveLight);
-    // при срезанной западной стене прячем трубу, чтобы не заслоняла комнату
-    westWall.extra = [chim];
+    // свет — прямо в комнате: скрытый вместе с печью источник сменил бы число ламп и пересобрал шейдеры
+    parts.stoveLight = new THREE.PointLight(0xff7a2a, 0, 4.5, 1.5); parts.stoveLight.position.set(ST.x + 1.2, 0.8, ST.z + 0.25); room.add(parts.stoveLight);
+    // печь прячется вместе с западной или северной стеной, чтобы не заслоняла комнату
+    hideWith.push({ o: g, k: ['w', 'n'] });
   }
 
   /* ---------------- декор ---------------- */
@@ -443,7 +446,7 @@ export function initInterior(G) {
     inside = true; S().inHouse = true; room.visible = true; setOutsideVisible(false);
     saved = { yaw: G.cam.yaw, pitch: G.cam.pitch, dist: G.cam.dist };
     const p = L(1.8, hd - 0.85); G.P.g.position.set(p.x, 0, p.z); G.P.g.rotation.y = Math.PI;
-    G.cam.yaw = 0.55; G.cam.pitch = Math.max(saved.pitch, 0.68); G.cam.dist = Math.min(saved.dist, 7.2);
+    G.cam.yaw = G.camera.aspect < 1 ? 1.0 : 0.5; G.cam.pitch = Math.max(saved.pitch, 0.72); G.cam.dist = maxDist() * 0.96;
     refresh(); updateCut(true); snapCamera();
   }
   function exit() {
@@ -620,14 +623,25 @@ export function initInterior(G) {
       w.cut = cut;
       w.mesh.material = cut ? SHADOW_ONLY : w.mesh.userData.mat;
       w.beam.visible = !cut; w.deco.visible = !cut; w.low.visible = cut;
-      if (w.extra) w.extra.forEach(o => { o.visible = !cut; });
     }
+    for (const it of hideWith) it.o.visible = !it.k.some(k => walls.find(w => w.k === k).cut);
+  }
+  // в узком (портретном) окне камера отходит дальше, чтобы комната помещалась
+  const maxDist = () => clamp(7.5 * Math.pow(1.6 / G.camera.aspect, 0.75), 7.5, 15);
+  // кадр в доме: смещаем камеру и точку взгляда к центру комнаты, чтобы комната не уезжала за край
+  const look = new THREE.Vector3(), off = new THREE.Vector3();
+  function frameRoom() {
+    const cam = G.camera, pp = G.P.g.position;
+    if (cam.position.distanceTo(pp) < 2) return;   // вид от первого лица — не трогаем
+    off.set((ROOM.x - pp.x) * 0.4, 0, (ROOM.z - 0.4 - pp.z) * 0.4);
+    look.copy(G.camLook).add(off); cam.position.add(off); cam.lookAt(look);
   }
   function frame(dt) {
     const s = S();
     if (!inside) { if (s.inHouse && !moving) { if (ready) enterNow(); else load().catch(() => {}); } return; }
-    if (G.cam.dist > 7.5) G.cam.dist = 7.5;
+    if (G.cam.dist > maxDist()) G.cam.dist = maxDist();
     if (G.cam.pitch < 0.42) G.cam.pitch = 0.42;
+    frameRoom();
     updateCut(false);
     // свет: солнце светит в окна (утро — восток, полдень — север, вечер — запад)
     const day = G.dayF, h = (s.min / 60) % 24, rainK = s.rain > 0 ? 1 : 0;
@@ -637,7 +651,7 @@ export function initInterior(G) {
     G.sun.position.copy(center).addScaledVector(sunDir, 30); G.sun.target.position.copy(center);
     G.sun.intensity = day * 2.6 * (1 - rainK * 0.6) + (1 - day) * 0.25;
     G.hemi.color.set('#ffe0b8'); G.hemi.groundColor.set('#4a3020');
-    G.hemi.intensity = 0.32 + day * (0.8 - rainK * 0.25);
+    G.hemi.intensity = 0.36 + day * (0.95 - rainK * 0.3);
     flick += dt;
     const fl = Math.sin(flick * 13) * 0.6 + Math.sin(flick * 7.3) * 0.4;
     parts.fireLight.intensity = s.house.fire ? 6 + fl * 1.1 : 0;
