@@ -88,7 +88,7 @@ sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
 scene.add(sun, sun.target);
 initQuality(renderer, sun);   // pixelRatio, тип/размер теней, адаптация — см. quality.js
 const lowDetail = isTouch || getQuality().density < 1;   // меньше травы и деревьев (телефон или «средняя»/«низкая»)
-const shadowProxies = initShadowProxies(renderer, scene);   // неподвижные тени — склеенными мешами по клеткам (shadows.js)
+const shadowProxies = initShadowProxies(renderer, scene, { cell: isTouch ? 20 : 40 });   // неподвижные тени — склеенными мешами по клеткам (shadows.js)
 scene.fog = new THREE.Fog(0xcfe8f5, 35, 470);   // радиальный (см. world.js): лес и горы уходят в дымку
 
 // небо: купол с градиентом
@@ -434,9 +434,15 @@ function scatterInstanced(name, count, hMin, hMax, R, nearTrees) {
     if (!m.isMesh) return;
     const local = off.clone().multiply(m.matrixWorld);
     const mat = [].concat(m.material).map(x => { const c = x.clone(); if (c.alphaTest || /Grass|Flower|Clover/i.test(c.name)) addWind(c, 0.08, true); return c; });
-    const im = new THREE.InstancedMesh(m.geometry, mat.length === 1 ? mat[0] : mat, mats.length);
-    mats.forEach((M, i) => im.setMatrixAt(i, M.clone().multiply(local)));
-    im.receiveShadow = true; im.castShadow = false; scene.add(im);
+    // на телефоне (узкий портретный кадр) — сетка 3×3, чтобы камера отсекала невидимые клетки; на ПК один меш (меньше вызовов)
+    const G = isTouch ? 3 : 1, cells = Array.from({ length: G * G }, () => []), span = (R + 1) * 2 / G;
+    mats.forEach(M => { const cx = Math.min(G - 1, Math.max(0, Math.floor((M.elements[12] + R + 1) / span))), cz = Math.min(G - 1, Math.max(0, Math.floor((M.elements[14] + R + 1) / span))); cells[cz * G + cx].push(M); });
+    for (const list of cells) {
+      if (!list.length) continue;
+      const im = new THREE.InstancedMesh(m.geometry, mat.length === 1 ? mat[0] : mat, list.length);
+      list.forEach((M, i) => im.setMatrixAt(i, M.clone().multiply(local)));
+      im.receiveShadow = true; im.castShadow = false; im.computeBoundingSphere(); scene.add(im);
+    }
   });
   void nearTrees;
 }

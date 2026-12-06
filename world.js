@@ -167,10 +167,12 @@ export const RESERVED = [
 export const isReserved = (x, z, pad = 0) => RESERVED.some(a => a.r ? Math.hypot(x - a.x, z - a.z) < a.r + pad : (Math.abs(x - a.x) < a.hw + pad && Math.abs(z - a.z) < a.hd + pad));
 
 /* ---------- инстансинг готовой модели (лес у края поляны, папоротники) ---------- */
+// каждый сектор — отдельный вызов отрисовки, а они дороже треугольников и на ПК, и на телефоне
+const MIN_PER_SECTOR = 12;
 export function instanceModel(scene, t, list, opt = {}) {
   // list: [{x,y,z,s,rot}] → по секторам, чтобы камера отсекала невидимые
   // сектор ради отсечения камерой имеет смысл, только если в нём хватает экземпляров: каждый сектор — свой вызов отрисовки
-  const SECT = Math.max(1, Math.min(opt.sectors || 6, Math.round(list.length / 12))), groups = Array.from({ length: SECT }, () => []);
+  const SECT = Math.max(1, Math.min(opt.sectors || 6, Math.round(list.length / MIN_PER_SECTOR))), groups = Array.from({ length: SECT }, () => []);
   for (const p of list) groups[Math.floor(((Math.atan2(p.z, p.x) / (Math.PI * 2)) + 1) % 1 * SECT) % SECT].push(p);
   t.obj.updateMatrixWorld(true);
   const off = new THREE.Matrix4().makeTranslation(-t.cx, -t.minY, -t.cz), M = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), S = new THREE.Vector3(), P = new THREE.Vector3();
@@ -281,7 +283,7 @@ export function buildForest({ scene, renderer, T, isFree, wind, touch }) {
   TREES.forEach(([name], k) => {
     if (!T[name]) return;
     if (near[k].length) meshes.push(...instanceModel(scene, T[name], near[k], { wind, castShadow: !touch, sectors: 6 }));
-    if (nearOut[k].length) meshes.push(...instanceModel(scene, T[name], nearOut[k], { wind, castShadow: false, sectors: 6 }));
+    if (nearOut[k].length && !touch) meshes.push(...instanceModel(scene, T[name], nearOut[k], { wind, castShadow: false, sectors: 6 }));
   });
   // подлесок на опушке: папоротники и кусты
   const under = { Fern_1: [], Bush_Common_Flowers: [], BushBerries_2: [], Plant_1: [], Grass_Wispy_Tall: [] };
@@ -298,6 +300,7 @@ export function buildForest({ scene, renderer, T, isFree, wind, touch }) {
   const names = TREES.map(t => t[0]).filter(n => T[n]);
   const atlas = bakeImpostors(renderer, T, names);
   const far = []; tries = 0; const wantFar = touch ? 2200 : 4200;
+  if (touch) TREES.forEach(([name, h0, h1], k) => { const t = T[name]; if (t) for (const p of nearOut[k]) far.push({ x: p.x, z: p.z, y: p.y, k, h: p.s * t.sy, flip: p.rot > 3.14 }); });   // телефон: второй ряд опушки — спрайтами
   while (far.length < wantFar && tries++ < 60000) {
     const a = R() * Math.PI * 2, r = 38.5 + Math.pow(R(), 1.15) * 295, x = Math.cos(a) * r, z = Math.sin(a) * r;
     if (!isFree(x, z, 3) || (r < 44 && !spaced(x, z, 2.6))) continue;
