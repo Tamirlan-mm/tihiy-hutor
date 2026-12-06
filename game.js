@@ -4,6 +4,7 @@ import * as SkeletonUtils from './lib/addons/utils/SkeletonUtils.js';
 import { FBXLoader } from './lib/addons/loaders/FBXLoader.js';
 import { heightAt, buildTerrain, buildForest, buildClouds, updateWorld, spinMill, pathMaterial, pathGeometry, isReserved, RESERVED } from './world.js';
 import { createFire } from './fire.js';
+import { buildDecor } from './decor.js';
 
 /* =================================================================
    Тихий хутор — спокойная 3D-игра про домик и огород.
@@ -215,7 +216,7 @@ function rectSegs(cx, cz, x0, z0, x1, z1, rot = 0) {
   for (let i = 0; i < 4; i++) { const a = p[i], b = p[(i + 1) % 4]; segs.push({ ax: a[0], az: a[1], bx: b[0], bz: b[1] }); }
 }
 
-let fireLight, fireMesh, fireUnlit, fire, lantern, lanternGlow, bedObjs = [], soilMat = [];
+let fireLight, fireMesh, fireUnlit, fire, decor, lantern, lanternGlow, bedObjs = [], soilMat = [];
 const animals = [];
 
 function buildWorld() {
@@ -344,6 +345,8 @@ function buildWorld() {
     if (Math.random() < 0.35) { const h = rand(0.6, 1.5); make('Rock_Medium_' + (1 + (Math.random() * 3 | 0)), { h, x, z, r: Math.random() * 6, y: -0.1 }); colliders.push({ x, z, r: 0.35 + h * 0.45 }); }
     else make(Math.random() < 0.5 ? 'Bush_Common' : 'Bush_Common_Flowers', { h: rand(0.9, 1.4), x, z, r: Math.random() * 6 });
   }
+  // жизнь на поляне: рощицы, берёзы, кусты, камни, брёвна, пни, стога, фонари, указатель, цветы
+  decor = buildDecor({ scene, T, make, colliders, segs, freeSpot, inter, touch: isTouch, wind: (m, k) => addWind(m, k, true), P: { HOUSE, WELL, SHOP, FIRE, CHOP, PEN, K } });
   // лес вокруг: опушка из настоящих деревьев, дальше — спрайты до самых гор
   buildForest({ scene, renderer, T, touch: isTouch, wind: (m, k) => addWind(m, k, true), isFree: (x, z, pad) => !isReserved(x, z, pad) && !inAvoid(x, z) });
   buildClouds(scene);
@@ -874,7 +877,7 @@ function frameInner() {
       menuAng += dt * 0.035;
       camera.position.set(Math.sin(menuAng) * 24 - 2, 9.5, Math.cos(menuAng) * 24 - 3); camera.lookAt(1, 1.2, -3);
       sky.position.copy(camera.position); stars.position.copy(camera.position);
-      updateLight(17.4); updateWorld(dt, ENV); updateAnimals(dt, 0); if (P) P.a.mixer.update(dt);
+      updateLight(17.4); updateWorld(dt, ENV); decor.update(dt, ENV); updateAnimals(dt, 0); if (P) P.a.mixer.update(dt);
       fireMesh.visible = false; fireUnlit.visible = true; fireLight.intensity = 0; fire.update(dt, false); rain.material.opacity = 0;
     }
     updateAmbience(); renderer.render(scene, camera); return;
@@ -901,7 +904,7 @@ function frameInner() {
   camPos.lerp(want, 1 - Math.exp(-dt * 5)); camLook.lerp(new THREE.Vector3(pp.x, pp.y + 1.1, pp.z), 1 - Math.exp(-dt * 8));
   camera.position.copy(camPos); camera.lookAt(camLook);
   sky.position.copy(camera.position); stars.position.copy(camera.position);
-  updateLight(); updateWorld(dt, ENV);
+  updateLight(); updateWorld(dt, ENV); decor.update(dt, ENV);
   // костёр
   fireMesh.visible = S.fire; fireUnlit.visible = !S.fire;
   fireLight.intensity = S.fire ? (6 + Math.sin(windU.value * 13) * 1.2 + Math.sin(windU.value * 7.3) * 0.8) * (0.5 + 0.5 * (1 - dayF)) * Math.min(1, fire.k * 1.5) : 0;
