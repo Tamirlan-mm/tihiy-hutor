@@ -10,6 +10,8 @@ import { createFire } from './fire.js';
 import { buildDecor } from './decor.js';
 import { initInterior } from './interior.js';
 import { initPost, QUALITY, QUALITY_NAME } from './post.js';
+import { stylize, lightWindows, updateStyle } from './style.js';
+import { initAmbient } from './ambient.js';
 
 /* =================================================================
    Тихий хутор — спокойная 3D-игра про домик и огород.
@@ -251,7 +253,7 @@ function rectSegs(cx, cz, x0, z0, x1, z1, rot = 0) {
   for (let i = 0; i < 4; i++) { const a = p[i], b = p[(i + 1) % 4]; segs.push({ ax: a[0], az: a[1], bx: b[0], bz: b[1] }); }
 }
 
-let fireLight, fireMesh, fireUnlit, fire, decor, lantern, lanternGlow, bedObjs = [], soilMat = [];
+let fireLight, fireMesh, fireUnlit, fire, decor, lantern, lanternGlow, amb, bedObjs = [], soilMat = [];
 const animals = [];
 
 function buildWorld() {
@@ -827,6 +829,7 @@ function pal(key) {
   return tmpA.copy(n).lerp(PAL.dusk[key], k1).lerp(PAL.gold[key], k2).lerp(PAL.day[key], k3).clone();
 }
 let dayF = 1;
+const MENU_FOCUS = new THREE.Vector3(1, 0, -3);
 const ENV = { hor: new THREE.Color(), sun: new THREE.Color(), dayF: 1, rain: false, camera };   // для облаков и мира
 function updateLight(hOverride) {
   const h = hOverride ?? S.min / 60;
@@ -853,6 +856,7 @@ function updateLight(hOverride) {
   lantern.intensity = night * 9; lanternGlow.material.color.setRGB(1, 0.75, 0.4).multiplyScalar(0.4 + night * 0.8);
   flies.material.opacity = smooth(0.4, 0.9, night) * (1 - rainK) * 0.95;
   ENV.golden = golden; ENV.night = 1 - smooth(-0.22, 0.04, elev); ENV.elev = elev; ENV.sunDir = sd; ENV.hour = h; ENV.rainK = rainK;
+  ENV.inside = IN.inside; ENV.focus = P && mode !== 'menu' ? P.g.position : MENU_FOCUS; ENV.hearth = !!(S.house && S.house.fire);
   post.setEnv({ golden: golden * (1 - rainK), night: ENV.night, rain: rainK > 0, inside: IN.inside, menu: mode === 'menu' });
 }
 function clockStr() { const m = Math.floor(S.min) % (24 * 60); return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(Math.floor(m % 60 / 10) * 10).padStart(2, '0'); }
@@ -1039,7 +1043,7 @@ canvas.addEventListener('wheel', e => { if (!firstPerson) camDist = clamp(camDis
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 
 /* ---------------- главный цикл ---------------- */
-const clk = new THREE.Clock(); let hudT = 0, saveT = 0;
+const clk = new THREE.Clock(); let hudT = 0, saveT = 0, styleT = 0;
 const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
 /* ---------------- камера: от третьего и от первого лица ---------------- */
 const CAM_PITCH_MIN = -0.12;        // почти горизонтально; ниже не даёт земля
@@ -1077,6 +1081,7 @@ function frame() {
   requestAnimationFrame(frame);
 }
 let menuAng = 0.4;
+const MENU_HOUR = 18.75;   // в меню — золотой час
 let stepDt = null;     // для отладки: шаг с фиксированным dt
 // что нужно звуку каждый кадр
 const audioState = () => {
@@ -1092,7 +1097,8 @@ function frameInner() {
       menuAng += dt * 0.035;
       menuCamera(dt);
       sky.position.copy(camera.position); stars.position.copy(camera.position);
-      updateLight(17.4); updateWorld(dt, ENV); decor.update(dt, ENV); updateAnimals(dt, 0); updateMenuPreview(dt);
+      updateLight(MENU_HOUR); updateWorld(dt, ENV); decor.update(dt, ENV); updateAnimals(dt, 0); updateMenuPreview(dt);
+      updateStyle(dt, ENV); amb.update(dt, ENV);
       fireMesh.visible = false; fireUnlit.visible = true; fireLight.intensity = 0; fire.update(dt, false); rain.material.opacity = 0;
     }
     updateAudio(dt, audioState()); post.render(dt); return;
@@ -1119,6 +1125,8 @@ function frameInner() {
   sky.position.copy(camera.position); stars.position.copy(camera.position);
   updateLight(); updateWorld(dt, ENV); decor.update(dt, ENV);
   IN.frame(dt);   // в доме: свой свет, срез стен, камин, печь
+  updateStyle(dt, ENV); amb.update(dt, ENV);   // туман, окна, пылинки, листья, дым, лучи…
+  styleT -= dt; if (styleT < 0) { styleT = 3; stylize(scene); }   // новые предметы (урожай, мебель) — в общий стиль
   // костёр
   fireMesh.visible = S.fire; fireUnlit.visible = !S.fire;
   fireLight.intensity = S.fire ? (6 + Math.sin(windU.value * 13) * 1.2 + Math.sin(windU.value * 7.3) * 0.8) * (0.5 + 0.5 * (1 - dayF)) * Math.min(1, fire.k * 1.5) : 0;
@@ -1319,6 +1327,12 @@ function openPause() {
 }
 function closePause() { $('pause').classList.remove('show'); if (mode === 'pause') { mode = 'play'; clk.getDelta(); } }
 $('bMenu').onclick = () => { sfx('click', 0.3); openPause(); };
+// качество графики: свечение, MSAA, плотность частиц, чёткость (post.js); сохраняется в браузере
+function paintGfx() {
+  const box = $('pGfx'); box.innerHTML = '';
+  for (const q of QUALITY) { const b = document.createElement('button'); b.textContent = QUALITY_NAME[q]; b.className = q === post.quality ? 'on' : ''; b.onclick = () => { sfx('click', 0.3); post.setQuality(q); paintGfx(); }; box.appendChild(b); }
+}
+paintGfx();
 $('pResume').onclick = closePause;
 $('pSave').onclick = () => { const ok = save(); sfx(ok ? 'coins' : 'click', 0.4); $('pauseInfo').textContent = ok ? `Сохранено в ячейку ${slot} · ${fmtDate(S.savedAt)}` : 'Не удалось сохранить: хранилище браузера недоступно'; };
 $('pHelp').onclick = () => { closePause(); info('Как тут жить', HELP_HTML); };
@@ -1361,6 +1375,12 @@ async function boot() {
   await Promise.all(jobs); loaded = TOTAL - 1; tick();
   borrowWalk('cow', 'sheep', 'WalkSlow'); borrowWalk('cow', 'pig', 'WalkSlow');
   buildWorld(); annotateInter(); X.build();
+  // единый стиль, тёплые окна, живой воздух (style.js, ambient.js)
+  scene.traverse(o => { const c = o.children && o.children[0], k = c && { House_1: 1, Mill: 0.6, Stable: 0.55 }[c.name]; if (o.isGroup && k) lightWindows(o, k); });
+  stylize(scene);
+  amb = initAmbient({ scene, camera, renderer, chimney: new THREE.Vector3(HOUSE.x - 0.48, 10.5, HOUSE.z - 2.92), pond: { x: 12, z: 10 } });
+  post.onQuality(q => amb.setQuality(q));
+  flies.visible = false;   // старые светлячки заменены светящимися из ambient.js
   // в меню на фоне — хутор из последнего сохранения (или новый)
   const l = latestSlot(); if (l) { S = l.d; slot = l.n; }
   S.look = CH.normLook(S.look, S.who); await ensureProto(S.look.t);
@@ -1371,7 +1391,7 @@ async function boot() {
   renderMenu();
   document.addEventListener('pointerdown', startAudio, { once: true });
   clk.getDelta(); requestAnimationFrame(frame);
-  IN.load().catch(() => {});   // дом изнутри грузится в фоне, меню уже доступно
+  IN.load().then(() => stylize(scene)).catch(() => {});   // дом изнутри грузится в фоне, меню уже доступно
 }
 boot().catch(e => { console.error(e); $('mContinue').style.display = ''; $('mContinue').textContent = 'Ошибка загрузки: ' + e.message; });
 

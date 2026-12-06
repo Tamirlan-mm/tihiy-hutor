@@ -45,9 +45,12 @@ void main(){ vec2 t = uTexel;
 
 // финал: свечение + ACES + sRGB + цвет + виньетка + зерно
 const FINAL = `precision highp float; varying vec2 vUv;
-uniform sampler2D tDiffuse, tBloom; uniform float uBloom, uSat, uContrast, uVig, uGrain, uTime; uniform vec3 uLift, uGain, uVigCol; uniform vec2 uRes;
+uniform sampler2D tDiffuse, tBloom; uniform float uBloom, uSat, uContrast, uVig, uGrain, uTime; uniform vec3 uLift, uGain, uVigCol, uGreen; uniform vec2 uRes;
 #include <tonemapping_pars_fragment>
 #include <colorspace_pars_fragment>
+vec3 rgb2hsv(vec3 c){ vec4 K = vec4(0., -1. / 3., 2. / 3., -1.); vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
+  vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r)); float d = q.x - min(q.w, q.y); return vec3(abs(q.z + (q.w - q.y) / (6. * d + 1e-10)), d / (q.x + 1e-10), q.x); }
+vec3 hsv2rgb(vec3 c){ vec3 p = abs(fract(c.xxx + vec3(1., 2. / 3., 1. / 3.)) * 6. - 3.); return c.z * mix(vec3(1.), clamp(p - 1., 0., 1.), c.y); }
 float hash(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 void main(){
   vec3 hdr = texture2D(tDiffuse, vUv).rgb;
@@ -56,6 +59,12 @@ void main(){
 #endif
   vec3 c = clamp(ACESFilmicToneMapping(hdr), 0., 1.);
   c = sRGBTransferOETF(vec4(c, 1.)).rgb;
+  // общая палитра: кислотный лайм травы и листвы — к мягкому травяному зелёному (x — приглушить, y — сдвиг тона, z — темнее)
+  vec3 hsv = rgb2hsv(c);
+  float gw = smoothstep(.11, .19, hsv.x) * (1. - smoothstep(.36, .46, hsv.x));
+  hsv.x += gw * uGreen.y * (1. - smoothstep(.24, .33, hsv.x));
+  hsv.y *= 1. - gw * uGreen.x; hsv.z *= 1. - gw * uGreen.z;
+  c = hsv2rgb(hsv);
   float l = dot(c, vec3(.2126, .7152, .0722));
   c = mix(vec3(l), c, uSat);
   c = mix(c, c * c * (3. - 2. * c), uContrast);
@@ -85,7 +94,7 @@ export function initPost({ renderer, scene, camera, isTouch }) {
   const FU = {
     tDiffuse: { value: null }, tBloom: { value: null }, toneMappingExposure: { value: 1 }, uBloom: { value: 0.25 },
     uSat: { value: 1 }, uContrast: { value: 0.08 }, uLift: { value: new THREE.Vector3() }, uGain: { value: new THREE.Vector3(1, 1, 1) },
-    uVig: { value: 0.25 }, uVigCol: { value: new THREE.Vector3(0.32, 0.26, 0.3) }, uGrain: { value: 0 }, uTime: { value: 0 }, uRes: { value: new THREE.Vector2(1, 1) },
+    uVig: { value: 0.25 }, uGreen: { value: new THREE.Vector3(0.2, 0.025, 0.04) }, uVigCol: { value: new THREE.Vector3(0.32, 0.26, 0.3) }, uGrain: { value: 0 }, uTime: { value: 0 }, uRes: { value: new THREE.Vector2(1, 1) },
   };
   const fin = mk(FINAL, FU);
   const quad = new FullScreenQuad(pre);
