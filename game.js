@@ -1064,7 +1064,43 @@ function renderTasks() {
   $('tasksN').textContent = `${ok}/${S.tasks.length}`;
   $('taskList').innerHTML = S.tasks.map(t => `<li class="${t.c >= t.n ? 'ok' : ''}"><i></i><span>${t.text}${t.n > 1 && t.c < t.n ? ` · ${t.c}/${t.n}` : ''}</span></li>`).join('');
 }
-$('tasksH').onclick = () => $('tasks').classList.toggle('min');
+// дела свёрнуты в одну строку «Дела на сегодня 1/4»; раскрыть — клик или Tab (выбор запоминается)
+const setTasksMin = v => { $('tasks').classList.toggle('min', v); try { localStorage.setItem('tihiy-hutor-tasks', v ? 'min' : 'open'); } catch (e) {} };
+$('tasks').classList.toggle('min', (() => { try { return localStorage.getItem('tihiy-hutor-tasks') !== 'open'; } catch (e) { return true; } })());
+$('tasksH').onclick = () => setTasksMin(!$('tasks').classList.contains('min'));
+$('tasksH').title = 'Tab — показать или свернуть';
+
+/* ---------------- полное погружение: весь экран, тающий интерфейс ---------------- */
+const fullOn = () => !!document.fullscreenElement;
+const FULL_KEY = 'tihiy-hutor-full';
+const wantFull = () => { try { return localStorage.getItem(FULL_KEY) !== '0'; } catch (e) { return true; } };
+async function setFull(on, remember) {
+  if (remember) { try { localStorage.setItem(FULL_KEY, on ? '1' : '0'); } catch (e) {} }
+  try {
+    if (on && !fullOn()) {
+      const el = document.documentElement; if (!el.requestFullscreen) return;
+      await el.requestFullscreen({ navigationUI: 'hide' });
+      // Esc в полном экране открывает паузу, а не выбрасывает из игры (где браузер это умеет)
+      if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock(['Escape']).catch(() => {});
+    } else if (!on && fullOn()) await document.exitFullscreen();
+  } catch (e) { /* браузер не разрешил — играем в окне */ }
+}
+document.addEventListener('fullscreenchange', () => {
+  const on = fullOn(); $('bFull').classList.toggle('on', on); $('pFull').textContent = on ? 'Выйти из полного экрана' : 'На весь экран';
+  if (on && mode === 'play' && !fullHinted) { fullHinted = true; setTimeout(() => toast('F — выйти из полного экрана · H — спрятать интерфейс'), 900); }
+});
+let fullHinted = false;
+$('bFull').onclick = () => { sfx('click', 0.3); setFull(!fullOn(), true); };
+$('pFull').onclick = () => { sfx('click', 0.3); setFull(!fullOn(), true); };
+// без мыши кнопки и курсор тают; любое движение мыши возвращает их
+let idleT = 0, hudOff = false;
+function wake() { idleT = 0; $('ui').classList.remove('idle'); }
+if (!isTouch) for (const ev of ['mousemove', 'mousedown', 'wheel']) addEventListener(ev, wake, { passive: true });
+function hudFrame(dt) {
+  if (isTouch || mode !== 'play' || document.querySelector('.modal.show')) { if (idleT) wake(); return; }
+  idleT += dt; if (idleT > 3.2) $('ui').classList.add('idle');
+}
+function toggleHud() { hudOff = !hudOff; $('ui').classList.toggle('hud-off', hudOff); toast(hudOff ? 'Интерфейс спрятан. H — вернуть' : 'Интерфейс на месте'); }
 
 /* ---------------- сон, новый день ---------------- */
 function sleep() {
@@ -1180,6 +1216,9 @@ addEventListener('keydown', e => {
   keys.add(e.code);
   if (e.code === 'KeyE' || e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); keyHeld = true; actRepeat = e.repeat; act(); actRepeat = false; }
   if (e.code === 'KeyV' && !e.repeat) setFirstPerson(!firstPerson);
+  if (e.code === 'KeyF' && !e.repeat) setFull(!fullOn(), true);
+  if (e.code === 'KeyH' && !e.repeat) toggleHud();
+  if (e.code === 'Tab') { e.preventDefault(); if (!e.repeat) setTasksMin(!$('tasks').classList.contains('min')); }
   const d = parseInt(e.key, 10); if (d >= 1 && d <= 7) { const id = CROP_IDS[d - 1]; S.sel = id; updateBar(); }
 });
 addEventListener('keyup', e => { keys.delete(e.code); if (e.code === 'KeyE' || e.code === 'Space' || e.code === 'Enter') keyHeld = false; });
@@ -1272,6 +1311,7 @@ const audioState = () => {
 };
 function setOutdoorLights(on) { if (lantern.visible !== on) lantern.visible = fireLight.visible = on; }   // всегда парой: меньше вариантов шейдеров
 function frameInner() {
+  hudFrame(stepDt ?? 0.016);
   if (treeLod) treeLod.update(P && mode !== 'menu' ? P.g.position : camera.position);
   if (detailLod) detailLod.update(P && mode !== 'menu' ? P.g.position : camera.position);   // от героя, не от камеры: при вращении камеры трава не меняется
   qualityFrame();   // карта теней не каждый кадр на слабых уровнях, адаптивное разрешение
@@ -1474,6 +1514,7 @@ $('mLoad').onclick = () => { sfx('click', 0.3); renderLoad(); showView('load'); 
 const HELP_HTML = `<p>Подходи к вещам и жми <b>E</b>, пробел или большую кнопку справа внизу.</p>
   <p><b>Огород.</b> Выбери семена внизу и посади. Набери воды у колодца и полей. Политая грядка подрастает на стадию, потом её снова надо полить. Спелое собери и продай в лавке.</p>
   <p><b>Животные.</b> Покорми сеном или пшеницей — через какое-то время можно подоить или остричь.</p>
+  <p><b>Экран.</b> F — на весь экран и обратно (игра сама открывается на весь экран). H — спрятать интерфейс, Tab — список дел. Без движения мыши кнопки и курсор исчезают сами.</p>
   <p><b>Ловкость.</b> Многие дела можно вести самому: лить воду, доить и крутить ворот — держа E; при рубке и сборе урожая — нажать E, когда метка в зелёной зоне. Попал — небольшой подарок: лишнее полено, быстрый рост, пара монет. Не попал — дело всё равно сделано.</p>
   <p><b>Вечер.</b> Наколи дров, разожги костёр и посиди у огня. Спать — в доме, в кровати, с 18:00: за ночь политые грядки подрастут. Днём можно вздремнуть пару часов.</p>
   <p><b>Дом.</b> Заходи в любое время. В печи готовь блюда из урожая: в лавке они дороже, а ужин за столом бодрит до конца дня. Камин греет и светит, радио играет музыку, в сундуке — дневник хутора и письма. Мебель продаётся в лавке на вкладке «Дом».</p>
@@ -1509,6 +1550,7 @@ function applyState(d) {
 }
 async function startGame(n, d, isNew) {
   if (!d) return;
+  if (!isTouch && wantFull()) setFull(true);   // сразу по нажатию кнопки: браузер пускает в полный экран только из действия игрока
   startAudio(); sfx('door', 0.4);
   d.look = CH.normLook(d.look, d.who); await ensureProto(d.look.t);
   slot = n; applyState(d); mode = 'play'; save(); shadowProxies.rescan();

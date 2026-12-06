@@ -31,21 +31,30 @@ canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
 .ui>*{pointer-events:auto}
 .card{background:var(--paper);border-radius:16px;box-shadow:0 6px 24px rgba(20,30,10,.25);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
 #top{position:absolute;left:12px;top:max(12px,env(safe-area-inset-top));display:flex;flex-direction:column;gap:8px;width:min(270px,58vw);pointer-events:none}
-#clock{padding:10px 14px;pointer-events:auto}
-#clock .t{font-size:22px;font-weight:800;line-height:1.1}
-#clock .d{font-size:14px;color:var(--dim)}
+#clock{padding:7px 12px;pointer-events:auto;display:flex;align-items:baseline;gap:10px;align-self:flex-start}
+#clock .t{font-size:19px;font-weight:800;line-height:1.1}
+#clock .d{font-size:13px;color:var(--dim);white-space:nowrap}
 #coins{font-weight:800;color:#9a6612}
-#tasks{padding:10px 14px;font-size:14px;pointer-events:auto}
-#tasks h4{margin:0 0 4px;font-size:14px;color:var(--dim);font-weight:700;display:flex;justify-content:space-between;cursor:pointer}
+#tasks{padding:10px 14px;font-size:13.5px;pointer-events:auto;align-self:flex-start;max-width:100%}
+#tasks h4{margin:0 0 4px;font-size:14px;color:var(--dim);font-weight:700;display:flex;justify-content:space-between;gap:12px;cursor:pointer}
 #tasks ul{list-style:none;margin:0;padding:0}
 #tasks li{display:flex;gap:8px;align-items:flex-start;padding:2px 0}
 #tasks li i{flex:none;width:15px;height:15px;border:2px solid var(--leaf);border-radius:5px;margin-top:2px}
 #tasks li.ok{color:var(--dim);text-decoration:line-through}
 #tasks li.ok i{background:var(--leaf)}
 #tasks.min ul{display:none}
+#tasks.min{padding:6px 12px}#tasks.min h4{margin:0}
+/* спокойный экран: панели компактные, без мыши кнопки тают, H прячет всё лишнее */
+#top,#btns,#bar{transition:opacity .45s}
+#ui.idle #btns{opacity:0}
+#ui.idle #top{opacity:.72}
+#ui.idle #bar{opacity:.8}
+#ui.idle,#ui.idle *{cursor:none}
+#ui.hud-off #top,#ui.hud-off #btns,#ui.hud-off #bar{opacity:0;pointer-events:none}
+#ui.hud-off #btns .ib{pointer-events:none}
 #btns{position:absolute;right:12px;top:max(12px,env(safe-area-inset-top));display:flex;gap:8px}
-.ib{width:46px;height:46px;border:0;border-radius:14px;background:var(--paper);color:var(--ink);display:grid;place-items:center;cursor:pointer;box-shadow:0 4px 16px rgba(20,30,10,.2)}
-.ib svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.ib{width:40px;height:40px;border:0;border-radius:12px;background:var(--paper);color:var(--ink);display:grid;place-items:center;cursor:pointer;box-shadow:0 4px 16px rgba(20,30,10,.2)}
+.ib svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 .ib.off{opacity:.5}
 .ib.on{background:#fff6df;box-shadow:inset 0 0 0 2px var(--honey),0 4px 16px rgba(20,30,10,.2)}
 #xhair{position:absolute;left:50%;top:50%;width:7px;height:7px;margin:-3.5px 0 0 -3.5px;border-radius:50%;background:rgba(255,255,255,.9);box-shadow:0 0 0 1.5px rgba(30,40,20,.45);display:none;pointer-events:none}
@@ -165,6 +174,8 @@ canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
 @media (max-width:600px){#clock .t{font-size:19px}#tasks{font-size:13px}.chip{font-size:13px;padding:4px 8px}#bar{max-width:calc(100vw - 120px);left:12px;transform:none}#btns{flex-direction:column;gap:6px}.ib{width:40px;height:40px}#top{width:min(250px,calc(100vw - 76px))}}
 </style>
 <script type="importmap">{"imports":{"three":"./lib/three.module.min.js"}}</script>
+<link rel="manifest" href="./manifest.json">
+<meta name="theme-color" content="#1c2616">
 <link rel="modulepreload" href="./lib/three.module.min.js">
 <link rel="modulepreload" href="./game.js">
 <link rel="modulepreload" href="./character.js"><link rel="modulepreload" href="./content.js"><link rel="modulepreload" href="./audio.js">
@@ -182,6 +193,7 @@ canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
   <div id="btns">
     <button class="ib" id="bMusic" title="Музыка" aria-label="Музыка"><svg viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg></button>
     <button class="ib" id="bSound" title="Звуки" aria-label="Звуки"><svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4.5 4.5 0 0 1 0 6"/><path d="M18 6.5a8 8 0 0 1 0 11"/></svg></button>
+    <button class="ib" id="bFull" title="На весь экран (F)" aria-label="На весь экран"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
     <button class="ib" id="bMenu" title="Меню" aria-label="Меню"><svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h14"/></svg></button>
     <button class="ib" id="bView" title="Вид от первого лица (V)" aria-label="Вид от первого лица"><svg viewBox="0 0 24 24"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.8"/></svg></button>
     <button class="ib" id="bHelp" title="Подсказка" aria-label="Подсказка"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .8-1 1.5v.7"/><path d="M12 17h.01"/></svg></button>
@@ -221,7 +233,7 @@ canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
     <button class="btn big" id="mNew" disabled>Новая игра</button>
     <button class="btn ghost big" id="mLoad" disabled>Сохранения</button>
     <div class="mrow"><button class="btn ghost" id="mHelp">Как играть</button><button class="btn ghost" id="mCredits">Авторы</button></div>
-    <div class="keys" id="keys">Ходить: WASD или стрелки · Действие: E или пробел · Семена: 1–7 · Пауза и сохранение: Esc · Камера: тянуть мышью, колесо приближает · Вид от первого лица: V</div>
+    <div class="keys" id="keys">Ходить: WASD или стрелки · Действие: E или пробел · Семена: 1–7 · Пауза и сохранение: Esc · Камера: тянуть мышью, колесо приближает · Вид от первого лица: V · Весь экран: F · Спрятать интерфейс: H · Дела: Tab</div>
   </div>
   <div class="mv" id="mv-new">
     <h3>Новая игра</h3>
@@ -253,6 +265,7 @@ canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
   <p id="pauseInfo" style="margin:0 0 6px"></p>
   <button class="btn honey big" id="pResume">Продолжить</button>
   <button class="btn big" id="pSave">Сохранить игру</button>
+  <button class="btn big" id="pFull">На весь экран</button>
   <div class="vol"><span>Музыка</span><input type="range" id="vMusic" min="0" max="100"></div>
   <div class="vol"><span>Звуки</span><input type="range" id="vSound" min="0" max="100"></div>
   <div class="vol"><span>Графика</span><div class="seg" id="pGfx"></div></div>

@@ -1,0 +1,16 @@
+{
+  "name": "Тихий хутор",
+  "short_name": "Тихий хутор",
+  "description": "Спокойная 3D-игра: домик у леса, огород, корова, колодец и вечерний костёр.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "any",
+  "background_color": "#1c2616",
+  "theme_color": "#1c2616",
+  "lang": "ru",
+  "icons": [
+    { "src": "assets/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
