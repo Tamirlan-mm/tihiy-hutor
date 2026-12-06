@@ -307,7 +307,7 @@ export const ACTIONS = {
   plant:     { clip: 'plant',        speed: 1.5,  to: 0.92, hit: 0.55 },
   water:     { clip: 'water',        speed: 1.5,  to: 0.86, hit: 0.5,  prop: 'can' },
   harvest:   { clip: 'harvest',      speed: 1.45, to: 0.9,  hit: 0.55 },
-  chop:      { clip: 'chop',         speed: 0.9,  from: 0.5, len: 1, hit: 0.72, prop: 'axe' },
+  chop:      { clip: 'idle', D: 3.0, hit: 0.683 },
   feed:      { clip: 'harvest',      speed: 1.6,  from: 0.15, to: 0.8, hit: 0.55, prop: 'hay' },
   pet:       { clip: 'interact',     speed: 1.15, from: 0.1, to: 0.85, hit: 0.5 },
   milk:      { clip: 'kneel_fix',    speed: 1.9,  from: 0.05, to: 0.78, hit: 0.65, prop: 'bucket' },

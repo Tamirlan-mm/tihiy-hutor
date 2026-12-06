@@ -80,21 +80,16 @@ class Rig {
       this.rotW(this.b[n], _q);
     }
   }
-  // голова смотрит на точку (доля w); шея берёт треть
-  look(p, w = 1) {
+  // голова смотрит на точку (доля w); шея берёт треть поворота
+  look(p, w = 1, maxAng = 1.0) {
     if (!p || w <= 0) return;
-    for (const [n, k] of [['Neck', 0.35], ['Head', 0.65]]) {
-      const bone = this.b[n]; const hp = this.pos('Head', _a);
-      const want = _b.copy(p).sub(hp).normalize();
-      // «вперёд» головы — направление лица персонажа, с учётом текущего наклона
-      bone.getWorldQuaternion(_q3);
-      const fwd = this.dirW(0, 0, 1, _c).applyQuaternion(_qi.copy(this.headRest || _qi.identity()));
-      const cur = _d.copy(fwd);
-      const curH = this.b.Head.getWorldQuaternion(_q2);
-      cur.copy(this.faceFwd).applyQuaternion(curH);
-      _q.setFromUnitVectors(cur, want);
-      _q.slerp(_qi.identity(), 1 - clamp(w * k * 1.2, 0, 1));
-      this.rotW(bone, _q);
+    for (const [n, k] of [['Neck', 0.4], ['Head', 1]]) {
+      const hp = this.pos('Head', _a), want = _b.copy(p).sub(hp).normalize();
+      const cur = _c.copy(this.faceFwd).applyQuaternion(this.b.Head.getWorldQuaternion(_q2)).normalize();
+      const ang = Math.acos(clamp(cur.dot(want), -1, 1)); if (ang < 1e-3) continue;
+      const lim = Math.min(ang, maxAng) / ang;
+      _q.setFromUnitVectors(cur, want); _q.slerp(_qi.identity(), 1 - clamp(w * k * lim * (n === 'Neck' ? 1 : 0.6), 0, 1));
+      this.rotW(this.b[n], _q);
     }
   }
   // IK двух звеньев: запястье в точку T (мировые), локоть тянется к pole
@@ -235,8 +230,7 @@ function setupChop() {
 // топор воткнут в срез: точка кромки p, рукоять наклонена от вертикали к dirOut на угол tilt
 function placeAxeEmbedded(p, dirOut, tilt) {
   const up = V(0, 1, 0).multiplyScalar(Math.cos(tilt)).addScaledVector(dirOut, Math.sin(tilt)).normalize();   // ось рукояти
-  const edge = V(0, -1, 0).addScaledVector(up, up.y).normalize().negate().negate();   // лезвие — вниз, поперёк рукояти
-  edge.copy(V(0, -1, 0)).addScaledVector(up, -V(0, -1, 0).dot(up)).normalize();
+  const edge = V(0, -1, 0).addScaledVector(up, up.y).normalize();   // лезвие — вниз, поперёк рукояти
   setAxe(AXE, p, up, edge, 0.04);
   axeRest.p.copy(AXE.position); axeRest.q.copy(AXE.quaternion);
 }
@@ -344,15 +338,13 @@ SCRIPTS.chop = (act, opts, r) => {
       if (t < T.grab) { pR = V().lerpVectors(r.W(0.25, 0.75, 0.25), handleGrip, EASE.sio(clamp(t / T.grab, 0, 1))); }
       else pR = axePt(AXE.userData.gripR, V());
       const hd = V(0, 1, 0).applyQuaternion(AXE.quaternion);
-      r.ik('R', pR.addScaledVector(gripOffset('R', r, hd), 1), pole('R'), wR * w);
-      if (t >= T.grab) r.hand('R', handFingers('R', r, hd), hd, wR * w);
+      grip(r, 'R', pR, hd, pole('R'), wR * w, t >= T.grab ? 1 : 0);
       // левая: полено → рукоять
       let pL;
       if (!s.logPlaced && t < T.logSet) pL = logObj.visible ? logObj.position.clone().add(r.dirW(-0.12, 0.17, -0.02)) : r.W(-0.3, 0.7, 0.2);
       else if (t < T.grip) { const k = EASE.sio(clamp((t - T.logSet) / (T.grip - T.logSet), 0, 1)); pL = V().lerpVectors(V(c.x, 0.5, c.z).add(r.dirW(-0.12, 0.25, -0.05)), axePt(AXE.userData.gripL), k); }
       else pL = axePt(AXE.userData.gripL, V());
-      r.ik('L', pL.addScaledVector(gripOffset('L', r, hd), t >= T.grip ? 1 : 0), pole('L'), wL * w);
-      if (t >= T.grip) r.hand('L', handFingers('L', r, hd), hd, wL * w);
+      grip(r, 'L', pL, hd, pole('L'), wL * w, t >= T.grip ? 1 : 0);
       // взгляд: на колоду / полено
       r.look(V(c.x, 0.7, c.z), w * 0.8);
       // после удара — топор остаётся в колоде
@@ -365,13 +357,16 @@ SCRIPTS.chop = (act, opts, r) => {
     },
   };
 };
-// где запястье относительно точки хвата: кулак обхватывает рукоять, запястье — чуть «назад» от пальцев
-function handFingers(side, r, hd) {
-  // пальцы — поперёк рукояти, от плеча к рукояти
-  const sh = r.pos('UpperArm' + side, V()), p = r.pos('Fist' + side, V());
-  const f = p.sub(sh); f.addScaledVector(hd, -f.dot(hd)); if (f.lengthSq() < 1e-6) f.set(0, -1, 0); return f.normalize();
+// кисть обхватывает рукоять в точке g (мировые), ось рукояти hd. hold 0..1 — насколько «держит» (иначе просто тянется к точке)
+const WRIST = 0.06;
+function grip(r, side, g, hd, pole, w, hold = 1) {
+  if (w <= 0.001) return;
+  const sh = r.pos('UpperArm' + side, V());
+  const f = V().copy(g).sub(sh); f.addScaledVector(hd, -f.dot(hd)); if (f.lengthSq() < 1e-6) f.set(0, -1, 0); f.normalize();
+  const wrist = V().copy(g).addScaledVector(f, -WRIST * (0.4 + 0.6 * hold));
+  r.ik(side, wrist, pole, w);
+  if (hold > 0) r.hand(side, f, hd, w * hold);
 }
-function gripOffset(side, r, hd) { return handFingers(side, r, hd).multiplyScalar(-0.055); }
 
 function splitLog(logObj, r, c) {
   if (!logObj.visible) { logObj.removeFromParent(); return; }
