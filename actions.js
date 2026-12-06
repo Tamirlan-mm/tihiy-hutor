@@ -206,7 +206,7 @@ function idleLook(dt, r, PL) {
 
 /* ---------- инициализация ---------- */
 export function initActions(ctx) {
-  G = ctx;
+  G = ctx; window.__AC = { TUNE, FX, layer };
   FX.init(ctx.scene);
   CH.setActionLayer(layer);
   ctx.scene.add(world);
@@ -419,3 +419,196 @@ export function cameraOffset(dt, out) {
   shakeT += dt; shakeA *= Math.exp(-dt * 14);
   return out.set(Math.sin(shakeT * 61) * shakeA, Math.sin(shakeT * 47 + 1) * shakeA, Math.sin(shakeT * 53 + 2) * shakeA * 0.6);
 }
+
+/* =================================================================
+   ЖИВОТНЫЕ: точки на спине, реакция на ласку, разнообразие покоя,
+   еда. animalPost() вызывается из game.js сразу после микшера животного.
+   ================================================================= */
+const _ray = new THREE.Raycaster(), _up = V(0, 1, 0);
+// мировая точка по локальным координатам животного (x вправо от морды, z — к морде), в долях полуширины/полудлины
+function animalPt(an, fx, fz, out = V()) {
+  const g = an.a.g, ry = g.rotation.y, lx = fx * an.hw, lz = fz * an.hl;
+  return out.set(g.position.x + lx * Math.cos(ry) + lz * Math.sin(ry), 0, g.position.z - lx * Math.sin(ry) + lz * Math.cos(ry));
+}
+// высота поверхности животного над точкой (луч сверху по сетке со скинингом)
+function animalTop(an, p) {
+  const meshes = []; an.a.obj.traverse(o => { if (o.isMesh) meshes.push(o); });
+  an.a.g.updateMatrixWorld(true);
+  for (const m of meshes) if (m.isSkinnedMesh) { m.computeBoundingSphere(); m.computeBoundingBox && m.computeBoundingBox(); }
+  _ray.set(V(p.x, 4, p.z), V(0, -1, 0)); _ray.far = 5;
+  const hit = _ray.intersectObjects(meshes, false)[0];
+  return hit ? hit.point.y : null;
+}
+const bone = (an, n) => (an._b || (an._b = {}))[n] !== undefined ? an._b[n] : (an._b[n] = an.a.obj.getObjectByName(n) || null);
+function rotBoneW(b, axis, ang) {
+  if (!b || !ang) return;
+  b.parent.getWorldQuaternion(_q2); b.getWorldQuaternion(_q3);
+  _q3.premultiply(_q.setFromAxisAngle(axis, ang));
+  b.quaternion.copy(_q2.invert().multiply(_q3)); b.updateMatrixWorld(true);
+}
+export const TUNE = { graze: { cow: 1.5, sheep: 1.5, pig: 0.8, horse: 1.6 }, parts: [0.3, 0.5, 0.2] };
+const ANIM_LOOK = { cow: 1, sheep: 1, pig: 0.8, horse: 1 };
+export function animalPost(an, dt, walking) {
+  const x = an._x || (an._x = { tail: Math.random() * 6, flick: rand(2, 6), flickA: 0, graze: 0, grazeW: 0, grazeT: rand(4, 14), look: 0, lookYaw: 0, pet: 0, eat: 0, chew: 0, ear: 0 });
+  const g = an.a.g, P = G && G.P && G.P.g; g.updateMatrixWorld(true);
+  const ry = g.rotation.y, F = V(Math.sin(ry), 0, Math.cos(ry)), pitchAx = V().crossVectors(_up, F).normalize();
+  // --- что делаем ---
+  x.pet = Math.max(0, x.pet - dt); x.eat = Math.max(0, x.eat - dt);
+  if (!walking) { x.grazeT -= dt; if (x.grazeT <= 0) { x.graze = x.graze ? 0 : 1; x.grazeT = x.graze ? rand(4, 8) : rand(8, 18); } }
+  else { x.graze = 0; }
+  const near = P ? Math.hypot(P.position.x - g.position.x, P.position.z - g.position.z) : 99;
+  const wantLook = (x.pet > 0 || (near < 3.2 && !walking && !x.eat)) ? 1 : 0;
+  const wantGraze = x.eat > 0 ? 1 : (x.pet > 0 || wantLook ? 0 : x.graze);
+  x.look += (wantLook - x.look) * Math.min(1, dt * 3);
+  x.grazeW += (wantGraze - x.grazeW) * Math.min(1, dt * (wantGraze ? 1.6 : 2.4));
+  // --- голова: опустить к траве / повернуть к игроку ---
+  const neck = bone(an, 'Neck'), head = bone(an, 'Head');
+  if (x.grazeW > 0.01) {
+    const down = (TUNE.graze[an.rec.k] ?? 0.9) * EASE.sio(x.grazeW);
+    x.chew += dt * 7;
+    const [k0, k1, k2] = TUNE.parts;
+    rotBoneW(bone(an, 'Shoulders'), pitchAx, down * k0);
+    rotBoneW(neck, pitchAx, down * k1);
+    rotBoneW(head, pitchAx, down * k2 + Math.sin(x.chew) * 0.06 * x.grazeW);
+  }
+  if (x.look > 0.01 && P && head) {
+    const hp = V().setFromMatrixPosition(head.matrixWorld);
+    const to = V(P.position.x - hp.x, 0, P.position.z - hp.z);
+    let ang = Math.atan2(to.x, to.z) - ry; ang = Math.atan2(Math.sin(ang), Math.cos(ang));
+    ang = clamp(ang, -1.0, 1.0) * (ANIM_LOOK[an.rec.k] || 1);
+    x.lookYaw += (ang - x.lookYaw) * Math.min(1, dt * 4);
+    const k = EASE.sio(x.look);
+    rotBoneW(neck, _up, x.lookYaw * 0.5 * k);
+    rotBoneW(head, _up, x.lookYaw * 0.45 * k);
+    if (x.pet > 0) { const nuzzle = Math.min(1, x.pet) * 0.22; rotBoneW(head, F, Math.sign(x.lookYaw || 1) * nuzzle * (0.7 + 0.3 * Math.sin(x.tail * 0.6))); rotBoneW(head, pitchAx, -0.12 * Math.min(1, x.pet)); }
+  }
+  // --- хвост: лёгкие взмахи, при ласке — виляет ---
+  x.flick -= dt; if (x.flick <= 0) { x.flick = rand(2.5, 7); x.flickA = 1; }
+  x.flickA = Math.max(0, x.flickA - dt * 1.2);
+  const wag = x.pet > 0 ? Math.min(1, x.pet * 2) : 0;
+  x.tail += dt * (5 + wag * 9);
+  const amp = 0.08 + x.flickA * 0.45 + wag * 0.5;
+  for (let i = 1; i <= 4; i++) rotBoneW(bone(an, 'Tail' + i), _up, Math.sin(x.tail - i * 0.7) * amp * 0.35);
+  // еда: сено под мордой тает
+  if (x.hay) {
+    const h = x.hay; h.userData.t += dt;
+    const k = clamp(h.userData.t / h.userData.dur, 0, 1);
+    if (Math.random() < dt * 2) FX.solid('box', h.position.clone().add(V(rand(-0.1, 0.1), 0.08, rand(-0.1, 0.1))), V(rand(-0.4, 0.4), rand(0.4, 0.9), rand(-0.4, 0.4)), V(0.006, 0.006, 0.07), '#d8bd58', { life: 0.7, floor: 0.01, spin: 6 });
+    h.scale.setScalar(Math.max(0.05, 1 - k * 0.92));
+    if (k >= 1) { h.removeFromParent(); x.hay = null; }
+  }
+}
+
+/* ---------- погладить ---------- */
+SCRIPTS.pet = (act, opts, r) => {
+  const an = opts.target && opts.target.animal; if (!an) return null;
+  const D = act.D, k = an.rec.k;
+  const toHead = r.toL(animalPt(an, 0, 1)), side = toHead.x >= 0 ? 'R' : 'L', sg = side === 'R' ? 1 : -1;
+  // ближняя к герою сторона спины
+  const me = r.o, g = an.a.g, ry = g.rotation.y;
+  const lxP = (me.x - g.position.x) * Math.cos(ry) - (me.z - g.position.z) * Math.sin(ry);
+  const sx = Math.sign(lxP || 1) * 0.35;
+  const pts = [0.45, 0.2, -0.05, -0.3].map(fz => { const p = animalPt(an, sx, fz); const y = animalTop(an, p); p.y = (y ?? (G.ANIMALS[k].h * 0.7)) + 0.03; return p; });
+  const backY = pts[1].y, low = backY < 0.8;
+  const headB = bone(an, 'Head'), headP = headB ? V().setFromMatrixPosition(headB.matrixWorld) : pts[0].clone().add(V(0, 0.3, 0));
+  const T = { reach: 0.45, s0: 0.5, end: D - 0.15 };
+  const strokes = 3, sd = 0.62;            // три поглаживания по спине от шеи к крупу
+  const tStroke = t => (t - T.s0) / sd;    // номер и фаза
+  const along = (u, out) => {             // точка на спине, u 0..1 от шеи
+    const f = u * (pts.length - 1), i = Math.min(pts.length - 2, Math.floor(f)), k2 = f - i;
+    return out.lerpVectors(pts[i], pts[i + 1], k2);
+  };
+  const tEndStroke = T.s0 + strokes * sd;
+  const K = {
+    w: [[0, 0], [0.3, 1, 'out'], [tEndStroke + 0.25, 1], [T.end, 0, 'io']],
+    lean: [[0, 0], [T.reach, low ? 0.45 : 0.18], [tEndStroke, low ? 0.45 : 0.2], [T.end, 0]],
+    crouch: [[0, 0], [T.reach, low ? 0.75 : 0], [tEndStroke, low ? 0.75 : 0], [T.end, 0]],
+  };
+  let calls = 0; const s = { hearts: [0.9, 2.0] };
+  an._x && (an._x.pet = D);
+  return {
+    update(dt, r, t) {
+      const w = key(K.w, t);
+      mixClip('crouch_idle', key(K.crouch, t));
+      r.spine(key(K.lean, t), sg * 0.12 * w, 0, w);
+      if (an._x) an._x.pet = Math.max(an._x.pet, 0.5);
+      // рука
+      const p = V();
+      if (t < T.s0) { const k2 = EASE.sio(clamp(t / T.reach, 0, 1)); p.lerpVectors(r.W(sg * 0.2, 0.6, 0.15), along(0, V()).add(V(0, 0.12, 0)), k2); }
+      else if (t < tEndStroke) {
+        const u = tStroke(t), ph = u - Math.floor(u);
+        if (ph < 0.62) { const k2 = EASE.sio(ph / 0.62); along(k2, p); p.y += 0.015 * Math.sin(k2 * Math.PI); }      // ведём по шерсти
+        else { const k2 = EASE.sio((ph - 0.62) / 0.38); along(1 - k2, p); p.y += Math.sin(k2 * Math.PI) * 0.12; }   // поднять и вернуть к шее
+      } else {
+        // напоследок похлопать по шее
+        const k2 = clamp((t - tEndStroke) / 0.5, 0, 1); along(0, p); p.y += 0.05 + Math.abs(Math.sin(k2 * Math.PI * 2)) * 0.07;
+      }
+      const pole = r.W(sg * 0.6, 0.3, -0.3);
+      const fing = V().copy(along(1, V())).sub(along(0, V())).normalize().add(V(0, -0.6, 0)).normalize();
+      r.ik(side, p.addScaledVector(fing, -0.05), pole, w);
+      r.hand(side, fing, r.dirW(0, 0, 1), w * 0.8);
+      r.look(V().lerpVectors(headP, pts[1], 0.4), w);
+      // сердечки и голос
+      for (let i = 0; i < s.hearts.length; i++) if (t >= s.hearts[i] && calls <= i) { calls++; FX.hearts(V().copy(headP).add(V(0, 0.25, 0)), 2 + i); }
+    },
+    stop() { clearMixes(); },
+  };
+};
+
+/* ---------- покормить: охапка сена в руках → положить у морды → животное ест ---------- */
+SCRIPTS.feed = (act, opts, r) => {
+  const an = opts.target && opts.target.animal; if (!an) return null;
+  const D = act.D;
+  const hay = PR.hay(); world.add(hay); hay.visible = false;
+  const drop = animalPt(an, 0, 1.25); drop.y = 0.06;
+  const dl = r.toL(drop);
+  const T = { pop: 0.15, show: 0.65, bend: 1.35, put: 1.6, release: 1.8, end: D - 0.15 };
+  const K = {
+    w: [[0, 0], [0.2, 1, 'out'], [T.release + 0.15, 1], [T.end, 0, 'io']],
+    // охапка в руках (лок.): у груди → чуть выше, «показать» → вниз к земле у морды
+    p: [[T.pop, [0, 0.72, 0.3]], [T.show, [0, 0.86, 0.36], 'back'], [T.bend, [dl.x * 0.7, 0.4, Math.max(0.35, dl.z - 0.1)], 'io'], [T.put, [dl.x, 0.12, dl.z], 'out']],
+    lean: [[0, 0], [T.show, -0.05], [T.bend, 0.35], [T.put, 0.55, 'out'], [T.release + 0.1, 0.5], [T.end, 0]],
+    crouch: [[0, 0], [T.show, 0], [T.bend, 0.6], [T.put, 0.95, 'out'], [T.release + 0.1, 0.9], [T.end, 0]],
+  };
+  const s = { placed: false };
+  const tmp = [];
+  return {
+    update(dt, r, t) {
+      const w = key(K.w, t);
+      mixClip('crouch_idle', key(K.crouch, t));
+      r.spine(key(K.lean, t), 0, 0, w);
+      if (!s.placed) {
+        if (t >= T.pop) {
+          hay.visible = true;
+          const pp = key(K.p, t, tmp); hay.position.copy(r.W(pp[0], pp[1], pp[2])); hay.rotation.set(0, r.yaw, 0);
+          const k = clamp((t - T.pop) / 0.2, 0, 1), sq = k < 1 ? EASE.back(k) : 1;
+          hay.scale.set(sq * (1 + 0.15 * Math.sin(k * Math.PI)), sq * (1 - 0.1 * Math.sin(k * Math.PI)), sq);
+          if (k < 1 && !s.popped) { s.popped = true; FX.sparkle(hay.position, 4, '#f3e3a0'); }
+        }
+        if (t >= T.put) {
+          s.placed = true; hay.position.copy(drop); hay.scale.set(1.1, 0.8, 1.1);
+          G.sfx && G.sfx('wood_drop', 0.2);
+          for (let i = 0; i < 8; i++) FX.solid('box', drop.clone().add(V(0, 0.1, 0)), V(rand(-0.8, 0.8), rand(0.6, 1.4), rand(-0.8, 0.8)), V(0.006, 0.006, 0.08), i % 2 ? '#dcc061' : '#c9a947', { life: rand(0.8, 1.2), floor: 0.01, spin: 8 });
+          FX.dust(drop, 3, '#e3d39a', 0.1);
+          if (an._x) { an._x.eat = 7; hay.userData.t = 0; hay.userData.dur = 7; an._x.hay = hay; }
+          an.hold = Math.max(an.hold || 0, 7.5);
+        }
+      } else {
+        // охапка мягко оседает
+        const k = clamp((t - T.put) / 0.25, 0, 1); if (!an._x || an._x.hay === hay) hay.scale.set(1.1 - 0.1 * k, 0.8 + 0.2 * EASE.back(k), 1.1 - 0.1 * k);
+      }
+      // руки — с боков охапки
+      const hd = r.dirW(1, 0, 0);
+      const c = hay.visible ? hay.position.clone() : r.W(0, 0.72, 0.3);
+      const hold = t < T.release ? 1 : 0;
+      const wh = w * (t < T.pop ? clamp(t / T.pop, 0, 1) : 1);
+      const off = 0.2 + (1 - hold) * 0.08;
+      r.ik('R', c.clone().addScaledVector(hd, off).add(V(0, 0.02, 0)), r.W(0.6, 0.4, -0.2), wh);
+      r.ik('L', c.clone().addScaledVector(hd, -off).add(V(0, 0.02, 0)), r.W(-0.6, 0.4, -0.2), wh);
+      r.hand('R', V().copy(hd).negate().add(V(0, -0.3, 0)), r.dirW(0, 0, 1), wh * hold);
+      r.hand('L', V().copy(hd).add(V(0, -0.3, 0)), r.dirW(0, 0, 1), wh * hold);
+      const hb = bone(an, 'Head'); r.look(hb ? V().setFromMatrixPosition(hb.matrixWorld) : drop, w * 0.7);
+    },
+    stop() { clearMixes(); if (!s.placed) hay.removeFromParent(); },
+  };
+};
