@@ -11,9 +11,11 @@
 | LowPoly Survival Pack | https://opengameart.org/content/lowpoly-survival-pack | топор, брёвна (`assets/village.glb`) |
 | Stylized Nature MegaKit | https://opengameart.org/content/stylized-nature-megakit | деревья, ели, кусты, трава, цветы, камни (`assets/nature.glb`) |
 | LowPoly Animated Farm Animal Pack | https://opengameart.org/content/lowpoly-animated-farm-animal-pack | корова, овца, свинья, лошадь (`assets/*.fbx`) |
-| Ultimate Animated Character Pack | https://opengameart.org/content/animated-characters-pack | фермерша (Cowboy_Female), фермер (Casual_Male) |
+| Ultimate Animated Character Pack | https://opengameart.org/content/animated-characters-pack | 8 героев для создания персонажа: Cowboy_Female/Male, Casual_Female, Casual2_Female/Male, Casual3_Female/Male, Casual_Bald (`assets/chars/*.json` — только сетка и скелет, без анимаций) |
+| Universal Animation Library (Standard) | https://opengameart.org/content/universal-animation-library | ходьба, бег, стояние, сидение, подбор, работа на коленях и др. (`assets/anim/ual.json`) |
+| Universal Animation Library 2 (Standard) | https://opengameart.org/content/universal-animation-library-2 | посадка, полив, сбор урожая, рубка дров, «ура», бросок (заброс удочки), лечь/встать и др. (`assets/anim/ual.json`) |
 
-Статичные модели переконвертированы из OBJ в GLB, текстуры уменьшены до 512 px. У персонажей перекрашена кожа.
+Статичные модели переконвертированы из OBJ в GLB, текстуры уменьшены до 512 px. У персонажей перекрашена кожа; сетки героев пересохранены в компактный JSON. Анимации библиотек UAL переносятся на скелет героев прямо в игре (character.js), из файлов взяты только нужные клипы.
 
 ## Звуки и музыка — OpenGameArt (CC0)
 
