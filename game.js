@@ -268,7 +268,7 @@ function buildWorld() {
   fireMesh = make('Bonfire_Lit', { s: 2.6, x: FIRE.x, z: FIRE.z, shadow: false });
   fireMesh.traverse(m => { if (m.isMesh) [].concat(m.material).forEach(mt => { if (mt.name === 'Fire') mt.visible = false; }); });   // белые «шипы» заменяет живое пламя
   fire = createFire(scene, FIRE.x, FIRE.z, { ash: 2.1 });
-  make('Bench_1', { s: K, x: FIRE.x, z: FIRE.z + 2, r: Math.PI }); make('Bench_1', { s: K, x: FIRE.x - 2.1, z: FIRE.z + 0.2, r: -Math.PI / 2 });
+  make('Bench_1', { s: K, x: FIRE.x, z: FIRE.z + 2, r: Math.PI }); make('Bench_1', { s: K, x: FIRE.x - 2.1, z: FIRE.z + 0.2, r: Math.PI / 2 });   // сиденьем к огню, как и первая
   colliders.push({ x: FIRE.x - 0.55, z: FIRE.z + 2.05, r: 0.42 }, { x: FIRE.x + 0.55, z: FIRE.z + 2.05, r: 0.42 }, { x: FIRE.x - 2.15, z: FIRE.z - 0.35, r: 0.42 }, { x: FIRE.x - 2.15, z: FIRE.z + 0.75, r: 0.42 });
   make('WoodLog', { s: 0.3, x: FIRE.x + 2.1, z: FIRE.z - 0.3, r: 0.4 });
   fireLight = new THREE.PointLight(0xff9a3c, 0, 14, 1.5); fireLight.position.set(FIRE.x, 1.1, FIRE.z); scene.add(fireLight);
