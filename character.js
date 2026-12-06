@@ -211,13 +211,11 @@ export function getClip(proto, name) {
   tr.push(new THREE.VectorKeyframeTrack(body.name + '.position', times, bodyPos));
   FEET.forEach(([, fn], k) => tr.push(new THREE.VectorKeyframeTrack(fn + '.position', times, footPos[k])));
   const clip = new THREE.AnimationClip(name, (d.n - 1) / ANIM_FPS, tr);
-  // скорость шага: опорная стопа едет назад относительно тела; скорость = размах по z / время движения назад
+  // скорость шага: опорная стопа (низко и едет назад относительно тела) — медиана скорости в этих кадрах
   const sp = [];
   for (let k = 0; k < 2; k++) {
-    const z = footZ[k], n = d.n - 1; let back = 0;
-    for (let f = 0; f < n; f++) if (z[f + 1] < z[f]) back++;
-    const range = Math.max(...z) - Math.min(...z);
-    if (back > 1 && range > 1) sp.push(range / (back / ANIM_FPS));
+    const z = footZ[k], y = footY[k], ymn = Math.min(...y), yr = Math.max(...y) - ymn;
+    for (let f = 0; f < d.n - 1; f++) if (z[f + 1] < z[f] && y[f] < ymn + yr * 0.25) sp.push((z[f] - z[f + 1]) * ANIM_FPS);
   }
   sp.sort((a, b) => a - b);
   // моменты касания земли (для звука шагов)
@@ -399,7 +397,7 @@ function showProp(name, on) {
 function hideProps() { for (const k in PL.props) PL.props[k].visible = false; }
 
 /* --- ходьба и стояние --- */
-export const GAIT_FIX = { walk: 1.0, jog: 1.0, sprint: 1.0, carry: 1.0 };
+export const GAIT_FIX = { walk: 1.0, jog: 1.1, sprint: 1.0, carry: 1.0 };   // подобрано по проскальзыванию стоп
 function gaitSpeed(name) { const c = getClip(PL.inst.proto, name); return Math.max(0.2, c.userData.speed * PL.inst.scale * (GAIT_FIX[name] || 1)); }
 // Вызывать каждый кадр, когда игрок свободен. speed — м/с по земле
 export function locomote(speed, dt) {
@@ -420,7 +418,7 @@ export function locomote(speed, dt) {
     return;
   }
   PL.idleT = 0; PL.variant = null;
-  let name = PL.carry ? 'carry' : speed < 1.2 ? 'walk' : speed < 4.0 ? 'jog' : 'sprint';
+  let name = PL.carry ? 'carry' : speed < 1.2 ? 'walk' : 'jog';      // бег трусцой и на Shift: у спринта стопы скользят
   const a = play(i, name, { fade: 0.2 });
   if (a) a.timeScale = clamp(speed / gaitSpeed(name), 0.5, 2.2);
   // шаги
