@@ -1006,7 +1006,7 @@ $('ui').style.display = 'none';
 X.init({
   THREE, scene, camera, T, inter, colliders, avoid, inAvoid, groundY, make, pathStrip, addWind, makeSoilTexture, windU, skyU,
   CROPS, PRODUCTS, ANIMALS, TASKS, MAX_BEDS, bedPos, bedObjs, soilMat, refreshBed, PEN, SHOP, CHOP, isTouch, keys, input,
-  actAnim, sfx, toast, popAt, progress, done, updateBar, updateHud, info, splash, rand, clamp, lerp, smooth, plural, coinsW,
+  actAnim, sfx, hasSfx: n => !!SND[n], toast, popAt, progress, done, updateBar, updateHud, info, splash, rand, clamp, lerp, smooth, plural, coinsW,
   get S() { return S; }, get P() { return P; }, get mode() { return mode; }, get dayF() { return dayF; }, get busy() { return busy; },
   get camYaw() { return camYaw; }, set camYaw(v) { camYaw = v; },
 });

@@ -65,6 +65,8 @@ export const dbg = () => ({ G, Pond, Orchard, Forage });
 export function init(ctx) {
   G = ctx;
   G.fly = fly;
+  // новый звук, если звуковой модуль его уже добавил, иначе — похожий из имеющихся (или тишина)
+  G.snd = (name, fallback, vol) => { const n = G.hasSfx && G.hasSfx(name) ? name : fallback; if (n) G.sfx(n, vol); };
   G.ru = ru;
   Object.assign(G.PRODUCTS, NEW_PRODUCTS);
   Object.assign(G.TASKS, NEW_TASKS);
@@ -112,7 +114,7 @@ export function newDay() {
   if (S.upg.sprinkler) {
     let n = 0;
     for (let i = 0; i < S.beds; i++) { const b = S.bed[i]; if (b.c && b.st < 3 && !b.w) { b.w = true; watered(b); n++; } }
-    sprayT = 16; if (n) notes.push('Дождеватель полил грядки.');
+    sprayT = 16; sprayHiss = true; if (n) notes.push('Дождеватель полил грядки.');
   }
   if (S.upg.trough) {
     let fed = 0, hungry = 0;
@@ -158,7 +160,7 @@ export function barChips() {
 }
 
 /* ---------- лавка ---------- */
-const bought = (msg) => { G.sfx('coins', 0.5); G.toast(msg); G.done('upgrade'); };
+const bought = (msg) => { G.sfx('coins', 0.5); G.snd('upgrade', null, 0.6); G.toast(msg); G.done('upgrade'); };
 function cheapestUpgrade() {
   const S = G.S; let m = 1e9;
   for (let i = 0; i < S.beds; i++) { const L = lv(S.bed[i]); if (L < 4) m = Math.min(m, BED_LV[L + 1].price); }
@@ -207,6 +209,7 @@ export function shopRows(tab, rows, row, reg) {
 const deco = [];          // по грядке: { g, key }
 let sprinkler = null, sprayT = 0, spray = null, trough = null;
 const sprCol = { x: SPRINKLER.x, z: SPRINKLER.z, r: 0.2 };
+let sprayHiss = false;
 const M = {};
 function mats() {
   if (M.wood) return M;
@@ -287,6 +290,7 @@ function updateSprinkler(dt) {
   for (let k = flashes.length - 1; k >= 0; k--) { const f = flashes[k]; f.t += dt; const s = 1 + Math.sin(Math.min(1, f.t * 2) * Math.PI) * 0.12; deco[f.i].g.scale.set(s, 1, s); if (f.t > 0.5) { deco[f.i].g.scale.set(1, 1, 1); flashes.splice(k, 1); } }
   if (!sprinkler.visible) { spray.visible = false; return; }
   const head = sprinkler.userData.head;
+  if (sprayHiss && sprayT > 0 && G.P && G.P.g.position.distanceTo(sprinkler.position) < 14) { sprayHiss = false; G.snd('sprinkler', null, 0.4); }
   if (sprayT > 0 || G.S.rain > 0) head.rotation.y += dt * (sprayT > 0 ? 3.2 : 0.6);
   sprayT = Math.max(0, sprayT - dt);
   spray.visible = sprayT > 0 || spray.userData.alive > 0;

@@ -68,7 +68,7 @@ export function init(ctx) {
 
 /* ---------- состояние рыбалки (не сохраняется) ---------- */
 let st = 'off', stT = 0, biteAt = 0, nib = [], tension = 0, prog = 0, over = 0, fish = null, pullT = 0, pulling = false;
-let rodPitch = 0.6, camAssist = 0, prevPos = null, dip = 0;
+let rodPitch = 0.6, camAssist = 0, prevPos = null, dip = 0, reelTick = 0;
 const castTo = new THREE.Vector3(), relFrom = new THREE.Vector3(), bob = new THREE.Vector3(), tip = new THREE.Vector3(), grip = new THREE.Vector3();
 export const holdsPlayer = () => st === 'cast' || st === 'wait' || st === 'bite' || st === 'reel' || st === 'catch';
 
@@ -401,7 +401,7 @@ function startCast() {
   const d = G.rand(2.0, 2.8), side = G.rand(-0.8, 0.8);
   castTo.set(TIP.x - DD.x * d + PERP.x * side, WATER_Y, TIP.z - DD.z * d + PERP.z * side);
   camAssist = 1.2;
-  G.sfx('click', 0.2);
+  G.snd('cast', 'click', 0.3);
 }
 function waitTime(extra = 0) { return (G.rand(5, 13) * rodP().wait * (G.S.rain > 0 ? 0.7 : 1)) + extra; }
 function startWait(extra = 0) {
@@ -412,7 +412,7 @@ function startWait(extra = 0) {
 function bite() {
   st = 'bite'; stT = 0;
   ripple(bob.x, bob.z, 0.9, 1.0); splash(bob.x, bob.z, 10, 0.6);
-  G.sfx('pop_2', 0.55); G.popAt(bob.x, 0.7, bob.z, '!');
+  G.snd('bite', 'pop_2', 0.55); G.popAt(bob.x, 0.7, bob.z, '!');
 }
 function hook() {
   fish = pickFish(); st = 'reel'; stT = 0; tension = 0.3; prog = 0; over = 0; pulling = false; pullT = 0.8;
@@ -431,7 +431,7 @@ function catchFish() {
   S.fishLog[f.id] = (S.fishLog[f.id] || 0) + 1;
   const first = S.fishLog[f.id] === 1;
   splash(bob.x, bob.z, 22, 1); ripple(bob.x, bob.z, 1, 1.2); bobber.visible = false;
-  G.sfx('water_2', 0.45); G.sfx('pop_1', 0.6);
+  G.snd('fish_splash', 'water_2', 0.45); G.sfx('pop_1', 0.6);
   // рыба взлетает из воды к рукам
   // рыба выпрыгивает из воды, бьёт хвостом в воздухе и плюхается в ведёрко
   const m = fishMesh(f); G.scene.add(m); const from = bob.clone(), to = BUCKET.clone().add(new THREE.Vector3(0, 0.22, 0)), t0 = performance.now();
@@ -440,7 +440,7 @@ function catchFish() {
     m.position.lerpVectors(from, to, e); m.position.y += Math.sin(t * Math.PI) * 1.9;
     m.rotation.set(-Math.cos(t * Math.PI) * 1.1, Math.atan2(to.x - from.x, to.z - from.z), Math.sin(performance.now() / 45) * 0.45 * (1 - t));
     if (t > 0.85) m.scale.setScalar(f.len * 1.35 * (1 - (t - 0.85) / 0.15 * 0.9));
-    if (t < 1) requestAnimationFrame(step); else { G.scene.remove(m); G.sfx('pop_2', 0.4); }
+    if (t < 1) requestAnimationFrame(step); else { G.scene.remove(m); G.snd('bucket', 'pop_2', 0.4); }
   };
   step();
   G.popAt(SPOT.x, 2.1, SPOT.z, `+1 ${f.name.toLowerCase()}`);
@@ -501,7 +501,7 @@ export function update(dt) {
         if (!bobber.visible) { bobber.visible = true; relFrom.copy(tip); }
         const k = Math.min(1, (stT - 0.45) / 0.65);
         bob.lerpVectors(relFrom, castTo, k); bob.y += Math.sin(k * Math.PI) * 1.2;
-        if (k >= 1) { bob.copy(castTo); ripple(bob.x, bob.z, 0.5, 1.1); splash(bob.x, bob.z, 8, 0.4); G.sfx('water_2', 0.18); startWait(); }
+        if (k >= 1) { bob.copy(castTo); ripple(bob.x, bob.z, 0.5, 1.1); splash(bob.x, bob.z, 8, 0.4); G.snd('plop', 'water_2', 0.25); startWait(); }
       } else bob.copy(tip);
       sag = 0.05; break;
     }
@@ -539,6 +539,7 @@ function syncBite() {
 function reel(dt, R, wy) {
   pullT -= dt;
   if (pullT <= 0) { pulling = !pulling; pullT = pulling ? G.rand(0.5, 1.0) + fish.str * 0.6 : G.rand(0.9, 2.2) * (1.2 - fish.str * 0.5); if (pulling) { ripple(bob.x, bob.z, 0.5, 0.7); G.sfx('water_2', 0.12); } }
+  if (hold && (reelTick -= dt) < 0) { reelTick = 0.32; G.snd('reel', null, 0.25); }   // треск катушки — если звук появится
   let gain = hold ? 0.62 : -1.0;
   if (pulling) gain += fish.str * (hold ? 1.15 : 0.45);
   tension = Math.max(0, Math.min(1, tension + gain * dt * (gain > 0 ? R.ten : 1)));

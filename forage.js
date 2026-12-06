@@ -82,7 +82,7 @@ function pick(i) {
   G.actAnim('harvest', 0.85, () => {
     if (f.taken) return;
     f.taken = true; G.S.prod[f.k] = (G.S.prod[f.k] || 0) + f.n;
-    G.sfx(f.k === 'berry' ? 'pop_2' : 'pop_1', 0.7); G.popAt(f.x, 1.2, f.z, `+${G.ru(f.n, d.f)}`);
+    G.snd('rustle', f.k === 'berry' ? 'pop_2' : 'pop_1', 0.7); G.popAt(f.x, 1.2, f.z, `+${G.ru(f.n, d.f)}`);
     G.fly(d.fly || porcini(1, 0), f.x, 0.4, f.z, f.k === 'mushroom' ? 0.3 : 0.22);
     G.progress('forage'); G.updateBar();
     rebuild();
