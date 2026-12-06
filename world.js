@@ -168,11 +168,14 @@ export const isReserved = (x, z, pad = 0) => RESERVED.some(a => a.r ? Math.hypot
 
 /* ---------- инстансинг готовой модели (лес у края поляны, папоротники) ---------- */
 // каждый сектор — отдельный вызов отрисовки, а они дороже треугольников и на ПК, и на телефоне
-const MIN_PER_SECTOR = 12;
+const MIN_PER_SECTOR = 12, HEAVY_TRIS = 20000;
 export function instanceModel(scene, t, list, opt = {}) {
   // list: [{x,y,z,s,rot}] → по секторам, чтобы камера отсекала невидимые
-  // сектор ради отсечения камерой имеет смысл, только если в нём хватает экземпляров: каждый сектор — свой вызов отрисовки
-  const SECT = Math.max(1, Math.min(opt.sectors || 6, Math.round(list.length / MIN_PER_SECTOR))), groups = Array.from({ length: SECT }, () => []);
+  // сектор ради отсечения камерой имеет смысл, только если в нём много треугольников: каждый сектор — свой вызов отрисовки.
+  // Тяжёлые модели (деревья) делим как просили, мелочь (камни, кусты, цветы) — крупнее.
+  let triPer = 0; t.obj.traverse(m => { if (m.isMesh) { const g = m.geometry; triPer += (g.index ? g.index.count : g.attributes.position.count) / 3; } });
+  const want = opt.sectors || 6, heavy = triPer * list.length > HEAVY_TRIS;
+  const SECT = heavy ? want : Math.max(1, Math.min(want, Math.round(list.length / MIN_PER_SECTOR))), groups = Array.from({ length: SECT }, () => []);
   for (const p of list) groups[Math.floor(((Math.atan2(p.z, p.x) / (Math.PI * 2)) + 1) % 1 * SECT) % SECT].push(p);
   t.obj.updateMatrixWorld(true);
   const off = new THREE.Matrix4().makeTranslation(-t.cx, -t.minY, -t.cz), M = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), S = new THREE.Vector3(), P = new THREE.Vector3();

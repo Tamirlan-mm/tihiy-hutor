@@ -88,7 +88,7 @@ sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
 scene.add(sun, sun.target);
 initQuality(renderer, sun);   // pixelRatio, тип/размер теней, адаптация — см. quality.js
 const lowDetail = isTouch || getQuality().density < 1;   // меньше травы и деревьев (телефон или «средняя»/«низкая»)
-const shadowProxies = initShadowProxies(renderer, scene, { cell: isTouch ? 20 : 40 });   // неподвижные тени — склеенными мешами по клеткам (shadows.js)
+const shadowProxies = initShadowProxies(renderer, scene, { cell: isTouch ? 20 : 24 });   // неподвижные тени — склеенными мешами по клеткам (shadows.js)
 scene.fog = new THREE.Fog(0xcfe8f5, 35, 470);   // радиальный (см. world.js): лес и горы уходят в дымку
 
 // небо: купол с градиентом

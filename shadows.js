@@ -38,6 +38,7 @@ export function initShadowProxies(renderer, scene, opt = {}) {
   const banned = new WeakSet();  // уже дважды сдвигались — не трогаем
   const strikes = new WeakMap();
   const mats = new Map();        // ключ класса → материал-заготовка для глубины
+  const DBG = { drop: { cast: 0, hidden: 0, moved: 0 } };
   let enabled = opt.enabled !== false, lastScan = 0, rebuilds = 0, lastHeal = 0;
   // основной проход: те же неподвижные предметы, склеенные по (клетка, материал); оригиналы прячутся слоем HIDE
   const MAIN = opt.main !== false, mainCellSize = opt.mainCell || 24, HIDE = 31;
@@ -75,7 +76,7 @@ export function initShadowProxies(renderer, scene, opt = {}) {
     if (o.isBatchedMesh || banned.has(o) || baked.has(o)) return false;
     return true;
   }
-  const snap = o => ({ m: o.matrixWorld.elements.slice(), iv: o.isInstancedMesh ? o.instanceMatrix.version : 0, n: o.isInstancedMesh ? o.count : 1, frames: 0 });
+  const snap = o => ({ m: o.matrixWorld.elements.slice(), iv: o.isInstancedMesh ? o.instanceMatrix.version : 0, n: o.isInstancedMesh ? o.count : 1, frames: 0, moves: 0 });
 
   function scan() {
     scene.traverse(o => { if (eligible(o) && !pending.has(o) && shown(o)) pending.set(o, snap(o)); });
@@ -245,7 +246,11 @@ export function initShadowProxies(renderer, scene, opt = {}) {
     const now = performance.now();
     if (now - lastScan > RESCAN_MS) { lastScan = now; scan(); }
     for (const [o, s] of pending) {
-      if (!o.castShadow || !shown(o) || !same(o.matrixWorld.elements, s.m) || (o.isInstancedMesh && o.instanceMatrix.version !== s.iv)) { pending.delete(o); continue; }
+      if (!o.castShadow || !shown(o)) { DBG.drop[!o.castShadow ? 'cast' : 'hidden']++; pending.delete(o); continue; }
+      if (!same(o.matrixWorld.elements, s.m) || (o.isInstancedMesh && o.instanceMatrix.version !== s.iv)) {   // сдвинулся: ждём заново, после трёх сдвигов считаем подвижным
+        if (++s.moves > 3) { DBG.drop.moved++; pending.delete(o); } else { Object.assign(s, snap(o), { moves: s.moves }); }
+        continue;
+      }
       if (++s.frames >= STABLE_FRAMES) { pending.delete(o); adopt(o); }
     }
     for (const [k, c] of cells) if (c.dirty) buildCell(k, c);
@@ -256,11 +261,11 @@ export function initShadowProxies(renderer, scene, opt = {}) {
     get enabled() { return enabled; },
     set enabled(v) { v = !!v; if (v === enabled) return; enabled = v; if (!v) { for (const [o, rec] of baked) { o.castShadow = true; if (rec.main) o.layers.set(0); } baked.clear(); pending.clear(); for (const [k, c] of cells) { c.parts.clear(); buildCell(k, c); } for (const [k, c] of mainCells) { c.parts.clear(); buildMainCell(k, c); } } },
     /** найти новых кандидатов сейчас (например, после постройки мира или загрузки сохранения) */
-    rescan() { lastScan = performance.now(); scan(); },
+    rescan() { lastScan = performance.now(); scene.updateMatrixWorld(); scan(); },
     stats() {
       let tris = 0, draws = 0; for (const m of group.children) { draws++; tris += m.geometry.index.count / 3; }   // count живёт и без массива
       let merged = 0; for (const r of baked.values()) if (r.main) merged++;
-      return { baked: baked.size, pending: pending.size, cells: cells.size, proxies: draws, proxyTris: Math.round(tris), rebuilds, merged, batches: mainGroup.children.length };
+      return { baked: baked.size, pending: pending.size, cells: cells.size, proxies: draws, proxyTris: Math.round(tris), rebuilds, merged, batches: mainGroup.children.length, drop: { ...DBG.drop } };
     },
     group,
   };
