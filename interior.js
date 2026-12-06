@@ -267,6 +267,12 @@ export function initInterior(G) {
     parts.fireLit = put('Bonfire_Lit', { h: 0.5, x: FP.x, z: FP.z + 0.02, y: hearth }, fpG); parts.fireLit.traverse(m => { if (m.isMesh) m.castShadow = false; });
     parts.fireOff = put('Bonfire', { h: 0.22, x: FP.x, z: FP.z + 0.02, y: hearth }, fpG);
     parts.fireLight = new THREE.PointLight(0xff8a3c, 0, 9, 1.5); parts.fireLight.position.set(FP.x, 0.95, FP.z + 0.75); room.add(parts.fireLight);
+    // табурет перед камином: на нём сидят, когда греются (сиденье на высоте 0,45 — как у позы героя)
+    { const sx = FP.x + 0.1, sz = FP.z + 1.35, st = new THREE.Group(); st.position.set(sx, 0, sz); room.add(st);
+      const dark = new THREE.MeshStandardMaterial({ color: '#7a5030', roughness: 1 }), light = new THREE.MeshStandardMaterial({ color: '#c79a62', roughness: 1 });
+      const seat = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.2, 0.06, 14), light); seat.position.y = 0.42; seat.castShadow = seat.receiveShadow = true; st.add(seat);
+      for (let i = 0; i < 3; i++) { const a2 = i / 3 * Math.PI * 2 + 0.5, leg = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.03, 0.42, 6), dark); leg.position.set(Math.cos(a2) * 0.14, 0.2, Math.sin(a2) * 0.14); leg.rotation.set(Math.sin(a2) * 0.16, 0, -Math.cos(a2) * 0.16); leg.castShadow = true; st.add(leg); }
+      cols.push({ x: sx, z: sz, r: 0.2 }); }
     parts.FP = FP;
 
     // ---- печь (западная стена), устье смотрит в комнату ----
