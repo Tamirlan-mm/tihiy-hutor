@@ -50,6 +50,9 @@ class Rig {
     this.o = V(); this.yaw = 0; this.cs = 1; this.sn = 0;
   }
   frame() { const g = this.i.g; this.o.copy(g.position); this.yaw = g.rotation.y; this.cs = Math.cos(this.yaw); this.sn = Math.sin(this.yaw); g.updateMatrixWorld(true); }
+  // в начале кадра: если микшер не переписал кость (неподвижная дорожка) — вернуть его значение
+  begin() { for (const n of BONES) { const b = this.b[n]; if (b) baseOf(b); } this.i.g.updateMatrixWorld(true); }
+  seal() { for (const n of BONES) { const b = this.b[n]; if (b) (b.userData.set || (b.userData.set = new THREE.Quaternion())).copy(b.quaternion); } }
   // локальные координаты персонажа: x — вправо, y — вверх, z — вперёд
   W(x, y, z, out = V()) { return out.set(this.o.x - this.cs * x + this.sn * z, this.o.y + y, this.o.z + this.sn * x + this.cs * z); }
   dirW(x, y, z, out = V()) { return out.set(-this.cs * x + this.sn * z, y, this.sn * x + this.cs * z); }
@@ -180,9 +183,10 @@ export const layer = {
   },
   update(dt, PL) {
     if (!PL.inst) return;
-    const r = ensureRig(PL); r.frame();
+    const r = ensureRig(PL); r.begin(); r.frame();
     if (cur && PL.mode === 'action') { cur.t += dt; cur.update(dt, r, cur.t); }
     else idleLook(dt, r, PL);
+    r.seal();
     FX.update(dt, G && G.camera);
     for (let i = loose.length - 1; i >= 0; i--) if (loose[i](dt) === false) loose.splice(i, 1);
   },
@@ -439,19 +443,23 @@ function animalTop(an, p) {
   const hit = _ray.intersectObjects(meshes, false)[0];
   return hit ? hit.point.y : null;
 }
-// кость животного. Если текущие клипы её не двигают — перед нашими поворотами возвращаем к позе покоя (иначе повороты копятся)
-const _tracked = new WeakMap();
-const tracked = clip => { let s = _tracked.get(clip); if (!s) _tracked.set(clip, s = new Set(clip.tracks.filter(t => /quaternion$/.test(t.name)).map(t => t.name.split('.')[0]))); return s; };
+// кость животного. Микшер three.js пишет в кость только когда значение клипа изменилось, поэтому
+// на неподвижных дорожках наши повороты копились бы. Помним, что поставили сами, и откатываем
+const touched = new Set();
 function bone(an, n) {
   const c = an._b || (an._b = {});
   let b = c[n];
-  if (b === undefined) { b = c[n] = an.a.obj.getObjectByName(n) || null; if (b) b.userData.q0 = b.quaternion.clone(); }
+  if (b === undefined) b = c[n] = an.a.obj.getObjectByName(n) || null;
   if (!b) return null;
-  let anim = false;
-  for (const k in an.a.acts) { const a = an.a.acts[k]; if (a.isRunning() && a.getEffectiveWeight() > 0.001 && tracked(a.getClip()).has(n)) { anim = true; break; } }
-  if (!anim) b.quaternion.copy(b.userData.q0);
+  baseOf(b); touched.add(b);
   return b;
 }
+function baseOf(b) {
+  const u = b.userData;
+  if (u.set && b.quaternion.equals(u.set)) b.quaternion.copy(u.base);    // микшер не трогал — вернуть его последнее значение
+  else (u.base || (u.base = new THREE.Quaternion())).copy(b.quaternion);
+}
+function sealTouched() { for (const b of touched) (b.userData.set || (b.userData.set = new THREE.Quaternion())).copy(b.quaternion); touched.clear(); }
 // поворот кости в мировой системе через матрицы (у FBX-скелетов бывает зеркальный масштаб — кватернионы тут врут)
 const _M1 = new THREE.Matrix4(), _M2 = new THREE.Matrix4(), _M3 = new THREE.Matrix4(), _pp = V(), _ss = V();
 function rotBoneW(b, axis, ang) {
@@ -460,7 +468,7 @@ function rotBoneW(b, axis, ang) {
   _M3.multiplyMatrices(_M2, b.matrixWorld); _M3.premultiply(_M1);
   _M3.decompose(_pp, b.quaternion, _ss); b.updateMatrixWorld(true);
 }
-export const TUNE = { graze: { cow: 1.3, sheep: 1.3, pig: 0.9, horse: 1.45 }, parts: [0.35, 0.45, 0.2] };
+export const TUNE = { graze: { cow: 1.6, sheep: 1.3, pig: 0.9, horse: 1.6 }, parts: [0.35, 0.45, 0.2] };
 const ANIM_LOOK = { cow: 1, sheep: 1, pig: 0.8, horse: 1 };
 export function animalPost(an, dt, walking) {
   if (TUNE.off) return;
@@ -513,6 +521,7 @@ export function animalPost(an, dt, walking) {
     h.scale.setScalar(Math.max(0.05, 1 - k * 0.92));
     if (k >= 1) { h.removeFromParent(); x.hay = null; }
   }
+  sealTouched();
 }
 
 /* ---------- погладить ---------- */
