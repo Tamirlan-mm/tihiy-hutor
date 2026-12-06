@@ -6,7 +6,17 @@
 <meta name="theme-color" content="#2d3b2a">
 <title>Тихий хутор</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@500;700;800&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<!-- шрифт не задерживает запуск скриптов: подключается после загрузки (display=swap и так подменяет) -->
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@500;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<!-- модели качаются сразу, параллельно с кодом (раньше — только после разбора game.js) -->
+<link rel="preload" href="assets/village.glb" as="fetch" crossorigin>
+<link rel="preload" href="assets/nature.glb" as="fetch" crossorigin>
+<link rel="preload" href="assets/world.glb" as="fetch" crossorigin>
+<link rel="preload" href="assets/crops.glb" as="fetch" crossorigin>
+<link rel="preload" href="assets/content.glb" as="fetch" crossorigin>
+<link rel="preload" href="assets/anim/ual.json" as="fetch" crossorigin>
+<link rel="preload" href="assets/cow.glb" as="fetch" crossorigin><link rel="preload" href="assets/sheep.glb" as="fetch" crossorigin><link rel="preload" href="assets/pig.glb" as="fetch" crossorigin><link rel="preload" href="assets/horse.glb" as="fetch" crossorigin>
 <style>
 /* VOICE: тёплая и неспешная, как вечер на даче.
    IDEA: маленький хутор у леса, где день складывается из простых дел.
@@ -139,6 +149,12 @@ canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
 @media (max-width:600px){#clock .t{font-size:19px}#tasks{font-size:13px}.chip{font-size:13px;padding:4px 8px}#bar{max-width:calc(100vw - 120px);left:12px;transform:none}}
 </style>
 <script type="importmap">{"imports":{"three":"./lib/three.module.min.js"}}</script>
+<link rel="modulepreload" href="./lib/three.module.min.js">
+<link rel="modulepreload" href="./game.js">
+<link rel="modulepreload" href="./character.js"><link rel="modulepreload" href="./content.js"><link rel="modulepreload" href="./audio.js">
+<link rel="modulepreload" href="./world.js"><link rel="modulepreload" href="./decor.js"><link rel="modulepreload" href="./interior.js">
+<link rel="modulepreload" href="./pond.js"><link rel="modulepreload" href="./orchard.js"><link rel="modulepreload" href="./forage.js"><link rel="modulepreload" href="./fire.js"><link rel="modulepreload" href="./shadows.js">
+<link rel="modulepreload" href="./lib/addons/loaders/GLTFLoader.js"><link rel="modulepreload" href="./lib/addons/utils/SkeletonUtils.js"><link rel="modulepreload" href="./lib/addons/utils/BufferGeometryUtils.js">
 </head>
 <body>
 <canvas id="gl"></canvas>
