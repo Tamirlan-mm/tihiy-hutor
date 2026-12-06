@@ -493,7 +493,7 @@ function bedAct(i) {
   if (b.st >= 3) return doAction('PickUp', 0.85, () => {
     const id = b.c, n = (id === 'wheat' ? 2 : 1) * X.harvestMul(b); S.crops[id] = (S.crops[id] || 0) + n;
     b.c = null; b.st = 0; b.w = false; b.t = 0; sfx('pop_' + (1 + (Math.random() * 2 | 0)), 0.8);
-    popAt(p.x, 1.3, p.z, `+${n} ${CROPS[id].name.toLowerCase()}`); flyProduce(id, p.x, p.z); progress('harvest'); refreshBed(i); updateBar();
+    popAt(p.x, 1.3, p.z, `+${n} ${CROPS[id].name.toLowerCase()}`); if (!AC.produceInHands()) flyProduce(id, p.x, p.z); progress('harvest'); refreshBed(i); updateBar();
   });
   if (!b.w) return doAction('PickUp', 0.8, () => { S.water--; b.w = true; X.watered(b); splash(p.x, p.z); sfx('water_2', 0.45); progress('water'); refreshBed(i); updateBar(); });
 }
@@ -600,7 +600,7 @@ function standSpot(t, kind) {
   const px = P.g.position.x, pz = P.g.position.z;
   if (t.spot) return t.spot(px, pz);
   if (t.bed !== undefined) {
-    const c = bedPos(t.bed), h = 0.725, m = 0.32, dx = px - c.x, dz = pz - c.z;
+    const c = bedPos(t.bed), h = 0.725, m = kind === 'water' ? 0.32 : 0.04, dx = px - c.x, dz = pz - c.z;   // сажать и рвать — у самого края
     if (Math.abs(dx) > Math.abs(dz)) return { x: c.x + Math.sign(dx || 1) * (h + m), z: c.z + clamp(dz, -h * 0.5, h * 0.5), fx: c.x, fz: c.z };
     return { x: c.x + clamp(dx, -h * 0.5, h * 0.5), z: c.z + Math.sign(dz || 1) * (h + m), fx: c.x, fz: c.z };
   }
@@ -609,7 +609,7 @@ function standSpot(t, kind) {
     let lx = dx * Math.cos(ry) - dz * Math.sin(ry), lz = dx * Math.sin(ry) + dz * Math.cos(ry);
     if (kind === 'feed') { lx = Math.sign(lx || 1) * 0.45; lz = 1; }            // кормим у морды
     else if (kind === 'milk' || kind === 'collect') { lx = Math.sign(lx || 1); lz = Math.sign(lz || 1) * 0.12; }   // доим сбоку, у вымени
-    else if (kind === 'pet') { lx = Math.sign(lx || 1); lz = 0.3; }                // гладим сбоку, ближе к шее
+    else if (kind === 'pet') { lx = Math.sign(lx || 1); lz = 0.05; }               // гладим сбоку, по спине
     const l = Math.hypot(lx, lz) || 1;
     const a = an.hw + 0.38, b = an.hl + 0.3, ux = lx / l, uz = lz / l, r = 1 / Math.sqrt((ux / a) ** 2 + (uz / b) ** 2);
     const wx = ux * Math.cos(ry) + uz * Math.sin(ry), wz = -ux * Math.sin(ry) + uz * Math.cos(ry);

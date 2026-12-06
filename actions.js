@@ -168,10 +168,11 @@ function calibrate(r) {
 }
 
 /* ---------- сценарии ---------- */
-const SCRIPTS = {};
+const SCRIPTS = {}, CAN = {};
 let cur = null;        // текущий сценарий
 let lookT = null, lookW = 0;    // взгляд на цель вне действий
 export const layer = {
+  can(kind, opts) { return !!SCRIPTS[kind] && (!CAN[kind] || CAN[kind](opts || {})); },
   start(kind, act, opts) {
     const PL = CH.playerInternals(); ensureRig(PL);
     if (cur && cur.stop) cur.stop(true);
@@ -499,7 +500,7 @@ export function animalPost(an, dt, walking) {
     const hp = V().setFromMatrixPosition(head.matrixWorld);
     const to = V(P.position.x - hp.x, 0, P.position.z - hp.z);
     let ang = Math.atan2(to.x, to.z) - ry; ang = Math.atan2(Math.sin(ang), Math.cos(ang));
-    ang = clamp(ang, -1.0, 1.0) * (ANIM_LOOK[an.rec.k] || 1);
+    ang = clamp(ang, -1.0, 1.0) * (ANIM_LOOK[an.rec.k] || 1) * (x.pet > 0 ? 0.6 : 1);
     x.lookYaw += (ang - x.lookYaw) * Math.min(1, dt * 4);
     const k = EASE.sio(x.look);
     rotBoneW(neck, _up, x.lookYaw * 0.5 * k);
@@ -533,7 +534,7 @@ SCRIPTS.pet = (act, opts, r) => {
   const me = r.o, g = an.a.g, ry = g.rotation.y;
   const lxP = (me.x - g.position.x) * Math.cos(ry) - (me.z - g.position.z) * Math.sin(ry);
   const sx = Math.sign(lxP || 1) * 0.35;
-  const pts = [0.45, 0.2, -0.05, -0.3].map(fz => { const p = animalPt(an, sx, fz); const y = animalTop(an, p); p.y = (y ?? (G.ANIMALS[k].h * 0.7)) + 0.03; return p; });
+  const pts = [0.42, 0.18, -0.06, -0.3].map(fz => { const p = animalPt(an, sx, fz); const y = animalTop(an, p); p.y = (y ?? (G.ANIMALS[k].h * 0.7)) + 0.03; return p; });
   const backY = pts[1].y, low = backY < 0.8;
   const headB = bone(an, 'Head'), headP = headB ? V().setFromMatrixPosition(headB.matrixWorld) : pts[0].clone().add(V(0, 0.3, 0));
   const T = { reach: 0.45, s0: 0.5, end: D - 0.15 };
@@ -635,5 +636,219 @@ SCRIPTS.feed = (act, opts, r) => {
       const hb = bone(an, 'Head'); r.look(hb ? V().setFromMatrixPosition(hb.matrixWorld) : drop, w * 0.7);
     },
     stop() { clearMixes(); if (!s.placed) hay.removeFromParent(); },
+  };
+};
+
+/* =================================================================
+   ОГОРОД: полить, посадить, собрать (грядки; деревья и дары леса —
+   по точке цели)
+   ================================================================= */
+// где работаем: центр грядки (y — верх земли) или точка цели
+function workSpot(opts) {
+  const t = opts.target || {};
+  if (t.bed !== undefined && G.bedPos) { const c = G.bedPos(t.bed); return { x: c.x, y: 0.15, z: c.z, bed: t.bed }; }
+  const f = opts.spot ? { x: opts.spot.fx, z: opts.spot.fz } : t.face || t;
+  if (f && f.x !== undefined) return { x: f.x, y: G.groundY ? G.groundY(f.x, f.z) : 0, z: f.z, bed: undefined };
+  return null;
+}
+const DRY = new THREE.Color('#8a6440'), WET = new THREE.Color('#5a3e26');
+function popScale(t, t0, dur = 0.18) { const k = clamp((t - t0) / dur, 0, 1); return k < 1 ? EASE.back(k) : 1; }
+
+/* ---------- полить из лейки ---------- */
+CAN.water = o => !!workSpot(o);
+SCRIPTS.water = (act, opts, r) => {
+  const ws = workSpot(opts); if (!ws) return null;
+  const D = act.D, can = PR.can(); world.add(can); can.scale.setScalar(0.001);
+  const tl = r.toL(V(ws.x, ws.y, ws.z)), dist = Math.hypot(tl.x, tl.z);
+  const T = { up: 0.45, tilt: 0.75, pourEnd: 1.95, back: 2.25, end: D - 0.15 };
+  const K = {
+    w: [[0, 0], [0.2, 1, 'out'], [T.back, 1], [T.end, 0, 'io']],
+    // кисть с лейкой (лок.): поднять и вынести вперёд к грядке
+    p: [[0, [0.2, 0.62, 0.18]], [T.up, [0.12, 0.92, 0.38], 'out'], [T.tilt, [0.08, 0.95, 0.42]], [T.pourEnd, [0.08, 0.95, 0.42]], [T.back, [0.16, 0.8, 0.3], 'io'], [T.end, [0.2, 0.62, 0.18]]],
+    tilt: [[0, 0], [T.up, -0.12, 'out'], [T.tilt, 0.85, 'io'], [T.pourEnd - 0.15, 0.9], [T.back, 0, 'io']],
+    sweep: [[T.tilt, -0.25], [T.tilt + 0.4, 0.2, 'sio'], [T.tilt + 0.8, -0.2, 'sio'], [T.pourEnd, 0.1, 'sio']],
+    lean: [[0, 0], [T.up, 0.08], [T.tilt, 0.22], [T.pourEnd, 0.22], [T.end, 0]],
+  };
+  const tmp = [], s = { wet: 0, emit: 0, splashT: 0 };
+  const i = ws.bed, mat = i !== undefined && G.soilMat ? G.soilMat[i] : null, dry0 = mat ? mat.color.clone() : null;
+  return {
+    update(dt, r, t) {
+      const w = key(K.w, t);
+      r.spine(key(K.lean, t), key(K.sweep, t) * 0.5 * w, 0, w);
+      // лейка: появляется с «пружинкой», в конце прячется
+      const sc = t < T.back ? popScale(t, 0.05) : 1 - EASE.in(clamp((t - T.end + 0.25) / 0.25, 0, 1));
+      can.scale.set(sc * (1 + 0.12 * Math.sin(clamp((t - 0.05) / 0.18, 0, 1) * Math.PI)), sc, sc);
+      const pp = key(K.p, t, tmp), sw = key(K.sweep, t);
+      can.position.copy(r.W(pp[0] + sw * 0.25, pp[1], pp[2]));
+      can.quaternion.setFromAxisAngle(_up, r.yaw + sw * 0.6);
+      can.quaternion.multiply(_q.setFromAxisAngle(V(1, 0, 0), key(K.tilt, t)));
+      can.updateMatrixWorld(true);
+      // струя: капли из носика, по дуге на грядку
+      const tilt = key(K.tilt, t);
+      if (tilt > 0.5) {
+        const rose = can.localToWorld(can.userData.rose.clone()), dir = can.userData.roseDir.clone().transformDirection(can.matrixWorld);
+        s.emit += dt * 90;
+        while (s.emit > 1) { s.emit--; FX.drop(rose.clone().add(V(rand(-0.01, 0.01), 0, rand(-0.01, 0.01))), dir.clone().multiplyScalar(rand(1.1, 1.5)).add(V(rand(-0.12, 0.12), 0, rand(-0.12, 0.12))), rand(0.5, 1) < 0.8 ? '#8fd0ff' : '#cdeeff', rand(0.018, 0.03), ws.y + 0.01, { life: 0.9 }); }
+        s.splashT -= dt;
+        if (s.splashT <= 0) {
+          s.splashT = 0.08;
+          // куда падает струя: решаем баллистику от носика
+          const v = dir.clone().multiplyScalar(1.3), h = rose.y - ws.y, tt = (v.y + Math.sqrt(v.y * v.y + 2 * 9.8 * h)) / 9.8;
+          const land = V(rose.x + v.x * tt, ws.y + 0.02, rose.z + v.z * tt);
+          FX.splash(land, 3); if (Math.random() < 0.4) FX.puff(land, V(0, 0.2, 0), 0.08, '#cfe8f5', { life: 0.35, alpha: 0.35 });
+        }
+        s.wet = Math.min(1, s.wet + dt / (T.pourEnd - T.tilt));
+        if (mat) mat.color.copy(dry0).lerp(WET, EASE.out(s.wet));
+      }
+      // рука на ручке лейки; левая придерживает корпус снизу
+      const gR = can.position.clone();
+      const hd = V(0, 0, 1).transformDirection(can.matrixWorld);
+      grip(r, 'R', gR, hd, r.W(0.6, 0.4, -0.2), w * clamp(t / 0.15, 0, 1), 1);
+      const body = can.localToWorld(V(-0.11, -0.2, 0.0));
+      r.ik('L', body, r.W(-0.6, 0.3, -0.2), w * 0.85 * clamp((t - 0.2) / 0.3, 0, 1) * (1 - clamp((t - T.pourEnd) / 0.3, 0, 1)));
+      r.look(V(ws.x, ws.y + 0.1, ws.z), w * 0.8);
+    },
+    stop() { can.removeFromParent(); },
+  };
+};
+
+/* ---------- посадить: присесть, копнуть совком, бросить семечко, прихлопнуть ---------- */
+CAN.plant = o => !!workSpot(o);
+SCRIPTS.plant = (act, opts, r) => {
+  const ws = workSpot(opts); if (!ws) return null;
+  const D = act.D, tr = PR.trowel(); world.add(tr); tr.scale.setScalar(0.001);
+  const seed = PR.seed(); world.add(seed); seed.visible = false;
+  const hole = V(ws.x, ws.y, ws.z);
+  // если до центра далеко — копаем ближе к краю
+  const hl = r.toL(hole); const dl = Math.hypot(hl.x, hl.z); if (dl > 0.62) { const k = 0.62 / dl; hole.copy(r.W(hl.x * k, hl.y, hl.z * k)); }
+  const T = { down: 0.45, dig1: 0.7, dig2: 1.05, seed: 1.3, drop: 1.55, pat1: 1.8, pat2: 2.05, hit: 2.2, up: D - 0.5, end: D - 0.15 };
+  const K = {
+    w: [[0, 0], [0.25, 1, 'out'], [T.up, 1], [T.end, 0, 'io']],
+    crouch: [[0, 0], [T.down, 1, 'out'], [T.up, 1], [T.end, 0, 'io']],
+    lean: [[0, 0], [T.down, 0.5, 'out'], [T.seed, 0.45], [T.pat1, 0.55], [T.up, 0.5], [T.end, 0]],
+  };
+  const s = { d1: false, d2: false, p1: false, p2: false, sd: false };
+  return {
+    update(dt, r, t) {
+      const w = key(K.w, t);
+      mixClip('crouch_idle', key(K.crouch, t));
+      r.spine(key(K.lean, t), 0, 0, w);
+      // совок: черпнуть дважды (вниз-вперёд, вверх с комком в сторону)
+      const sc = t < T.up ? popScale(t, 0.1) : 1 - EASE.in(clamp((t - T.up) / 0.3, 0, 1));
+      tr.scale.setScalar(Math.max(0.001, sc));
+      const side = r.dirW(1, 0, 0), fwd = V().copy(hole).sub(r.o).setY(0).normalize();
+      const digPhase = (t0) => { const k = clamp((t - t0 + 0.3) / 0.3, 0, 1); return k < 0.5 ? EASE.in(k / 0.5) : 1 - EASE.out((k - 0.5) / 0.5); };
+      let dig = 0; if (t < T.dig1 + 0.05) dig = digPhase(T.dig1); else if (t < T.dig2 + 0.05) dig = digPhase(T.dig2);
+      const tip = V().copy(hole).addScaledVector(side, 0.08).add(V(0, 0.12 - dig * 0.13, 0)).addScaledVector(fwd, -0.05 + dig * 0.06);
+      if (t > T.dig2 + 0.1) tip.addScaledVector(side, 0.12).add(V(0, 0.08, 0)).addScaledVector(fwd, -0.1);   // отложить в сторону
+      const hdT = V().copy(fwd).multiplyScalar(0.6).add(V(0, -0.8 + dig * 0.3, 0)).normalize();   // от ручки к кончику
+      tr.position.copy(tip).addScaledVector(hdT, -tr.userData.tip.y);
+      tr.quaternion.setFromUnitVectors(V(0, 1, 0), hdT);
+      if (!s.d1 && t >= T.dig1) { s.d1 = true; FX.soil(V().copy(hole).add(V(0, 0.03, 0)), 8, 1); G.sfx && G.sfx('dig_1', 0.5); }
+      if (!s.d2 && t >= T.dig2) { s.d2 = true; FX.soil(V().copy(hole).add(V(0, 0.03, 0)), 8, 1); G.sfx && G.sfx('dig_2', 0.5); }
+      const hdTr = V(0, 1, 0).applyQuaternion(tr.quaternion);
+      let wR = w * clamp((t - 0.05) / 0.2, 0, 1);
+      const patting = t > T.pat1 - 0.2 && t < T.hit + 0.15;
+      if (!patting) grip(r, 'R', tr.localToWorld(V(0, 0.05, 0)), hdTr, r.W(0.6, 0.4, -0.3), wR, 1);
+      // семечко из левой руки
+      const handL = V().copy(hole).addScaledVector(side, -0.06).add(V(0, 0.22, 0)).addScaledVector(fwd, -0.08);
+      if (t >= T.seed && !s.sd) { seed.visible = true; seed.position.copy(handL).add(V(0, -0.03, 0)); seed.scale.setScalar(popScale(t, T.seed, 0.15)); }
+      if (t >= T.drop && !s.sd) { s.sd = true; const sv = { p: seed.position.clone(), v: V(0, 0, 0) };
+        after(dt2 => { sv.v.y -= 9.8 * dt2; sv.p.addScaledVector(sv.v, dt2); seed.position.copy(sv.p); if (sv.p.y <= hole.y + 0.01) { FX.dust(hole, 2, '#9a7a56', 0.06); seed.removeFromParent(); return false; } }); }
+      // прихлопнуть землю двумя ладонями
+      const pat = t0 => { const k = clamp((t - t0 + 0.22) / 0.3, 0, 1); return Math.sin(k * Math.PI); };
+      const lift = t < T.pat1 + 0.08 ? pat(T.pat1) : pat(T.pat2);
+      if (!s.p1 && t >= T.pat1) { s.p1 = true; FX.dust(hole, 3, '#9a7a56', 0.08); }
+      if (!s.p2 && t >= T.pat2) { s.p2 = true; FX.dust(hole, 3, '#9a7a56', 0.08); }
+      const pR = patting ? V().copy(hole).addScaledVector(side, 0.07).add(V(0, 0.06 + (1 - lift) * 0.14, 0)).addScaledVector(fwd, -0.06) : null;
+      if (patting) { r.ik('R', pR, r.W(0.6, 0.4, -0.3), w); r.hand('R', V().copy(fwd).add(V(0, -1.2, 0)), side, w); }
+      const wL = w * clamp((t - T.seed + 0.35) / 0.3, 0, 1);
+      const pL = patting ? V().copy(hole).addScaledVector(side, -0.07).add(V(0, 0.06 + (1 - lift) * 0.14, 0)).addScaledVector(fwd, -0.06) : handL;
+      r.ik('L', pL, r.W(-0.6, 0.4, -0.3), wL);
+      if (patting) r.hand('L', V().copy(fwd).add(V(0, -1.2, 0)), side, wL);
+      r.look(hole, w);
+    },
+    stop() { clearMixes(); tr.removeFromParent(); if (seed.parent && !s.sd) seed.removeFromParent(); },
+  };
+};
+
+/* ---------- собрать: ухватить, потянуть с упором, выдернуть, плод — в карман ---------- */
+let produceHeld = false;
+export const produceInHands = () => produceHeld;
+CAN.harvest = o => !!workSpot(o);
+SCRIPTS.harvest = (act, opts, r) => {
+  const ws = workSpot(opts); if (!ws) return null;
+  const D = act.D, isBed = ws.bed !== undefined;
+  const t0 = opts.target || {};
+  // высота, где брать: грядка — над землёй; кусты — по пояс; деревья — над головой; грибы — у земли
+  let gy = ws.y + 0.2, crouch = 1, lean = 0.5;
+  if (!isBed) {
+    const fg = /^fg/.test(t0.id || '') && G.S.forage ? G.S.forage[+t0.id.slice(2)] : null;
+    if (fg) { if (fg.k === 'berry') { gy = ws.y + 0.7; crouch = 0.3; lean = 0.3; } else { gy = ws.y + 0.12; } }
+    else { gy = ws.y + 1.35; crouch = 0; lean = -0.15; }
+  }
+  const grabP = V(ws.x, gy, ws.z);
+  const gl = r.toL(grabP); const dl = Math.hypot(gl.x, gl.z), reach = isBed ? 0.6 : 0.5; if (dl > reach) { const k = reach / dl; grabP.copy(r.W(gl.x * k, gl.y, gl.z * k)); }
+  const holder = isBed && G.bedObjs ? G.bedObjs[ws.bed].holder : null;
+  const T = { reach: 0.5, grab: 0.6, tug1: 0.85, tug2: 1.1, hit: D * 0.56, show: D * 0.56 + 0.35, end: D - 0.15 };
+  const K = {
+    w: [[0, 0], [0.25, 1, 'out'], [T.show + 0.25, 1], [T.end, 0, 'io']],
+    crouch: [[0, 0], [T.reach, crouch, 'out'], [T.hit, crouch], [T.show, crouch * 0.4, 'out'], [T.end, 0, 'io']],
+    // тянем на себя: откинуться (сопротивление), рывок, после — чуть назад и выпрямиться
+    lean: [[0, 0], [T.reach, lean, 'out'], [T.grab, lean], [T.tug1, lean - 0.18, 'io'], [T.tug1 + 0.12, lean - 0.08], [T.tug2, lean - 0.28, 'io'], [T.hit, lean - 0.32], [T.hit + 0.12, lean - 0.55, 'out'], [T.show, -0.12, 'io'], [T.end, 0]],
+    pull: [[0, 0], [T.grab, 0], [T.tug1, 0.05, 'io'], [T.tug1 + 0.12, 0.02], [T.tug2, 0.08, 'io'], [T.hit, 0.09], [T.hit + 0.12, 0.3, 'out']],
+  };
+  const s = { popped: false, item: null };
+  produceHeld = isBed;
+  const id = isBed && G.S ? G.S.bed[ws.bed].c : null;
+  return {
+    update(dt, r, t) {
+      const w = key(K.w, t);
+      mixClip('crouch_idle', key(K.crouch, t));
+      r.spine(key(K.lean, t), 0, 0, w);
+      const pull = key(K.pull, t);
+      const back = V().copy(r.o).sub(grabP).setY(0).normalize();
+      // растение тянется за руками
+      if (holder && !s.popped) { const st = t > T.grab ? pull * 1.6 : 0; holder.scale.set(1 - st * 0.3, 1 + st * 1.2, 1 - st * 0.3); holder.position.y = 0.15 + st * 0.05; }
+      if (!s.popped && t >= T.hit) {
+        s.popped = true;
+        if (holder) { holder.scale.setScalar(1); holder.position.y = 0.15; }
+        FX.soil(V(ws.x, ws.y + 0.03, ws.z), isBed ? 12 : 4, isBed ? 1.2 : 0.6);
+        if (!isBed) FX.sparkle(grabP, 6, '#fff2a8');
+        if (id && G.CROPS && G.make) {
+          const m = G.make(G.CROPS[id].model + '_Crop', { h: 0.32, noAdd: true }); world.add(m); s.item = m;
+          m.traverse(o => { if (o.isMesh) o.castShadow = true; });
+          m.userData.s0 = m.scale.x;
+        }
+      }
+      const hp = V().copy(grabP).addScaledVector(back, pull * 1.0).add(V(0, pull * 0.6, 0));
+      // плод в руках: поднять, показать, улетает «в карман» с пружинкой
+      if (s.item) {
+        const k = clamp((t - T.hit) / (T.show - T.hit), 0, 1);
+        const showP = r.W(0, 1.05, 0.3);
+        const p = V().lerpVectors(hp, showP, EASE.out(k));
+        s.item.position.copy(p).add(V(0, -0.12, 0)); s.item.rotation.y = r.yaw + t * 2;
+        const sq = 1 + 0.25 * Math.sin(clamp(k * 1.3, 0, 1) * Math.PI);
+        const s0 = s.item.userData.s0; s.item.scale.set(s0 / sq, s0 * sq, s0 / sq);
+        if (t > T.show + 0.05) {
+          const it = s.item; s.item = null; const from = it.position.clone(), t1 = { t: 0 };
+          FX.sparkle(from, 5);
+          after(d => { t1.t += d; const k2 = clamp(t1.t / 0.35, 0, 1); const to = r.W(0.25, 0.75, -0.1); it.position.lerpVectors(from, to, EASE.in(k2)); it.position.y += Math.sin(k2 * Math.PI) * 0.25; it.scale.setScalar((it.userData.s0 || 1) * (1 - EASE.in(k2) * 0.95)); if (k2 >= 1) { it.removeFromParent(); return false; } });
+        }
+      }
+      const handsP = s.popped && t < T.show + 0.05 && isBed ? r.W(0, 1.0, 0.3).lerp(hp, 1 - EASE.out(clamp((t - T.hit) / (T.show - T.hit), 0, 1))) : hp;
+      const side = r.dirW(1, 0, 0);
+      const reachK = EASE.sio(clamp(t / T.reach, 0, 1));
+      const rest = { R: r.W(0.2, 0.55, 0.15), L: r.W(-0.2, 0.55, 0.15) };
+      for (const [sd, sg] of [['R', 1], ['L', -1]]) {
+        const p = V().copy(handsP).addScaledVector(side, sg * (isBed ? 0.05 : 0.04) + (isBed ? 0 : 0)).add(V(0, sg > 0 ? 0.03 : 0, 0));
+        const target = V().lerpVectors(rest[sd], p, reachK);
+        const wh = w * (isBed || sd === 'R' ? 1 : 0.0);
+        r.ik(sd, target.addScaledVector(V().copy(back).negate(), -0.04), r.W(sg * 0.6, 0.35, -0.3), wh);
+        if (t > T.grab - 0.1) r.hand(sd, V(0, -1, 0).addScaledVector(back, -0.6), side, wh * 0.8);
+      }
+      r.look(grabP, w);
+    },
+    stop() { clearMixes(); produceHeld = false; if (s.item) s.item.removeFromParent(); if (holder) { holder.scale.setScalar(1); holder.position.y = 0.15; } },
   };
 };

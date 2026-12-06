@@ -304,9 +304,9 @@ export function updateCharacter(inst, dt) {
 // kind -> клип библиотеки. from/to — доли клипа, speed — скорость, hit — доля длительности,
 // в которую срабатывает событие (посадка семени, удар топора…), prop — предмет в руке
 export const ACTIONS = {
-  plant:     { clip: 'plant',        speed: 1.5,  to: 0.92, hit: 0.55 },
-  water:     { clip: 'water',        speed: 1.5,  to: 0.86, hit: 0.5,  prop: 'can' },
-  harvest:   { clip: 'harvest',      speed: 1.45, to: 0.9,  hit: 0.55 },
+  plant:     { clip: 'idle', D: 2.9, hit: 0.76, fb: { clip: 'plant', speed: 1.5, to: 0.92, hit: 0.55 } },
+  water:     { clip: 'idle', D: 2.7, hit: 0.7, fb: { clip: 'water', speed: 1.5, to: 0.86, hit: 0.5, prop: 'can' } },
+  harvest:   { clip: 'idle', D: 2.3, hit: 0.56, fb: { clip: 'harvest', speed: 1.45, to: 0.9, hit: 0.55 } },
   chop:      { clip: 'idle', D: 3.0, hit: 0.677 },
   feed:      { clip: 'idle', D: 2.6, hit: 0.615 },
   pet:       { clip: 'idle', D: 3.2, hit: 0.62 },
@@ -444,8 +444,9 @@ export function playAction(kind, opts = {}) {
   if (kind === 'sit') return sitOn(opts.seat || opts);
   if (kind === 'sleep') return lieDown(opts.bed || opts);
   if (kind === 'carry') { setCarry(opts.on !== false); return 0; }
-  const def = ACTIONS[kind]; if (!def) return 0;
+  let def = ACTIONS[kind]; if (!def) return 0;
   if (PL.mode === 'sit' || PL.mode === 'lie') return 0;
+  if (def.D && def.fb && !(LAYER && LAYER.can(kind, opts))) def = def.fb;   // сценарий не умеет эту цель — обычный клип
   endAction(true);
   const clip = getClip(i.proto, def.clip); if (!clip) return 0;
   const cd = clip.duration, from = (def.from || 0) * cd, len = (def.len ?? ((def.to ?? 1) - (def.from || 0))) * cd;
@@ -459,7 +460,7 @@ export function playAction(kind, opts = {}) {
   PL.act = { kind, loop, t: 0, D, hitAt: (def.hit ?? 0.5) * D, hit: false, onHit: opts.onHit, onDone: opts.onDone, prop: opts.prop === false ? null : def.prop };
   hideProps();
   if (opts.face) faceTo(opts.face.x, opts.face.z, def.D ? 0.25 : 0.18);
-  if (LAYER) PL.act.dir = LAYER.start(kind, PL.act, opts) || null;
+  if (LAYER && def.D) PL.act.dir = LAYER.start(kind, PL.act, opts) || null;
   if (PL.act.prop && !(PL.act.dir && PL.act.dir.ownProps)) showProp(PL.act.prop, true);
   return D;
 }
