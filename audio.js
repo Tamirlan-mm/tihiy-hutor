@@ -288,7 +288,7 @@ export function startAudio() {
 
 /* ---------------- каждый кадр ----------------
    st: { mode, dayF, hour, rain, fire, firePos:{x,z}, lx, lz, yaw, animals, day } */
-let birdT = 4, owlT = 30, lastDay = null;
+let birdT = 4, owlT = 30, lastDay = null, lastMode = '';
 const animT = new WeakMap();
 export function updateAudio(dt, st) {
   if (!actx || !started || actx.state !== 'running') return;
@@ -330,7 +330,8 @@ export function updateAudio(dt, st) {
     animT.set(an, t);
   }
   // новый день (после сна): музыку убрать, утром начнётся новая
-  if (st.day !== undefined) { if (lastDay !== null && st.day !== lastDay) { musicStop(1.2); mus.wait = rand(12, 25); birdT = 1; } lastDay = st.day; }
+  if (st.mode === 'play' && lastMode === 'play' && st.day !== lastDay) { musicStop(1.2); mus.wait = rand(12, 25); birdT = 1; }
+  lastDay = st.day; lastMode = st.mode;
   updateMusic(dt, partOfDay(h));
 }
 
