@@ -818,7 +818,7 @@ const C = (h) => new THREE.Color(h);
 // палитры: ночь → синий час → золотой час → день (смешиваются по высоте солнца)
 const PAL = {
   day:   { top: C('#3f8fdc'), hor: C('#cfe4ee'), sun: C('#ffeccc'), hemiS: C('#dfe9f0'), hemiG: C('#6f7d4c'), sunI: 2.7, hemiI: 1.05, exp: 0.95 },
-  gold:  { top: C('#4f78c0'), hor: C('#f4c690'), sun: C('#ffb877'), hemiS: C('#f6d2ae'), hemiG: C('#5e5236'), sunI: 2.5, hemiI: 0.85, exp: 1.0 },
+  gold:  { top: C('#5670bd'), hor: C('#f6c28e'), sun: C('#ffb877'), hemiS: C('#f3d0b4'), hemiG: C('#5e5236'), sunI: 2.5, hemiI: 0.95, exp: 1.1 },
   dusk:  { top: C('#2c3a78'), hor: C('#e98f6e'), sun: C('#ff8a55'), hemiS: C('#c89aa8'), hemiG: C('#3a2e4a'), sunI: 0.8, hemiI: 0.6, exp: 1.12 },
   night: { top: C('#070c22'), hor: C('#1c2a4c'), sun: C('#9fb6ff'), hemiS: C('#3a4f7a'), hemiG: C('#16161f'), sunI: 0.55, hemiI: 0.62, exp: 1.3 },
 };

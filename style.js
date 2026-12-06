@@ -42,7 +42,7 @@ THREE.ShaderChunk.fog_pars_fragment = `#ifdef USE_FOG
 		uniform float fogNear;
 		uniform float fogFar;
 	#endif
-	float gfHash( vec2 p ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 ); }
+	float gfHash( vec2 p ) { vec3 p3 = fract( vec3( p.xyx ) * .1031 ); p3 += dot( p3, p3.yzx + 33.33 ); return fract( ( p3.x + p3.y ) * p3.z ); }
 	float gfNoise( vec2 p ) { vec2 i = floor( p ), f = fract( p ); f = f * f * ( 3. - 2. * f );
 		return mix( mix( gfHash( i ), gfHash( i + vec2( 1., 0. ) ), f.x ), mix( gfHash( i + vec2( 0., 1. ) ), gfHash( i + vec2( 1., 1. ) ), f.x ), f.y ); }
 #endif`;
@@ -54,7 +54,7 @@ THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
 	#endif
 	if ( uGroundFog.x > 0.001 ) {
 		vec2 q = vFogW.xz * .045 + vec2( uGroundFog.w * .018, uGroundFog.w * .007 );
-		float nz = gfNoise( q ) * .65 + gfNoise( q * 2.7 + 3.1 ) * .35;
+		float nz = gfNoise( q );
 		float hgt = max( vFogW.y - uGroundFog.z, 0. ) / ( uGroundFog.y * ( .7 + nz * .8 ) );
 		float gf = uGroundFog.x * exp( - hgt * hgt ) * smoothstep( 4., 55., vFogDepth ) * ( .55 + nz * .6 );
 		fogFactor = 1. - ( 1. - fogFactor ) * ( 1. - clamp( gf, 0., .85 ) );

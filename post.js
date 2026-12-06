@@ -178,6 +178,6 @@ export function initPost({ renderer, scene, camera, isTouch }) {
     get hdr() { return hdrOk; }, info,
     setQuality(q) { if (!QUALITY.includes(q) || q === quality) return; quality = q; try { localStorage.setItem(KEY, q); } catch (e) {} applyQuality(); },
     onQuality(fn) { listeners.push(fn); fn(quality); },
-    tune: { G, FU, pre, up },   // для отладки
+    tune: { G, FU, pre, up, setSamples(n) { cfg = { ...cfg, samples: n }; }, setBloom(n) { cfg = { ...cfg, bloom: n }; } },   // для отладки
   };
 }
