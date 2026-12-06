@@ -25,7 +25,6 @@ export function initAmbient(ctx) {
   const root = new THREE.Group(); root.name = 'ambient'; scene.add(root);
   const U = { uTime: { value: 0 }, uScale: { value: 800 } };
   let built = null, quality = null;
-  const kill = [];
 
   function pointsScale() { return renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)); }
 
@@ -296,7 +295,7 @@ export function initAmbient(ctx) {
   }
   let trees = [];
   function build(q) {
-    if (built) { root.clear(); kill.forEach(f => f()); kill.length = 0; }
+    if (built) { root.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); root.clear(); }
     const C = COUNTS[q] || COUNTS.medium;
     if (!trees.length) trees = findTrees();
     built = {
