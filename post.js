@@ -51,9 +51,30 @@ uniform sampler2D tDiffuse, tBloom; uniform float uBloom, uSat, uContrast, uVig,
 vec3 rgb2hsv(vec3 c){ vec4 K = vec4(0., -1. / 3., 2. / 3., -1.); vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
   vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r)); float d = q.x - min(q.w, q.y); return vec3(abs(q.z + (q.w - q.y) / (6. * d + 1e-10)), d / (q.x + 1e-10), q.x); }
 vec3 hsv2rgb(vec3 c){ vec3 p = abs(fract(c.xxx + vec3(1., 2. / 3., 1. / 3.)) * 6. - 3.); return c.z * mix(vec3(1.), clamp(p - 1., 0., 1.), c.y); }
+// сглаживание краёв (FXAA, классический вариант Лоттса) по яркости HDR после простого тон-маппинга
+float lum(vec3 c){ float l = dot(c, vec3(.299, .587, .114)) * toneMappingExposure; return l / (1. + l); }
+vec3 fxaa(vec2 uv){
+  vec2 r = 1. / uRes;
+  vec3 nw = texture2D(tDiffuse, uv + vec2(-1., -1.) * r).rgb, ne = texture2D(tDiffuse, uv + vec2(1., -1.) * r).rgb;
+  vec3 sw = texture2D(tDiffuse, uv + vec2(-1., 1.) * r).rgb, se = texture2D(tDiffuse, uv + vec2(1., 1.) * r).rgb, m = texture2D(tDiffuse, uv).rgb;
+  float lNW = lum(nw), lNE = lum(ne), lSW = lum(sw), lSE = lum(se), lM = lum(m);
+  float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE))), lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+  if (lMax - lMin < max(.04, lMax * .12)) return m;
+  vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), (lNW + lSW) - (lNE + lSE));
+  float red = max((lNW + lNE + lSW + lSE) * .03125, 1. / 128.);
+  dir = clamp(dir / (min(abs(dir.x), abs(dir.y)) + red), -8., 8.) * r;
+  vec3 a = .5 * (texture2D(tDiffuse, uv + dir * (1. / 3. - .5)).rgb + texture2D(tDiffuse, uv + dir * (2. / 3. - .5)).rgb);
+  vec3 b = a * .5 + .25 * (texture2D(tDiffuse, uv - dir * .5).rgb + texture2D(tDiffuse, uv + dir * .5).rgb);
+  float lB = lum(b);
+  return (lB < lMin || lB > lMax) ? a : b;
+}
 float hash(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 void main(){
+#ifdef FXAA
+  vec3 hdr = fxaa(vUv);
+#else
   vec3 hdr = texture2D(tDiffuse, vUv).rgb;
+#endif
 #ifdef BLOOM
   hdr += texture2D(tBloom, vUv).rgb * uBloom;
 #endif
@@ -78,7 +99,8 @@ void main(){
   gl_FragColor = vec4(c, 1.);
 }`;
 
-const LEVELS = { high: { bloom: 5, samples: 4, grain: 0.022, pr: 2 }, medium: { bloom: 4, samples: 4, grain: 0, pr: 1.5 }, low: { bloom: 0, samples: 2, grain: 0, pr: 1 } };
+// MSAA в HDR-буфере на Iris Xe дорог (×4 ≈ +3.4 мс), поэтому края сглаживает FXAA, а на «высокой» ему помогает MSAA ×2
+const LEVELS = { high: { bloom: 5, samples: 2, grain: 0.02, pr: 2 }, medium: { bloom: 4, samples: 0, grain: 0, pr: 1.5 }, low: { bloom: 0, samples: 0, grain: 0, pr: 1 } };
 
 export function initPost({ renderer, scene, camera, isTouch }) {
   let quality = null;
@@ -118,7 +140,7 @@ export function initPost({ renderer, scene, camera, isTouch }) {
     const cap = isTouch ? Math.min(cfg.pr, 1.5) : cfg.pr;
     renderer.setPixelRatio(Math.min(devicePixelRatio, cap));
     renderer.setSize(innerWidth, innerHeight, false);
-    if (cfg.bloom) fin.defines = { BLOOM: '' }; else fin.defines = {};
+    fin.defines = { FXAA: '' }; if (cfg.bloom) fin.defines.BLOOM = '';
     fin.needsUpdate = true;
     FU.uGrain.value = cfg.grain;
     listeners.forEach(f => f(quality));

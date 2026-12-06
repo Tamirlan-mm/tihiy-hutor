@@ -90,6 +90,9 @@ export function stylize(root) {
         let { h, s, l } = hsl;
         if (s > 0.72) s = 0.72 + (s - 0.72) * 0.4;
         if (l < 0.1) l = 0.1 + (l - 0.1) * 0.5;
+        // камень Quaternius холодно-синий — в тёплый серый, как у текстурных валунов; бирюзовую черепицу чуть приглушаем
+        if (/^Stone/.test(m.name)) { h = 0.08; s = Math.min(s, 0.07); l = Math.min(0.62, l * 1.12 + 0.02); }
+        else if (/^RoofTiles$/.test(m.name)) { s *= 0.78; l *= 1.08; }
         m.color.setHSL(h, s, l, THREE.SRGBColorSpace);
       }
     }
