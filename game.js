@@ -1012,7 +1012,7 @@ const IN = initInterior({
   cam: { get yaw() { return camYaw; }, set yaw(v) { camYaw = v; }, get pitch() { return camPitch; }, set pitch(v) { camPitch = v; }, get dist() { return camDist; }, set dist(v) { camDist = v; } },
   sfx, toast, info, popAt, updateBar, updateHud, progress, save, sleep, actAnim, sitAt, lock: s => { busy = s; busyFn = null; },
   // радио — тонкая обёртка над музыкой (после переделки звука: переключение мелодии)
-  radio: { get on() { return musicOn; }, toggle() { musicOn = !musicOn; applyVol(); paintAudio(); }, playNow() { musWait = 0; } },
+  radio: { get on() { return musicOn; }, get playing() { return musicOn && !!loops.musPlaying; }, toggle() { musicOn = !musicOn; applyVol(); paintAudio(); }, playNow() { musWait = 0; } },
 });
 
 async function boot() {

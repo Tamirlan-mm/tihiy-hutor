@@ -153,7 +153,8 @@ export function initInterior(G) {
   const SHADOW_ONLY = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
   const parts = {};   // ссылки на объекты, которые меняются по ходу игры
 
-  function put(name, opt, parent = room) { const o = G.make(name, { ...opt, noAdd: true }); parent.add(o); return o; }
+  // мелочи (ниже 35 см) теней не отбрасывают — меньше работы для телефонов
+  function put(name, opt, parent = room) { const o = G.make(name, { ...opt, noAdd: true, shadow: opt.shadow ?? !(opt.h && opt.h < 0.35) }); parent.add(o); return o; }
   function box(w, h, d, x, y, z, mat, parent = room, shadow = true) {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); m.castShadow = shadow; m.receiveShadow = true; parent.add(m); return m;
   }
@@ -306,6 +307,7 @@ export function initInterior(G) {
     parts.letter = put('I_Scroll_1', { h: 0.08, x: TB.x + 0.6, z: TB.z - 0.15, y: ty, r: 0.5 });
     parts.candle = new THREE.PointLight(0xffb060, 0, 7, 1.4); parts.candle.position.set(TB.x + 0.05, ty + 0.75, TB.z - 0.05); room.add(parts.candle);
     parts.flames = new THREE.Group(); room.add(parts.flames);
+    parts.lampGlow = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffc070 })); parts.lampGlow.visible = false; room.add(parts.lampGlow);
     const flameM = new THREE.MeshBasicMaterial({ color: 0xffc46a, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false });
     [[-0.17, 0.39], [0.0, 0.46], [0.17, 0.39]].forEach(([dx, dy]) => { const f = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.06, 8), flameM); f.position.set(TB.x + 0.05 + dx * Math.cos(0.2), ty + dy + 0.02, TB.z - 0.05 - dx * Math.sin(0.2)); parts.flames.add(f); });
     parts.TB = TB;
@@ -406,8 +408,11 @@ export function initInterior(G) {
     if (has('vases')) { put('I_Vase_2', { h: 0.42, x: FP.x + 1.4, z: -hd + 0.3 }, decorG); put('I_Vase_4', { h: 0.36, x: FP.x + 1.75, z: -hd + 0.5, r: 1 }, decorG); decorCols.push({ x: FP.x + 1.55, z: -hd + 0.4, r: 0.35 }); }
     if (has('apples')) { put('I_Barrel_Apples', { h: 0.8, x: -hw + 0.45, z: 0.4 }, decorG); decorCols.push({ x: -hw + 0.45, z: 0.4, r: 0.38 }); }
     if (has('banner')) wallPut('n', 'I_Banner_1_Cloth', { h: 1.0, x: FP.x, z: -hd + 0.04, y: 1.82 });
-    if (has('lamp')) { const t = T('I_Lantern_Wall'), sc = 0.75 / t.sy; parts.lampGlow = wallPut('w', 'I_Lantern_Wall', { s: sc, x: -hw + t.sz * sc / 2, z: 0.45, y: 1.3, r: Math.PI / 2 }); }
-    else parts.lampGlow = null;
+    parts.lampGlow.visible = false;
+    if (has('lamp')) {
+      const t = T('I_Lantern_Wall'), sc = 0.75 / t.sy; wallPut('w', 'I_Lantern_Wall', { s: sc, x: -hw + t.sz * sc / 2, z: 0.45, y: 1.3, r: Math.PI / 2 });
+      parts.lampGlow.position.set(-hw + t.sz * sc - 0.16, 1.48, 0.45); parts.lampGlow.visible = true;
+    }
     if (has('books')) {
       const b = wallPut('e', 'I_Bookcase_2', { h: 2.0, x: hw - 0.2, z: 1.75, r: -Math.PI / 2 });
       void b; decorCols.push({ x: hw - 0.2, z: 1.75, hx: 0.25, hz: 0.6 });
@@ -657,7 +662,9 @@ export function initInterior(G) {
     parts.fireLight.intensity = s.house.fire ? 6 + fl * 1.1 : 0;
     if (parts.fireLit.visible) { const k = 1 + Math.sin(flick * 9) * 0.04; parts.fireLit.scale.y = parts.fireLit.userData.sy ||= parts.fireLit.scale.y; parts.fireLit.scale.y *= k; }
     const dark = clamp((0.75 - day) / 0.5, 0, 1);
-    parts.candle.intensity = dark * (2.6 + fl * 0.25);
+    const lamp = parts.lampGlow.visible ? 1 : 0;
+    parts.candle.intensity = dark * (2.6 + fl * 0.25 + lamp * 2);
+    parts.lampGlow.material.color.setRGB(1, 0.75, 0.42).multiplyScalar(0.25 + dark * 0.9);
     parts.flames.visible = dark > 0.05; parts.flames.children.forEach((f, i) => { f.scale.y = 1 + Math.sin(flick * 11 + i * 2) * 0.15; });
     stoveHeat = Math.max(0, stoveHeat - dt / 40);
     parts.stoveLight.intensity = stoveHeat * (3 + fl * 0.5);
@@ -672,7 +679,7 @@ export function initInterior(G) {
       st.geometry.attributes.position.needsUpdate = true; st.material.opacity = 0.45 * stoveHeat;
     }
     // ноты над радио
-    if (G.radio.on) { noteT -= dt; if (noteT < 0) { noteT = 2.2; const p = L(parts.RD.x, parts.RD.z); G.popAt(p.x, 1.45, p.z, Math.random() < 0.5 ? '♪' : '♫'); } }
+    if (G.radio.playing) { noteT -= dt; if (noteT < 0) { noteT = 2.2; const p = L(parts.RD.x, parts.RD.z); G.popAt(p.x, 1.45, p.z, Math.random() < 0.5 ? '♪' : '♫'); } }
   }
 
   /* ---------------- столкновения в комнате ---------------- */
