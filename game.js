@@ -898,8 +898,9 @@ function sleep() {
     const note = (X.newDay() || '') + noteIn;
     newTasks(); renderTasks(); for (let i = 0; i < MAX_BEDS; i++) refreshBed(i);
     const w = IN.inside ? IN.wakeSpot() : null;   // в доме просыпаемся у кровати
-    if (w) { P.g.position.set(w.x, 0, w.z); P.g.rotation.y = w.r; } else { P.g.position.set(HOUSE.x + 1, 0, HOUSE.z + 4.6); P.g.rotation.y = 0.3; }
-    sitting = false; P.approach = null; CH.setPlayer(P.a);
+    const lying = CH.playerMode() === 'lie';      // легли в кровать — утром встаём с неё
+    if (!lying) { if (w) { P.g.position.set(w.x, 0, w.z); P.g.rotation.y = w.r; } else { P.g.position.set(HOUSE.x + 1, 0, HOUSE.z + 4.6); P.g.rotation.y = 0.3; } }
+    sitting = false; P.approach = null; if (!lying) CH.setPlayer(P.a); else setTimeout(() => { busy = CH.getUp() + 0.1; busyFn = null; }, 700);
     save(); updateBar(); updateHud();
     fade.style.opacity = '0';
     info(`Утро, день ${S.day}`, `<p>Вчера сделано дел: ${ok}. Заработано: ${coinsW(earned)}.</p><p>Политые грядки за ночь подросли.${S.rain ? ' Сегодня будет дождь: он польёт грядки сам.' : ''}${note}</p>`);
@@ -1334,6 +1335,7 @@ const IN = initInterior({
   get S() { return S; }, get P() { return P; }, get dayF() { return dayF; }, get rain() { return rain; }, sky, stars, sun, hemi, camPos, camLook,
   cam: { get yaw() { return camYaw; }, set yaw(v) { camYaw = v; }, get pitch() { return camPitch; }, set pitch(v) { camPitch = v; }, get dist() { return camDist; }, set dist(v) { camDist = v; } },
   sfx, toast, info, popAt, updateBar, updateHud, progress, save, sleep, actAnim, sitAt, lock: s => { busy = s; busyFn = null; },
+  lieDown: b => CH.lieDown(b), getUp: () => CH.getUp(),
   // радио — тонкая обёртка над музыкой (после переделки звука: переключение мелодии)
   radio: { get on() { return !$('bMusic').classList.contains('off'); }, get playing() { return !$('bMusic').classList.contains('off'); }, toggle() { $('bMusic').click(); }, playNow() {} },
 });

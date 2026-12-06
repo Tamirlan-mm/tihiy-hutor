@@ -188,6 +188,7 @@ export const layer = {
     if (cur && PL.mode === 'action') { cur.t += dt; cur.update(dt, r, cur.t); }
     else idleLook(dt, r, PL);
     r.seal();
+    blanket(dt, r, PL);
     FX.update(dt, G && G.camera);
     for (let i = loose.length - 1; i >= 0; i--) if (loose[i](dt) === false) loose.splice(i, 1);
   },
@@ -1147,3 +1148,32 @@ const fishScript = (act, opts, r) => ({
   },
 });
 SCRIPTS.fish_wait = fishScript; SCRIPTS.fish_reel = fishScript; SCRIPTS.fish_cast = fishScript;
+
+/* =================================================================
+   СОН: одеяло натягивается, когда герой улёгся, и откидывается, когда встаёт
+   ================================================================= */
+let BL = null, blK = 0;
+function blanket(dt, r, PL) {
+  const L = PL.mode === 'lie' ? PL.lie : null;
+  let want = 0;
+  if (L) want = L.phase === 'still' ? 1 : L.phase === 'down' ? clamp((L.t / L.D - 0.65) / 0.35, 0, 1) : clamp(1 - L.t / (L.D * 0.35), 0, 1);
+  blK += (want - blK) * Math.min(1, dt * 6);
+  if (blK < 0.01) { if (BL) BL.visible = false; return; }
+  if (!BL) {
+    BL = new THREE.Group(); BL.name = 'prop_blanket';
+    const quilt = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.12, 1, 4, 1, 6), PR.M('#c25a45', { flat: false }));
+    { const p = quilt.geometry.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i); if (y > 0) p.setY(i, y + 0.05 * Math.cos(x / 0.41 * Math.PI / 2)); else p.setX(i, x * 1.06); } quilt.geometry.computeVertexNormals(); }
+    quilt.position.z = -0.5; quilt.castShadow = true; quilt.receiveShadow = true; BL.add(quilt);
+    const fold = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.13, 0.14), PR.M('#f1e6d2')); fold.position.set(0, 0.03, -0.03); fold.castShadow = true; BL.add(fold);
+    for (const x of [-0.2, 0.2]) { const st = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.125, 0.9), PR.M('#9e4434')); st.position.set(x, 0.005, -0.55); BL.add(st); }
+    world.add(BL);
+  }
+  BL.visible = true;
+  // от груди к ногам: по оси тела (таз → голова)
+  const hip = r.pos('Body', V()), head = r.pos('Head', V());
+  const ax = V(head.x - hip.x, 0, head.z - hip.z); if (ax.lengthSq() < 1e-6) ax.set(Math.sin(r.yaw), 0, Math.cos(r.yaw)); ax.normalize();
+  const top = V().copy(hip).addScaledVector(ax, 0.3);
+  BL.position.set(top.x, Math.max(hip.y + 0.02, (L ? L.target.y : hip.y)) , top.z);
+  BL.rotation.set(0, Math.atan2(ax.x, ax.z), 0);
+  BL.scale.set(1, 1, Math.max(0.01, EASE.out(blK) * 1.15));
+}

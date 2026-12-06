@@ -474,20 +474,25 @@ export function initInterior(G) {
   }
 
   /* ---------------- действия ---------------- */
+  // кровать для героя: середина матраса, высота, куда смотрит голова (изголовье у стены, +x), где встать утром
+  const bedSpot = () => { const c = L(parts.BD.x - 0.05, parts.BD.z), w = wakeSpot(); return { x: c.x, z: c.z, y: 0.47, rot: Math.PI / 2, standAt: { x: w.x, z: w.z } }; };
   function bedAct() {
-    if (S().min >= 18 * 60) { snd('bed', 'click', 0.4); G.sleep(); return; }
+    // сначала лечь под одеяло, потом уже затемнение
+    const lay = G.lieDown && parts.BD ? G.lieDown(bedSpot()) : 0;
+    if (S().min >= 18 * 60) { snd('bed', 'click', 0.4); G.lock(lay + 0.5); setTimeout(() => G.sleep(), lay * 1000 + 350); return; }
     snd('bed', 'click', 0.4);
-    const f = G.fade; G.lock(2.0); f.style.opacity = '1';
+    const f = G.fade; G.lock(lay + 2.2); setTimeout(() => { f.style.opacity = '1'; }, lay * 1000 + 200);
     setTimeout(() => {
       const s = S(), gsec = 60;   // 2 игровых часа = 60 секунд роста
       s.min += 120;
       for (let i = 0; i < s.beds; i++) { const b = s.bed[i]; if (b.c && b.w && b.st < 3) b.t += gsec; }
       for (const a of s.animals) if (a.fed === true && a.ready > 0) a.ready -= gsec;
       if (s.rain > 0) s.rain = Math.max(0, s.rain - gsec);
-      const w = wakeSpot(); G.P.g.position.set(w.x, 0, w.z); G.P.g.rotation.y = w.r;
+      if (lay && G.getUp) setTimeout(() => G.lock(G.getUp() + 0.1), 450);   // проснуться и встать с кровати
+      else { const w = wakeSpot(); G.P.g.position.set(w.x, 0, w.z); G.P.g.rotation.y = w.r; }
       G.updateHud(); f.style.opacity = '0';
       G.toast(`Ты вздремнул${g2('а', '')} пару часов. Уже ${G.clockStr()}`);
-    }, 900);
+    }, lay * 1000 + 1100);
   }
   function fireAct() {
     const s = S();
