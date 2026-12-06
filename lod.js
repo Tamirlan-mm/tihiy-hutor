@@ -70,7 +70,7 @@ export function initDetailLod(scene, opt = {}) {
     if (!force && now - lastT < 250 && Math.hypot(cam.x - last.x, cam.z - last.z) < 1.5) return;
     if (!force && Math.hypot(cam.x - last.x, cam.z - last.z) < 0.4 && now - lastT < 1000) return;
     last.copy(cam); lastT = now;
-    const r2 = radius * radius, inner = radius - fade, near = radius * 0.42;
+    const r2 = radius * radius, inner = radius - fade, near = radius * 0.5;
     let active = 0;
     for (const s of sets) {
       const dst = s.im.instanceMatrix.array, dc = s.col && s.im.instanceColor.array;

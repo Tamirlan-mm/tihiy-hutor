@@ -124,6 +124,17 @@ canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
 /* рыбалка: панель вываживания и подсказка «подсекай» */
 #fishUI{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(max(12px,env(safe-area-inset-bottom)) + 124px);width:min(300px,72vw);padding:10px 14px;display:none;font-size:14px;font-weight:700}
 #fishUI.show{display:block}
+/* полоса «ловкости» у обычных дел: рубка, полив, сбор, дойка… Зелёная зона — «в самый раз» */
+#skillUI{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(max(12px,env(safe-area-inset-bottom)) + 124px);width:min(300px,76vw);padding:8px 12px;display:none;font-size:13px;font-weight:700}
+#skillUI.show{display:block}
+#skillUI .fh{display:flex;justify-content:space-between;gap:12px;color:var(--dim);margin-bottom:5px;white-space:nowrap}
+#skillUI .fh b{color:var(--ink)}
+.sbar{position:relative;height:12px;border-radius:6px;background:#e3dfcf;overflow:hidden}
+.sbar u{position:absolute;top:0;bottom:0;background:#9fd08a;display:none}
+.sbar b{position:absolute;left:0;top:0;bottom:0;width:0;background:rgba(79,154,214,.55)}
+.sbar i{position:absolute;top:0;bottom:0;width:4px;margin-left:-2px;background:var(--ink);border-radius:2px;display:none}
+#skillUI.ok{background:#e4f3d8}
+#skillUI.ok .sbar u{background:#6fbf4f}
 #fishUI .fh{display:flex;justify-content:space-between;color:var(--dim);margin-bottom:6px}
 #fishUI .fh b{color:var(--ink)}
 .fbar{position:relative;height:12px;border-radius:6px;background:linear-gradient(90deg,#cfe3c0 0,#cfe3c0 82%,#f0b9a6 82%,#e98d72 100%);overflow:hidden}
@@ -176,6 +187,7 @@ canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
   <div id="toasts"></div>
   <div class="card" id="prompt"></div>
   <div class="card" id="fishUI"><div class="fh"><b id="fishT">Тянем…</b><span id="fishH"></span></div><div class="fbar"><i id="fishTen"></i></div><div class="fprog"><b id="fishProg"></b></div></div>
+  <div class="card" id="skillUI"><div class="fh"><b id="skT"></b><span id="skH"></span></div><div class="sbar"><u id="skZ"></u><b id="skP"></b><i id="skM"></i></div></div>
   <div class="card" id="bar"></div>
   <button id="act"></button>
   <div id="joy"><b></b></div>

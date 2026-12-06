@@ -56,16 +56,47 @@ export function initShadowCache(renderer, scene, light, opt = {}) {
     try { inner.call(self, lights, fake, cam); } finally { renderer.clear = clear; fake.children = []; }
   }
 
+  // Что ещё двигается, кроме названных корней (крылья мельницы, ворот колодца, дверь…): при запекании
+  // запоминаем матрицы всех отбрасывающих тень мешей; сдвинулся — навсегда считается подвижным
+  const movers = new Set(); let casters = [], snap = new Float32Array(0);
+  const IDX = [0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14];
+  function collect(rootSet) {
+    casters = [];
+    (function walk(o) {
+      if (!o.visible || rootSet.has(o) || movers.has(o)) return;
+      if (o.isMesh && o.castShadow && !o.isSkinnedMesh) casters.push(o);
+      for (const c of o.children) walk(c);
+    })(scene);
+    if (snap.length < casters.length * 12) snap = new Float32Array(casters.length * 12 + 240);
+    for (let i = 0; i < casters.length; i++) { const e = casters[i].matrixWorld.elements; for (let j = 0; j < 12; j++) snap[i * 12 + j] = e[IDX[j]]; }
+  }
+  function findMovers() {
+    let moved = false;
+    for (let i = 0; i < casters.length; i++) {
+      const o = casters[i]; if (movers.has(o)) continue;
+      const e = o.matrixWorld.elements;
+      for (let j = 0; j < 12; j++) if (Math.abs(snap[i * 12 + j] - e[IDX[j]]) > 1e-4) { movers.add(o); moved = true; break; }
+    }
+    return moved;
+  }
+  const shown = o => { for (let p = o; p; p = p.parent) { if (!p.visible) return false; if (p === scene) return true; } return false; };
+
   sm.render = function (lights, sc, cam) {
     if (!enabled || sc !== scene || !this.enabled || lights.length !== 1 || lights[0] !== light || this.type === THREE.VSMShadowMap) { stats.fallback++; return inner.call(this, lights, sc, cam); }
-    const roots = (opt.dynamic ? opt.dynamic() : []).filter(o => o && o.visible && o.parent);
+    const named = (opt.dynamic ? opt.dynamic() : []).filter(o => o && o.parent);
+    for (const o of movers) if (!o.parent) movers.delete(o);
+    if (findMovers()) dirty = true;
+    const roots = named.filter(shown); for (const o of movers) if (shown(o)) roots.push(o);
     const sh = light.shadow;
     if (dirty || !sh.map || !cache || cache.width !== sh.map.width || cache.height !== sh.map.height) {
-      // 1) статика без подвижных
-      const vis = roots.map(o => o.visible); roots.forEach(o => { o.visible = false; });
-      try { inner.call(this, lights, sc, cam); } finally { roots.forEach((o, i) => { o.visible = vis[i]; }); }
+      // 1) статика без подвижных. Обязательно рисуем по-настоящему: если пропустить (карта «не требует
+      //    обновления»), в кэш попала бы старая карта — со старым положением света и тенями героя
+      const hide = roots.filter(o => o.visible); hide.forEach(o => { o.visible = false; });
+      this.needsUpdate = true;
+      try { inner.call(this, lights, sc, cam); } finally { hide.forEach(o => { o.visible = true; }); }
       if (!sh.map) return;
       ensureCache(sh.map); copy(sh.map, cache);
+      collect(new Set(named));
       dirty = false; stats.bakes++;
       // 2) подвижные поверх, без очистки
       dynamicPass(this, lights, cam, roots, null);
@@ -77,6 +108,6 @@ export function initShadowCache(renderer, scene, light, opt = {}) {
     invalidate() { dirty = true; },
     setEnabled(v) { enabled = ok && !!v; dirty = true; },
     get enabled() { return enabled; },
-    stats,
+    stats, movers,
   };
 }

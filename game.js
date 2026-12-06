@@ -107,7 +107,7 @@ const shadowCache = initShadowCache(renderer, scene, sun, { dynamic: () => {
   for (const an of animals) out.push(an.a.g);
   if (!actionsRoot) actionsRoot = scene.getObjectByName('actions'); if (actionsRoot) out.push(actionsRoot);
   for (const o of scene.children) if (o.userData.dyn) out.push(o);
-  return out;
+  return out;   // всё прочее, что двигается, кэш находит сам
 } });
 scene.fog = new THREE.Fog(0xcfe8f5, 35, 470);   // радиальный (см. world.js): лес и горы уходят в дымку
 
@@ -273,8 +273,9 @@ function rectSegs(cx, cz, x0, z0, x1, z1, rot = 0) {
   for (let i = 0; i < 4; i++) { const a = p[i], b = p[(i + 1) % 4]; segs.push({ ax: a[0], az: a[1], bx: b[0], bz: b[1] }); }
 }
 
-const LOD_R = { high: 34, medium: 28, low: 24 };
+const LOD_R = { high: 40, medium: 32, low: 26 };
 let detailLod = null;
+const _sx = new THREE.Vector3(), _sy = new THREE.Vector3(), _sup = new THREE.Vector3(0, 1, 0);
 const SUNREF = { c: new THREE.Vector3(), sd: new THREE.Vector3(), t: 0 };
 let fireLight, fireMesh, fireUnlit, fire, decor, lantern, lanternGlow, amb, bedObjs = [], soilMat = [];
 const animals = [];
@@ -726,8 +727,77 @@ function startAction(kind, dur, fn, t, sp) {
   P.focus = f;
   const D = CH.playAction(kind, { face: f, target: t, spot: sp, onDone: () => hidden.forEach(o => { o.visible = true; }) });
   if (!D) { busy = dur; busyFn = fn; P.fnAt = dur * 0.45; return; }
-  busy = D; busyFn = fn; P.fnAt = D * (1 - (CH.ACTIONS[kind].hit ?? 0.5));
+  busy = D; P.fnAt = D * (1 - (CH.ACTIONS[kind].hit ?? 0.5));
   if (t && t.animal) t.animal.hold = D + 0.8;
+  // ловкость: часть действия игрок ведёт сам (держит E или попадает в зелёную зону)
+  const pre = t && t.bed !== undefined ? S.bed[t.bed].c : null;
+  skill = SKILLS[kind] ? { ...SKILLS[kind], kind, D, t, on: false, done: false, perfect: false, wasHeld: false, flash: 0 } : null;
+  busyFn = () => { if (fn) fn(); if (skill && skill.perfect) perfectBonus(kind, t, pre); };
+}
+/* ---------------- ловкость в обычных делах (как на рыбалке, только проще и без проигрыша) ----------------
+   a..b — отрезок действия в секундах его собственных часов; пока он идёт:
+   • hold   — часы идут, только пока держишь E/кнопку; с зоной zone — отпусти в зелёной → «в самый раз»;
+   • timing — часы почти стоят (замах), метка бежит по полосе; нажми E в зелёной зоне → «чистый удар».
+   Промах ничего не отнимает: дело просто делается как обычно. */
+const KEY_E = isTouch ? 'кнопку' : 'E';
+const SKILLS = {
+  chop:    { type: 'timing', a: 1.5,  b: 1.88, slow: 0.34, zone: [0.58, 0.86], title: 'Замах…',       hint: `${KEY_E} — в зелёной` },
+  harvest: { type: 'timing', a: 0.72, b: 1.2,  slow: 0.42, zone: [0.56, 0.84], title: 'Тянем…',       hint: `${KEY_E} — в зелёной` },
+  water:   { type: 'hold',   a: 0.75, b: 1.85, zone: [0.7, 0.95],             title: 'Поливаем',     hint: `держи ${KEY_E} · отпусти в зелёной` },
+  milk:    { type: 'hold',   a: 0.85, b: 3.0,  zone: [0.78, 0.95],            title: 'Доим',         hint: `держи ${KEY_E} · отпусти в зелёной` },
+  collect: { type: 'hold',   a: 0.5,  b: 1.55,                                title: 'Собираем',     hint: `держи ${KEY_E}` },
+  pet:     { type: 'hold',   a: 0.5,  b: 1.9,                                 title: 'Гладим',       hint: `держи ${KEY_E}` },
+  fill:    { type: 'hold',   a: 0.35, b: 1.95,                                title: 'Крутим ворот', hint: `держи ${KEY_E}` },
+};
+let skill = null, keyHeld = false, ptrHeld = false, actRepeat = false;
+const actHeld = () => keyHeld || ptrHeld;
+function skillShow(on) {
+  const ui = $('skillUI'); ui.classList.toggle('show', on); if (!on) { ui.classList.remove('ok'); return; }
+  $('skT').textContent = skill.title; $('skH').textContent = skill.hint;
+  const z = $('skZ'); if (skill.zone) { z.style.display = 'block'; z.style.left = skill.zone[0] * 100 + '%'; z.style.width = (skill.zone[1] - skill.zone[0]) * 100 + '%'; } else z.style.display = 'none';
+  $('skM').style.display = skill.type === 'timing' ? 'block' : 'none'; $('skP').style.width = '0';
+}
+function skillFinish(perfect) {
+  skill.done = true; skill.perfect = perfect;
+  if (perfect) { $('skillUI').classList.add('ok'); $('skT').textContent = PERFECT[skill.kind] || 'Ловко!'; $('skH').textContent = ''; skill.flash = 0.7; sfx('pop_1', 0.5); }
+  else skillShow(false);
+}
+const PERFECT = { chop: 'Чистый удар!', harvest: 'Ловкий рывок!', water: 'В самый раз!', milk: 'Полное ведро!' };
+// множитель хода часов действия на этот кадр
+function skillRate(dt) {
+  const k = skill, el = k.D - busy;
+  if (k.done) { if (k.flash > 0 && (k.flash -= dt) <= 0) skillShow(false); return 1; }
+  if (el < k.a) return 1;
+  if (!k.on) { k.on = true; skillShow(true); }
+  if (k.t && k.t.animal) k.t.animal.hold = Math.max(k.t.animal.hold, 1.5);   // пока возимся, животное не уходит
+  const p = clamp((el - k.a) / (k.b - k.a), 0, 1);
+  if (k.type === 'timing') {
+    $('skM').style.left = (p * 100).toFixed(1) + '%';
+    if (p >= 1) { skillFinish(false); return 1; }
+    return k.slow;
+  }
+  $('skP').style.width = (p * 100).toFixed(1) + '%';
+  if (p >= 1) { skillFinish(false); return 1; }
+  if (actHeld()) { k.wasHeld = true; return 1; }
+  if (k.zone && k.wasHeld && p >= k.zone[0]) { skillFinish(p <= k.zone[1]); return 1; }   // отпустил в зелёной
+  return 0;
+}
+// нажатие во время замаха/рывка
+function skillPress() {
+  if (!skill || !skill.on || skill.done || skill.type !== 'timing' || actRepeat) return false;
+  const p = clamp((skill.D - busy - skill.a) / (skill.b - skill.a), 0, 1);
+  skillFinish(p >= skill.zone[0] && p <= skill.zone[1]);
+  return true;
+}
+function perfectBonus(kind, t, crop) {
+  const g = P.g.position;
+  if (kind === 'chop') { S.prod.wood++; popAt(CHOP.x, 1.5, CHOP.z, 'Чистый удар! +1 полено'); progress('wood'); }
+  else if (kind === 'water') {
+    const b = t && t.bed !== undefined ? S.bed[t.bed] : null;
+    if (b && b.c && b.st < 3) { b.t += CROPS[b.c].grow * 0.3; popAt(t.x, 1.1, t.z, 'В самый раз! Растёт быстрее'); } else popAt(g.x, 1.6, g.z, 'В самый раз!');
+  } else if (kind === 'harvest') { const n = crop && CROPS[crop] ? Math.max(1, Math.round(CROPS[crop].sell * 0.25)) : 1; S.coins += n; popAt(g.x, 1.9, g.z, `Ловкий рывок! +${n} мон.`); sfx('coins_1', 0.4); }
+  else if (kind === 'milk') { S.coins += 3; popAt(g.x, 1.9, g.z, 'Полное ведро! +3 мон.'); sfx('coins_1', 0.4); }
+  updateBar();
 }
 // что нужно слою действий (actions.js)
 function actionCtx() {
@@ -822,6 +892,8 @@ function surfaceAt(x, z) {
   return 'grass';
 }
 function updatePlayer(dt) {
+  if (busy > 0 && skill) dt *= skillRate(dt);   // ловкость: часы действия идут, пока игрок его ведёт
+  else if (skill) { skillShow(false); skill = null; }
   CH.updatePlayer(dt);
   if (busy > 0) {
     busy -= dt;
@@ -891,7 +963,7 @@ function findTarget() {
   }
   return best;
 }
-function act() { if (X.onAct()) return; if (busy > 0 || !P || P.approach) return; if (sitting) { standUp(); return; } const t = currentTarget; if (!t) return; if (!t.ok()) { sfx('click', 0.3); toast(t.label()); return; } t.act(); }
+function act() { if (X.onAct()) return; if (skillPress()) return; if (busy > 0 || !P || P.approach) return; if (actRepeat && (sitting || !currentTarget || !currentTarget.ok())) return; if (sitting) { standUp(); return; } const t = currentTarget; if (!t) return; if (!t.ok()) { sfx('click', 0.3); toast(t.label()); return; } t.act(); }
 
 /* ---------------- время, погода, свет ---------------- */
 const C = (h) => new THREE.Color(h);
@@ -930,8 +1002,15 @@ function updateLight(hOverride) {
   // свет стоит ступеньками: центр — пока герой не отошёл на 4 м, направление — пока солнце не сдвинулось на ~0,6°,
   // и не дольше 2 с. Между ступеньками запечённая тень мира (shadowcache.js) остаётся верной
   const center = P ? P.g.position : new THREE.Vector3(), now = performance.now();
-  if (!SUNREF.t || Math.hypot(center.x - SUNREF.c.x, center.z - SUNREF.c.z) > 4 || SUNREF.sd.angleTo(sd) > 0.01 || now - SUNREF.t > 2000 || Math.abs(center.y - SUNREF.c.y) > 0.5) {
-    SUNREF.c.copy(center); SUNREF.sd.copy(sd); SUNREF.t = now; shadowCache.invalidate();
+  // Шаг направления — 0,002 рад: сдвиг тени меньше точки карты, глазу это плавное движение.
+  // Центр привязан к сетке точек карты теней, поэтому при переносе края теней не «переливаются»
+  if (!SUNREF.t || Math.hypot(center.x - SUNREF.c.x, center.z - SUNREF.c.z) > 4 || SUNREF.sd.angleTo(sd) > 0.002 || now - SUNREF.t > 1500 || Math.abs(center.y - SUNREF.c.y) > 0.5) {
+    SUNREF.sd.copy(sd); SUNREF.t = now;
+    const sc2 = sun.shadow.camera, texel = (sc2.right - sc2.left) / sun.shadow.mapSize.x;
+    _sx.crossVectors(_sup, sd).normalize(); _sy.crossVectors(sd, _sx);
+    const cx = center.dot(_sx), cy = center.dot(_sy);
+    SUNREF.c.copy(center).addScaledVector(_sx, Math.round(cx / texel) * texel - cx).addScaledVector(_sy, Math.round(cy / texel) * texel - cy);
+    shadowCache.invalidate();
   }
   sun.position.copy(SUNREF.c).addScaledVector(SUNREF.sd, 50); sun.target.position.copy(SUNREF.c);
   sun.color.copy(sc); sun.intensity = pal('sunI') * (1 - rainK * 0.6);
@@ -1098,13 +1177,15 @@ addEventListener('keydown', e => {
   if (e.code === 'Escape') { if (mode === 'pause') closePause(); else if (document.querySelector('.modal.show')) document.querySelectorAll('.modal.show').forEach(m => m.classList.remove('show')); else openPause(); return; }
   if (document.querySelector('.modal.show')) return;
   keys.add(e.code);
-  if (e.code === 'KeyE' || e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); act(); }
+  if (e.code === 'KeyE' || e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); keyHeld = true; actRepeat = e.repeat; act(); actRepeat = false; }
   if (e.code === 'KeyV' && !e.repeat) setFirstPerson(!firstPerson);
   const d = parseInt(e.key, 10); if (d >= 1 && d <= 7) { const id = CROP_IDS[d - 1]; S.sel = id; updateBar(); }
 });
-addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('keyup', e => { keys.delete(e.code); if (e.code === 'KeyE' || e.code === 'Space' || e.code === 'Enter') keyHeld = false; });
+for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, () => { ptrHeld = false; });
+addEventListener('blur', () => { keyHeld = ptrHeld = false; });
 addEventListener('blur', () => keys.clear());
-$('act').addEventListener('pointerdown', e => { e.stopPropagation(); act(); });
+$('act').addEventListener('pointerdown', e => { e.stopPropagation(); ptrHeld = true; act(); });
 // мышь/тач: камера и джойстик
 let drag = null, joyId = null, joyO = null;
 canvas.addEventListener('pointerdown', e => {
@@ -1167,14 +1248,16 @@ $('bView').onclick = () => { sfx('click', 0.3); setFirstPerson(!firstPerson); };
 // не больше 60 кадров в секунду: на экранах 120–165 Гц браузер зовёт кадр в 2–3 раза чаще,
 // а спокойной игре лишние кадры не нужны — видеокарта отдыхает (?fps=0 — без ограничения)
 const FPS_CAP = (() => { const m = /[?&]fps=(\d+)/.exec(location.search); return m ? +m[1] : 60; })();
-let lastFrameAt = 0;
+// Рисуем каждый k-й вызов браузера, а не «раз в 16,7 мс»: на 144 Гц это ровные 72 к/с, на 165 Гц — 55,
+// на 120 и 240 — 60. Отсчёт по времени на таких экранах давал неровный шаг (2-3-2-3 обновления) — картинка дёргалась
+let rafDiv = 1, rafN = 0, rafLast = 0, rafEst = [];
 function frame(now) {
   requestAnimationFrame(frame);
-  if (FPS_CAP > 0 && lastFrameAt) {
-    const iv = 1000 / FPS_CAP, since = now - lastFrameAt;
-    if (since < iv - 2) return;                       // рано — пропускаем этот вызов
-    lastFrameAt = since > iv * 3 ? now : lastFrameAt + iv * Math.max(1, Math.floor((since + 2) / iv));   // ровный шаг без дрейфа
-  } else lastFrameAt = now;
+  if (FPS_CAP > 0) {
+    const d = now - rafLast; rafLast = now;
+    if (d > 2 && d < 50) { rafEst.push(d); if (rafEst.length >= 45) { rafEst.sort((x, y) => x - y); const hz = 1000 / rafEst[rafEst.length >> 1]; rafDiv = hz >= FPS_CAP * 1.6 ? Math.round(hz / FPS_CAP) : 1; rafEst = []; } }
+    if (++rafN % rafDiv) return;
+  }
   try { frameInner(); } catch (e) { window.__err = String(e.stack || e); console.error(e); }
 }
 let menuAng = 0.4;
@@ -1188,7 +1271,7 @@ const audioState = () => {
 };
 function setOutdoorLights(on) { if (lantern.visible !== on) lantern.visible = fireLight.visible = on; }   // всегда парой: меньше вариантов шейдеров
 function frameInner() {
-  if (detailLod) detailLod.update(camera.position);
+  if (detailLod) detailLod.update(P && mode !== 'menu' ? P.g.position : camera.position);   // от героя, не от камеры: при вращении камеры трава не меняется
   qualityFrame();   // карта теней не каждый кадр на слабых уровнях, адаптивное разрешение
   const dt = stepDt ?? Math.min(0.05, clk.getDelta());
   if (mode !== 'play') {
@@ -1382,6 +1465,7 @@ $('mLoad').onclick = () => { sfx('click', 0.3); renderLoad(); showView('load'); 
 const HELP_HTML = `<p>Подходи к вещам и жми <b>E</b>, пробел или большую кнопку справа внизу.</p>
   <p><b>Огород.</b> Выбери семена внизу и посади. Набери воды у колодца и полей. Политая грядка подрастает на стадию, потом её снова надо полить. Спелое собери и продай в лавке.</p>
   <p><b>Животные.</b> Покорми сеном или пшеницей — через какое-то время можно подоить или остричь.</p>
+  <p><b>Ловкость.</b> Многие дела можно вести самому: лить воду, доить и крутить ворот — держа E; при рубке и сборе урожая — нажать E, когда метка в зелёной зоне. Попал — небольшой подарок: лишнее полено, быстрый рост, пара монет. Не попал — дело всё равно сделано.</p>
   <p><b>Вечер.</b> Наколи дров, разожги костёр и посиди у огня. Спать — в доме, в кровати, с 18:00: за ночь политые грядки подрастут. Днём можно вздремнуть пару часов.</p>
   <p><b>Дом.</b> Заходи в любое время. В печи готовь блюда из урожая: в лавке они дороже, а ужин за столом бодрит до конца дня. Камин греет и светит, радио играет музыку, в сундуке — дневник хутора и письма. Мебель продаётся в лавке на вкладке «Дом».</p>
   <p><b>Пруд.</b> Встань на край мостков и закинь удочку. Поплавок нырнул — жми сразу. Потом держи кнопку, чтобы тянуть, и отпускай, когда натяжение доходит до красного. Ночью и в дождь клюёт другая рыба.</p>
@@ -1490,7 +1574,7 @@ async function boot() {
   scene.traverse(o => { const c = o.children && o.children[0], k = c && { House_1: 1, Mill: 0.6, Stable: 0.55 }[c.name]; if (o.isGroup && k) lightWindows(o, k); });
   stylize(scene);
   amb = initAmbient({ scene, camera, renderer, chimney: new THREE.Vector3(HOUSE.x - 0.48, 10.5, HOUSE.z - 2.92), pond: { x: 12, z: 10 } });
-  post.onQuality(q => { amb.setQuality(q); if (getQuality().level !== q) setPerfQuality(q); if (detailLod) detailLod.setRadius(LOD_R[q] || 34); });   // один выбор «Графика» для пост-обработки и для теней/разрешения
+  post.onQuality(q => { amb.setQuality(q); if (getQuality().level !== q) setPerfQuality(q); if (detailLod) detailLod.setRadius(LOD_R[q] || 40); });   // один выбор «Графика» для пост-обработки и для теней/разрешения
   flies.visible = false;   // старые светлячки заменены светящимися из ambient.js
   const inAmb = o => { for (let p = o; p; p = p.parent) if (p === amb.root) return true; return false; };
   menuPath = buildMenuPath(scene, { skip: o => o.isSkinnedMesh || inAmb(o) });
@@ -1500,7 +1584,7 @@ async function boot() {
   S.look = CH.normLook(S.look, S.who); await ensureProto(S.look.t);
   applyState(S);
   shadowProxies.rescan();
-  detailLod = initDetailLod(scene, { radius: LOD_R[getQuality().level] || 34 }); detailLod.update(camera.position, true);   // мелкая растительность: только вблизи (lod.js)
+  detailLod = initDetailLod(scene, { radius: LOD_R[getQuality().level] || 40 }); detailLod.update(camera.position, true);   // мелкая растительность: только вблизи (lod.js)
   // шейдеры заранее в обоих вариантах — с уличными лампами и без, чтобы в сумерках и у костра не было подвисания
   t0 = performance.now(); setOutdoorLights(true); renderer.compile(scene, camera); setOutdoorLights(false); renderer.compile(scene, camera); bmark('compile', t0);
   $('progWrap').style.display = 'none'; bmark('menu');
@@ -1513,7 +1597,7 @@ async function boot() {
 boot().catch(e => { console.error(e); $('mContinue').style.display = ''; $('mContinue').textContent = 'Ошибка загрузки: ' + e.message; });
 
 // для отладки
-window.__hutor = { shadowProxies, shadowCache, get detailLod() { return detailLod; }, get S() { return S; }, get mode() { return mode; }, get slot() { return slot; }, camera, scene, renderer, get cam() { return { yaw: camYaw, pitch: camPitch, dist: camDist }; }, get target() { return currentTarget && currentTarget.id; }, act, tp(x, z) { P.g.position.set(x, 0, z); }, setMin(m) { S.min = m; }, inter, sleep, P: () => P,
+window.__hutor = { get skill() { return skill; }, get busy() { return busy; }, hold(v) { keyHeld = !!v; }, shadowProxies, shadowCache, get detailLod() { return detailLod; }, get S() { return S; }, get mode() { return mode; }, get slot() { return slot; }, camera, scene, renderer, get cam() { return { yaw: camYaw, pitch: camPitch, dist: camDist }; }, get target() { return currentTarget && currentTarget.id; }, act, tp(x, z) { P.g.position.set(x, 0, z); }, setMin(m) { S.min = m; }, inter, sleep, P: () => P,
   CH, PAL, ENV, get amb() { return amb; }, get menuPath() { return menuPath; }, setMenuT(t) { menuT = t; mcInit = false; }, addAnimal(k) { const rec = { k, fed: false, ready: 0, petted: false }; S.animals.push(rec); spawnAnimal(rec, S.animals.length - 1); return animals[animals.length - 1]; },
   setCam(yaw, pitch, dist, fp) { if (fp != null) fpPitch = fp; if (yaw != null) camYaw = yaw; if (pitch != null) camPitch = pitch; if (dist != null) camDist = dist; }, setFirstPerson,
   step(n = 1, dt = 1 / 30) { stepDt = dt; try { for (let i = 0; i < n; i++) frameInner(); } finally { stepDt = null; } clk.getDelta(); },
