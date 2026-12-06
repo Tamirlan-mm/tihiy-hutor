@@ -8,6 +8,7 @@ import { SND, setLoop, initAudio, loadAudio, startAudio, sfx, onFootstep, animal
 import { heightAt, buildTerrain, buildForest, buildClouds, updateWorld, spinMill, pathMaterial, pathGeometry, isReserved, RESERVED } from './world.js';
 import { createFire } from './fire.js';
 import { buildDecor } from './decor.js';
+import { initInterior } from './interior.js';
 
 /* =================================================================
    Тихий хутор — спокойная 3D-игра про домик и огород.
@@ -249,7 +250,7 @@ function buildWorld() {
   colliders.push({ x: HOUSE.x, z: HOUSE.z, r: 2.4 });
   avoid.push({ x: HOUSE.x, z: HOUSE.z + 0.2, hw: 0.95 * K, hd: 1.05 * K });
   inter.push({ id: 'house', x: HOUSE.x + 0.2, z: HOUSE.z + 3.4, r: 1.6,
-    label: () => S.min >= 18 * 60 ? 'Лечь спать' : 'Отдохнуть (спать можно с 18:00)', ok: () => S.min >= 18 * 60, act: () => sleep() });
+    label: () => 'Войти в дом', ok: () => true, act: () => IN.enter() });
   // фонарь у двери
   const LP = { x: HOUSE.x + 1.6, z: HOUSE.z + 0.86 * K + 1.1 };
   lantern = new THREE.PointLight(0xffb45c, 0, 11, 1.6); lantern.position.set(LP.x, 2.45, LP.z); scene.add(lantern);
@@ -703,7 +704,9 @@ function actAnim(kind, dur, fn) {
   else go();
   return dur;
 }
+function sitAt(x, z, r, msg) { const D = CH.sitOn({ x, z, y: 0.45, rot: r }); sitting = true; busy = D || 0.5; busyFn = null; if (msg) toast(msg); }
 function collide(p) {
+  if (IN.collide(p)) return;
   for (const c of colliders) { const dx = p.x - c.x, dz = p.z - c.z, d = Math.hypot(dx, dz), r = c.r + 0.35; if (d < r && d > 1e-4) { p.x = c.x + dx / d * r; p.z = c.z + dz / d * r; } }
   for (const s of segs) {
     const vx = s.bx - s.ax, vz = s.bz - s.az, l2 = vx * vx + vz * vz; let t = ((p.x - s.ax) * vx + (p.z - s.az) * vz) / l2; t = clamp(t, 0, 1);
@@ -764,7 +767,7 @@ function updatePlayer(dt) {
     const sy = Math.sin(camYaw), cy = Math.cos(camYaw);
     const wx = sy * iz + cy * ix, wz = cy * iz - sy * ix;
     const run = keys.has('ShiftLeft') || keys.has('ShiftRight') || m > 0.95 && isTouch;
-    const sp = (run ? 4.6 : 3.1) * m;
+    const sp = (run ? 4.6 : 3.1) * m * IN.walkMul();
     const len = Math.hypot(wx, wz) || 1;
     const ox = P.g.position.x, oz = P.g.position.z;
     const p = { x: ox + wx / len * sp * dt, z: oz + wz / len * sp * dt }; collide(p);
@@ -843,10 +846,12 @@ const TASKS = {
   fire:    { t: () => 'Разжечь вечерний костёр', n: () => 1 },
   pet:     { t: () => 'Погладить животных', n: () => 1 },
   sit:     { t: () => 'Посидеть у костра', n: () => 1 },
+  cook:    { t: () => 'Приготовить ужин в печи', n: () => 1 },
 };
 function newTasks() {
   const pool = ['water', 'plant', 'harvest', 'wood', 'sell', 'pet', ...X.taskPool()];
   if (S.animals.some(a => ANIMALS[a.k].product)) pool.push('feed', 'collect');
+  if (S.day >= 2) pool.push('cook');
   const pick = new Set(['water']);
   if (S.day === 1) { pick.add('plant'); pick.add('wood'); pick.add('fire'); }
   while (pick.size < 4) pick.add(pool[Math.random() * pool.length | 0]);
@@ -854,6 +859,7 @@ function newTasks() {
   S.tasks = [...pick].map(k => { const n = TASKS[k].n(); return { k, n, c: 0, text: TASKS[k].t(n) }; });
 }
 function progress(k, add = 1) {
+  IN.stat(k, add);
   const t = S.tasks.find(x => x.k === k && x.c < x.n); if (!t) return;
   t.c = Math.min(t.n, t.c + add);
   if (t.c >= t.n) { S.coins += 10; S.earned += 10; sfx('coins', 0.5); toast(`Дело сделано: ${t.text} · +10 монет`); }
@@ -872,13 +878,16 @@ function sleep() {
   const fade = $('fade'); fade.style.opacity = '1'; busy = 2.2; busyFn = null;
   setTimeout(() => {
     const ok = S.tasks.filter(t => t.c >= t.n).length, earned = S.earned;
+    const noteIn = IN.newDay(ok, earned) || '';
     S.day++; S.totalDays++; S.min = DAY_START; S.fire = false; S.earned = 0;
     for (const b of S.bed) { if (b.c && b.w && b.st < 3) { b.st++; b.w = X.stageUp(b); b.t = 0; } else b.w = false; }
     for (const a of S.animals) { a.fed = false; a.ready = 0; a.petted = false; }
     S.rain = Math.random() < 0.28 ? rand(90, 200) : 0;
-    const note = X.newDay();
+    const note = (X.newDay() || '') + noteIn;
     newTasks(); renderTasks(); for (let i = 0; i < MAX_BEDS; i++) refreshBed(i);
-    P.g.position.set(HOUSE.x + 1, 0, HOUSE.z + 4.6); P.g.rotation.y = 0.3; sitting = false; P.approach = null; CH.setPlayer(P.a);
+    const w = IN.inside ? IN.wakeSpot() : null;   // в доме просыпаемся у кровати
+    if (w) { P.g.position.set(w.x, 0, w.z); P.g.rotation.y = w.r; } else { P.g.position.set(HOUSE.x + 1, 0, HOUSE.z + 4.6); P.g.rotation.y = 0.3; }
+    sitting = false; P.approach = null; CH.setPlayer(P.a);
     save(); updateBar(); updateHud();
     fade.style.opacity = '0';
     info(`Утро, день ${S.day}`, `<p>Вчера сделано дел: ${ok}. Заработано: ${coinsW(earned)}.</p><p>Политые грядки за ночь подросли.${S.rain ? ' Сегодня будет дождь: он польёт грядки сам.' : ''}${note}</p>`);
@@ -892,7 +901,7 @@ document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.close
 $('shopTabs').onclick = e => { const t = e.target.dataset.t; if (!t) return; shopTab = t; [...$('shopTabs').children].forEach(b => b.classList.toggle('on', b.dataset.t === t)); renderShop(); };
 function sellValue() {
   let v = 0; for (const id in S.crops) v += (S.crops[id] || 0) * CROPS[id].sell;
-  for (const id in S.prod) v += (S.prod[id] || 0) * PRODUCTS[id].sell; return v;
+  for (const id in S.prod) v += (S.prod[id] || 0) * PRODUCTS[id].sell; return v + IN.dishesValue();
 }
 function row(name, sub, btn, dis, fn) { return { html: `<div class="row"><div class="n"><b>${name}</b><small>${sub}</small></div><button class="btn${dis ? '' : ' honey'}" ${dis ? 'disabled' : ''} data-fn="${fn}">${btn}</button></div>` }; }
 const shopFns = {};
@@ -902,12 +911,15 @@ function renderShop() {
     const items = [];
     for (const id in S.crops) if (S.crops[id] > 0) items.push([CROPS[id].name, S.crops[id], CROPS[id].sell, () => { S.crops[id] = 0; }]);
     for (const id in S.prod) if (S.prod[id] > 0) items.push([PRODUCTS[id].name, S.prod[id], PRODUCTS[id].sell, () => { S.prod[id] = 0; }]);
-    if (!items.length) rows.push({ html: '<p>Пока нечего продать. Урожай, молоко, шерсть, дрова, рыбу, фрукты, грибы и ягоды принимают здесь.</p>' });
+    for (const it of IN.dishItems()) items.push(it);
+    if (!items.length) rows.push({ html: '<p>Пока нечего продать. Урожай, молоко, шерсть, дрова, рыбу, фрукты, грибы, ягоды и блюда из печи принимают здесь.</p>' });
     items.forEach(([n, c, p, clear]) => rows.push(row(`${n} × ${c}`, `по ${coinsW(p)}`, `+${c * p}`, false, reg(() => { S.coins += c * p; S.earned += c * p; clear(); sfx('coins', 0.6); progress('sell'); }))));
-    if (items.length > 1) rows.push(row('Продать всё', '', `+${sellValue()}`, false, reg(() => { const v = sellValue(); S.coins += v; S.earned += v; S.crops = {}; S.prod = { wood: 0 }; sfx('coins', 0.6); progress('sell'); })));
+    if (items.length > 1) rows.push(row('Продать всё', '', `+${sellValue()}`, false, reg(() => { const v = sellValue(); S.coins += v; S.earned += v; S.crops = {}; S.prod = { wood: 0 }; S.dishes = {}; sfx('coins', 0.6); progress('sell'); })));
   } else if (shopTab === 'seeds') {
     rows.push({ html: '<p>Пакетик — 1 грядка. Полить можно раз в стадию; спелое собирай.</p>' });
     for (const id of CROP_IDS) { const c = CROPS[id]; rows.push(row(`${c.name} <small style="font-weight:600;color:#6c7560">есть ${S.seeds[id] || 0}</small>`, `продаётся по ${c.sell} · растёт ${Math.round(c.grow * 3 / 60 * 10) / 10} мин`, `${c.seed} ×1`, S.coins < c.seed, reg(() => { S.coins -= c.seed; S.seeds[id] = (S.seeds[id] || 0) + 1; sfx('click', 0.4); }))); }
+  } else if (shopTab === 'home') {
+    rows.push(...IN.homeRows(row, reg));
   } else if (shopTab === 'farm') {
     if (S.beds < MAX_BEDS) { const pr = BED_PRICES[S.beds]; rows.push(row('Ещё одна грядка', `сейчас ${S.beds} из ${MAX_BEDS}`, `${pr}`, S.coins < pr, reg(() => { S.coins -= pr; S.beds++; refreshBed(S.beds - 1); sfx('dig_1', 0.6); }))); }
     rows.push(row('Сено ×5', `корм для животных, есть ${S.feed}`, '12', S.coins < 12, reg(() => { S.coins -= 12; S.feed += 5; sfx('wood_drop', 0.5); })));
@@ -933,6 +945,7 @@ function updateBar() {
   h += X.barChips();
   const goods = Object.values(S.crops).reduce((a, b) => a + b, 0) + Object.keys(S.prod).reduce((a, k) => a + (k !== 'wood' && PRODUCTS[k] ? S.prod[k] || 0 : 0), 0);
   if (goods) h += `<div class="chip static">В корзине <small>${goods}</small></div>`;
+  h += IN.barChips();
   bar.innerHTML = h;
   bar.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { S.sel = b.dataset.s; sfx('click', 0.3); updateBar(); });
 }
@@ -1064,7 +1077,7 @@ function frameInner() {
   const speed = sitting ? 8 : 1;
   const gdt = dt * speed;
   S.min += gdt * MIN_PER_SEC;
-  if (S.min >= 26 * 60) { toast('Ты задремал(а) прямо на улице…'); sleep(); S.min = 26 * 60 - 1; }
+  if (S.min >= 26 * 60) { toast(IN.inside ? 'Глаза слипаются — пора спать…' : 'Ты задремал(а) прямо на улице…'); sleep(); S.min = 26 * 60 - 1; }
   windU.value += dt;
   // рост
   for (let i = 0; i < S.beds; i++) {
@@ -1082,6 +1095,7 @@ function frameInner() {
   updateCamera(dt, pp);
   sky.position.copy(camera.position); stars.position.copy(camera.position);
   updateLight(); updateWorld(dt, ENV); decor.update(dt, ENV);
+  IN.frame(dt);   // в доме: свой свет, срез стен, камин, печь
   // костёр
   fireMesh.visible = S.fire; fireUnlit.visible = !S.fire;
   fireLight.intensity = S.fire ? (6 + Math.sin(windU.value * 13) * 1.2 + Math.sin(windU.value * 7.3) * 0.8) * (0.5 + 0.5 * (1 - dayF)) * Math.min(1, fire.k * 1.5) : 0;
@@ -1232,14 +1246,15 @@ $('mLoad').onclick = () => { sfx('click', 0.3); renderLoad(); showView('load'); 
 const HELP_HTML = `<p>Подходи к вещам и жми <b>E</b>, пробел или большую кнопку справа внизу.</p>
   <p><b>Огород.</b> Выбери семена внизу и посади. Набери воды у колодца и полей. Политая грядка подрастает на стадию, потом её снова надо полить. Спелое собери и продай в лавке.</p>
   <p><b>Животные.</b> Покорми сеном или пшеницей — через какое-то время можно подоить или остричь.</p>
-  <p><b>Вечер.</b> Наколи дров, разожги костёр и посиди у огня. Спать можно с 18:00: за ночь политые грядки подрастут.</p>
+  <p><b>Вечер.</b> Наколи дров, разожги костёр и посиди у огня. Спать — в доме, в кровати, с 18:00: за ночь политые грядки подрастут. Днём можно вздремнуть пару часов.</p>
+  <p><b>Дом.</b> Заходи в любое время. В печи готовь блюда из урожая: в лавке они дороже, а ужин за столом бодрит до конца дня. Камин греет и светит, радио играет музыку, в сундуке — дневник хутора и письма. Мебель продаётся в лавке на вкладке «Дом».</p>
   <p><b>Пруд.</b> Встань на край мостков и закинь удочку. Поплавок нырнул — жми сразу. Потом держи кнопку, чтобы тянуть, и отпускай, когда натяжение доходит до красного. Ночью и в дождь клюёт другая рыба.</p>
   <p><b>Сад.</b> Саженцы яблони и апельсина продаются в лавке. Сад — за поленницей. Посади и поливай: за пару дней вырастет дерево, потом оно даёт плоды. Полил — созреют быстрее.</p>
   <p><b>Дары леса.</b> Каждое утро у опушки вырастают грибы, ягоды и цветы. После дождя грибов больше.</p>
   <p><b>Улучшения.</b> В лавке можно удобрить грядки, провести капельный полив, поставить парники, дождеватель, кормушку и купить удочку получше.</p>
   <p><b>Сохранение.</b> Игра сохраняется сама каждые несколько секунд и когда ложишься спать. Сохранить вручную и выйти в меню — через Esc или кнопку меню.</p>`;
 const CREDITS_HTML = `<p>Игра сделана для отдыха. Все готовые ресурсы — под лицензией CC0 (общественное достояние).</p>
-  <p><b>3D-модели:</b> Quaternius — паки Crops (с апельсином и ягодным кустом), Medieval Village, Survival, Stylized Nature MegaKit, Farm Animals, Ultimate Animated Characters. Пруд, мостки, рыбы, удочка, парники и дождеватель собраны в коде игры.</p>
+  <p><b>3D-модели:</b> Quaternius — паки Crops (с апельсином и ягодным кустом), Medieval Village, Survival, Stylized Nature MegaKit, Farm Animals, Ultimate Animated Characters, Ultimate House Interior, Fantasy Props MegaKit, Ultimate Food Pack. Пруд, мостки, рыбы, удочка, парники и дождеватель собраны в коде игры.</p>
   <p><b>Анимации героев:</b> Quaternius — Universal Animation Library 1 и 2.</p>
   <p><b>Музыка:</b> «Meadow Thoughts» — écrivain; «Wooden Inn» — indieteur; «Sunset Plains» и «First Light Particles» — yoiyami; «A Small Fire Will Do» — Trex0n (OpenGameArt).</p>
   <p><b>Звуки:</b> Freesound (CC0) — bruno.auzet, Felix Blume, Defelozedd94, HECKFRICKER, Bricklover, aUREa, Breviceps, dhallcomposer, xkeril, gibarroule, Nox_Sound, Fission9, Jofae, el_boss, qubodup, satoristudios3, michaelperfect, Gerent, urupin и другие; OpenGameArt (CC0) — Kenney, qubodup, Fantozzi, isaiah658, kresiek-the-furry. Полный список — CREDITS.md.</p>
@@ -1250,7 +1265,7 @@ $('bHelp').onclick = () => info('Как тут жить', HELP_HTML);
 if (isTouch) $('keys').textContent = 'Слева — джойстик, справа — кнопка действия. Камеру крути пальцем по правой половине экрана. Кнопка с глазом — вид от первого лица. Пауза и сохранение — кнопка меню вверху.';
 
 function applyState(d) {
-  S = d; X.migrate(S);
+  S = IN.normalize(d); X.migrate(S); IN.leaveInstant();
   for (const an of animals) scene.remove(an.a.g);
   animals.length = 0;
   for (let i = inter.length - 1; i >= 0; i--) if (inter[i].animal) inter.splice(i, 1);
@@ -1261,7 +1276,7 @@ function applyState(d) {
   makePlayer(); sitting = false; busy = 0; busyFn = null;
   camPos.set(P.g.position.x + Math.sin(camYaw) * 10, 7, P.g.position.z + Math.cos(camYaw) * 10); camLook.copy(P.g.position);
   X.applyState();
-  lastPrompt = ''; updateBar(); renderTasks(); updateHud();
+  lastPrompt = ''; updateBar(); renderTasks(); updateHud(); IN.refresh();
 }
 async function startGame(n, d, isNew) {
   if (!d) return;
@@ -1286,7 +1301,7 @@ $('pSave').onclick = () => { const ok = save(); sfx(ok ? 'coins' : 'click', 0.4)
 $('pHelp').onclick = () => { closePause(); info('Как тут жить', HELP_HTML); };
 $('pMenu').onclick = () => {
   save(); $('pause').classList.remove('show'); document.querySelectorAll('.modal.show').forEach(m => m.classList.remove('show'));
-  mode = 'menu'; $('ui').style.display = 'none'; renderMenu(); showView('main'); $('menu').classList.remove('hide'); $('xhair').style.display = 'none';
+  IN.leaveInstant(); mode = 'menu'; $('ui').style.display = 'none'; renderMenu(); showView('main'); $('menu').classList.remove('hide'); $('xhair').style.display = 'none';
   CH.setFirstPerson(false); camera.near = 0.1; camera.updateProjectionMatrix();   // в меню герой виден целиком; режим вернётся при входе в игру
 };
 $('ui').style.display = 'none';
@@ -1299,6 +1314,17 @@ X.init({
   get S() { return S; }, get P() { return P; }, get mode() { return mode; }, get dayF() { return dayF; }, get busy() { return busy; },
   get camYaw() { return camYaw; }, set camYaw(v) { camYaw = v; },
 });
+
+/* ---------------- дом изнутри (interior.js) ---------------- */
+const IN = initInterior({
+  scene, camera, T, make, loadPack, inter, CROPS, PRODUCTS, SND, coinsW, plural, clockStr, $, fade: $('fade'),
+  get S() { return S; }, get P() { return P; }, get dayF() { return dayF; }, get rain() { return rain; }, sky, stars, sun, hemi, camPos, camLook,
+  cam: { get yaw() { return camYaw; }, set yaw(v) { camYaw = v; }, get pitch() { return camPitch; }, set pitch(v) { camPitch = v; }, get dist() { return camDist; }, set dist(v) { camDist = v; } },
+  sfx, toast, info, popAt, updateBar, updateHud, progress, save, sleep, actAnim, sitAt, lock: s => { busy = s; busyFn = null; },
+  // радио — тонкая обёртка над музыкой (после переделки звука: переключение мелодии)
+  radio: { get on() { return !$('bMusic').classList.contains('off'); }, get playing() { return !$('bMusic').classList.contains('off'); }, toggle() { $('bMusic').click(); }, playNow() {} },
+});
+
 async function boot() {
   initAudio(); paintAudio();
   const l0 = latestSlot();
@@ -1322,6 +1348,7 @@ async function boot() {
   renderMenu();
   document.addEventListener('pointerdown', startAudio, { once: true });
   clk.getDelta(); requestAnimationFrame(frame);
+  IN.load().catch(() => {});   // дом изнутри грузится в фоне, меню уже доступно
 }
 boot().catch(e => { console.error(e); $('mContinue').style.display = ''; $('mContinue').textContent = 'Ошибка загрузки: ' + e.message; });
 

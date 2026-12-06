@@ -17,6 +17,10 @@
 | Universal Animation Library 2 (Standard) | https://opengameart.org/content/universal-animation-library-2 | посадка, полив, сбор урожая, рубка дров, «ура», бросок (заброс удочки), лечь/встать и др. (`assets/anim/ual.json`) |
 
 Статичные модели переконвертированы из OBJ в GLB, текстуры уменьшены до 512 px. У персонажей перекрашена кожа; сетки героев пересохранены в компактный JSON. Анимации библиотек UAL переносятся на скелет героев прямо в игре (character.js), из файлов взяты только нужные клипы.
+| Ultimate House Interior Pack | https://opengameart.org/content/lowpoly-house-interior-pack | камин, комнатные растения, ковры, кресло (`assets/interior.glb`) |
+| Fantasy Props MegaKit (Standard) | https://opengameart.org/content/fantasy-props-megakit | кровать, сундук, стол, стулья, скамья, шкаф, книжный шкаф, свечи, фонарь, чугунок, кружка, тарелки, бочка яблок, вазы, книги, свиток, гобелен (`assets/interior.glb`) |
+| Ultimate Food Pack | https://opengameart.org/content/low-poly-food-pack | котелок с супом, сковорода, хлеб, банка, бутылка (`assets/interior.glb`) |
+В доме окна взяты из Medieval Village Pack, у Fantasy Props отброшены карты нормалей; стены, пол, дверь и русская печь — процедурные (код игры).
 
 Пруд (вода, камыш, кувшинки), мостки, удочка, поплавок, рыбы, стрекозы, боровики, рамки грядок, парники, дождеватель и кормушка — собраны прямо в коде игры (`pond.js`, `forage.js`, `content.js`), без сторонних ресурсов.
 В OBJ мельницы и колодца есть пара отдельных рёбер (`l`), из-за которых загрузчик делал весь объект линиями; при конвертации `assets/world.glb` они вырезаны. Рельеф, горы, дальний лес (спрайты), облака, пламя, искры и дым костра нарисованы кодом (`world.js`, `fire.js`).
