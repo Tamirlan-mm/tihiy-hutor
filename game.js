@@ -8,6 +8,7 @@ import { SND, setLoop, initAudio, loadAudio, startAudio, sfx, onFootstep, animal
 import { heightAt, buildTerrain, buildForest, buildClouds, updateWorld, spinMill, pathMaterial, pathGeometry, isReserved, RESERVED } from './world.js';
 import { createFire } from './fire.js';
 import { buildDecor } from './decor.js';
+import * as AC from './actions.js';   // движения героя в действиях: IK рук, реквизит, эффекты
 import { initInterior } from './interior.js';
 import { initPost, QUALITY, QUALITY_NAME } from './post.js';
 import { stylize, lightWindows, updateStyle } from './style.js';
@@ -81,7 +82,7 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 1000);   // далеко: горы до ~500 м, облака до ~800 м
-function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); AC.resize(renderer.domElement.height); }
 addEventListener('resize', resize); resize();
 const post = initPost({ renderer, scene, camera, isTouch });   // свечение, цвет, виньетка; качество графики
 
@@ -481,6 +482,7 @@ function buildWater() {
   drops.userData = { t: 9, v: Array.from({ length: n }, () => [0, 0, 0]), o: new THREE.Vector3() }; drops.visible = false; scene.add(drops);
 }
 function splash(x, z) {
+  if (AC.pouring()) return;   // из лейки уже льётся своя струя (actions.js)
   const d = drops.userData; d.t = 0; d.o.set(x, 0, z); drops.visible = true;
   const p = drops.geometry.attributes.position.array;
   for (let i = 0; i < d.v.length; i++) { p[i * 3] = x + rand(-0.4, 0.4); p[i * 3 + 1] = rand(1.1, 1.5); p[i * 3 + 2] = z + rand(-0.4, 0.4); d.v[i] = [rand(-0.4, 0.4), rand(-0.5, 0.5), rand(-0.4, 0.4)]; }
@@ -507,7 +509,7 @@ function bedAct(i) {
   if (b.st >= 3) return doAction('PickUp', 0.85, () => {
     const id = b.c, n = (id === 'wheat' ? 2 : 1) * X.harvestMul(b); S.crops[id] = (S.crops[id] || 0) + n;
     b.c = null; b.st = 0; b.w = false; b.t = 0; sfx('pop_' + (1 + (Math.random() * 2 | 0)), 0.8);
-    popAt(p.x, 1.3, p.z, `+${n} ${CROPS[id].name.toLowerCase()}`); flyProduce(id, p.x, p.z); progress('harvest'); refreshBed(i); updateBar();
+    popAt(p.x, 1.3, p.z, `+${n} ${CROPS[id].name.toLowerCase()}`); if (!AC.produceInHands()) flyProduce(id, p.x, p.z); progress('harvest'); refreshBed(i); updateBar();
   });
   if (!b.w) return doAction('PickUp', 0.8, () => { S.water--; b.w = true; X.watered(b); splash(p.x, p.z); sfx('water_2', 0.45); progress('water'); refreshBed(i); updateBar(); });
 }
@@ -583,6 +585,7 @@ function updateAnimals(dt, gdt) {
       }
     }
   }
+  for (const an of animals) AC.animalPost(an, dt, an.a.cur === an.a.acts.WalkSlow);   // голова, хвост, еда, ласка
 }
 
 /* ---------------- игрок ---------------- */
@@ -613,15 +616,17 @@ function standSpot(t, kind) {
   const px = P.g.position.x, pz = P.g.position.z;
   if (t.spot) return t.spot(px, pz);
   if (t.bed !== undefined) {
-    const c = bedPos(t.bed), h = 0.725, m = 0.32, dx = px - c.x, dz = pz - c.z;
+    const c = bedPos(t.bed), h = 0.725, m = kind === 'water' ? 0.32 : 0.04, dx = px - c.x, dz = pz - c.z;   // сажать и рвать — у самого края
     if (Math.abs(dx) > Math.abs(dz)) return { x: c.x + Math.sign(dx || 1) * (h + m), z: c.z + clamp(dz, -h * 0.5, h * 0.5), fx: c.x, fz: c.z };
     return { x: c.x + clamp(dx, -h * 0.5, h * 0.5), z: c.z + Math.sign(dz || 1) * (h + m), fx: c.x, fz: c.z };
   }
   if (t.animal) {   // по эллипсу вокруг животного: сбоку ближе, спереди и сзади дальше
     const an = t.animal, g = an.a.g, ry = g.rotation.y, dx = px - g.position.x, dz = pz - g.position.z;
     let lx = dx * Math.cos(ry) - dz * Math.sin(ry), lz = dx * Math.sin(ry) + dz * Math.cos(ry);
-    if (kind === 'feed') { lx = Math.sign(lx || 1) * 0.45; lz = 1; }            // кормим у морды
-    else if (kind === 'milk' || kind === 'collect') { lx = Math.sign(lx || 1); lz = Math.sign(lz || 1) * 0.12; }   // доим сбоку, у вымени
+    if (kind === 'feed') { lx = Math.sign(lx || 1) * 0.75; lz = 1; }            // кормим у морды, чуть сбоку — голова не упирается в героя
+    else if (kind === 'milk') { lx = Math.sign(lx || 1); lz = -0.3; }               // доим сбоку, у вымени (задняя половина)
+    else if (kind === 'collect') { lx = Math.sign(lx || 1); lz = Math.sign(lz || 1) * 0.12; }
+    else if (kind === 'pet') { lx = Math.sign(lx || 1); lz = 0.05; }               // гладим сбоку, по спине
     const l = Math.hypot(lx, lz) || 1;
     const a = an.hw + 0.38, b = an.hl + 0.3, ux = lx / l, uz = lz / l, r = 1 / Math.sqrt((ux / a) ** 2 + (uz / b) ** 2);
     const wx = ux * Math.cos(ry) + uz * Math.sin(ry), wz = -ux * Math.sin(ry) + uz * Math.cos(ry);
@@ -651,10 +656,17 @@ function startAction(kind, dur, fn, t, sp) {
   const hidden = [];
   if (kind === 'chop' && f) scene.traverse(o => { const c = o.children && o.children[0]; if (o.isGroup && o.visible && c && /^Axe/.test(c.name) && Math.hypot(o.position.x - f.x, o.position.z - f.z) < 1.6) { o.visible = false; hidden.push(o); } });
   P.focus = f;
-  const D = CH.playAction(kind, { face: f, onDone: () => hidden.forEach(o => { o.visible = true; }) });
+  const D = CH.playAction(kind, { face: f, target: t, spot: sp, onDone: () => hidden.forEach(o => { o.visible = true; }) });
   if (!D) { busy = dur; busyFn = fn; P.fnAt = dur * 0.45; return; }
   busy = D; busyFn = fn; P.fnAt = D * (1 - (CH.ACTIONS[kind].hit ?? 0.5));
   if (t && t.animal) t.animal.hold = D + 0.8;
+}
+// что нужно слою действий (actions.js)
+function actionCtx() {
+  return { scene, camera, renderer, make, colliders, inter, CHOP, WELL, PEN, ANIMALS, bedPos, bedObjs, soilMat, CROPS, sfx, animalCall, groundY,
+    get S() { return S; }, get P() { return P; }, get animals() { return animals; },
+    target: () => currentTarget && !currentTarget.animal && currentTarget.bed === undefined ? { x: currentTarget.face ? currentTarget.face.x : currentTarget.x, z: currentTarget.face ? currentTarget.face.z : currentTarget.z, y: 0.6 }
+      : currentTarget && currentTarget.animal ? { x: currentTarget.x, z: currentTarget.z, y: 0.9 } : currentTarget ? { x: currentTarget.x, z: currentTarget.z, y: 0.2 } : null };
 }
 // у вещей с точкой взаимодействия сбоку задаём, куда смотреть и на каком расстоянии от центра стоять
 function annotateInter() {
@@ -914,8 +926,9 @@ function sleep() {
     const note = (X.newDay() || '') + noteIn;
     newTasks(); renderTasks(); for (let i = 0; i < MAX_BEDS; i++) refreshBed(i);
     const w = IN.inside ? IN.wakeSpot() : null;   // в доме просыпаемся у кровати
-    if (w) { P.g.position.set(w.x, 0, w.z); P.g.rotation.y = w.r; } else { P.g.position.set(HOUSE.x + 1, 0, HOUSE.z + 4.6); P.g.rotation.y = 0.3; }
-    sitting = false; P.approach = null; CH.setPlayer(P.a);
+    const lying = CH.playerMode() === 'lie';      // легли в кровать — утром встаём с неё
+    if (!lying) { if (w) { P.g.position.set(w.x, 0, w.z); P.g.rotation.y = w.r; } else { P.g.position.set(HOUSE.x + 1, 0, HOUSE.z + 4.6); P.g.rotation.y = 0.3; } }
+    sitting = false; P.approach = null; if (!lying) CH.setPlayer(P.a); else setTimeout(() => { busy = CH.getUp() + 0.1; busyFn = null; }, 700);
     save(); updateBar(); updateHud();
     fade.style.opacity = '0';
     info(`Утро, день ${S.day}`, `<p>Вчера сделано дел: ${ok}. Заработано: ${coinsW(earned)}.</p><p>Политые грядки за ночь подросли.${S.rain ? ' Сегодня будет дождь: он польёт грядки сам.' : ''}${note}</p>`);
@@ -1073,8 +1086,9 @@ function updateCamera(dt, pp) {
   const want = _lookT.set(pp.x + Math.sin(camYaw) * Math.cos(camPitch) * camDist, pp.y + Math.sin(camPitch) * camDist + 1, pp.z + Math.cos(camYaw) * Math.cos(camPitch) * camDist);
   camPos.lerp(want, 1 - Math.exp(-dt * 5)); camLook.lerp(_lookT.set(pp.x, pp.y + 1.1, pp.z), 1 - Math.exp(-dt * 8));
   const gy = (IN.inside ? 0 : groundY(camPos.x, camPos.z)) + 0.3; if (camPos.y < gy) camPos.y = gy;   // камера не уходит под землю (комната дома стоит далеко, где рельеф — горы)
-  camera.position.copy(camPos); camera.lookAt(camLook);
+  camera.position.copy(camPos).add(AC.cameraOffset(dt, _shk)); camera.lookAt(camLook);
 }
+const _shk = new THREE.Vector3();
 $('bView').onclick = () => { sfx('click', 0.3); setFirstPerson(!firstPerson); };
 
 function frame() {
@@ -1360,6 +1374,7 @@ const IN = initInterior({
   get S() { return S; }, get P() { return P; }, get dayF() { return dayF; }, get rain() { return rain; }, sky, stars, sun, hemi, camPos, camLook,
   cam: { get yaw() { return camYaw; }, set yaw(v) { camYaw = v; }, get pitch() { return camPitch; }, set pitch(v) { camPitch = v; }, get dist() { return camDist; }, set dist(v) { camDist = v; } },
   sfx, toast, info, popAt, updateBar, updateHud, progress, save, sleep, actAnim, sitAt, lock: s => { busy = s; busyFn = null; },
+  lieDown: b => CH.lieDown(b), getUp: () => CH.getUp(),
   // радио — тонкая обёртка над музыкой (после переделки звука: переключение мелодии)
   radio: { get on() { return !$('bMusic').classList.contains('off'); }, get playing() { return !$('bMusic').classList.contains('off'); }, toggle() { $('bMusic').click(); }, playNow() {} },
 });
@@ -1385,6 +1400,7 @@ async function boot() {
   flies.visible = false;   // старые светлячки заменены светящимися из ambient.js
   const inAmb = o => { for (let p = o; p; p = p.parent) if (p === amb.root) return true; return false; };
   menuPath = buildMenuPath(scene, { skip: o => o.isSkinnedMesh || inAmb(o) });
+  AC.initActions(actionCtx());
   // в меню на фоне — хутор из последнего сохранения (или новый)
   const l = latestSlot(); if (l) { S = l.d; slot = l.n; }
   S.look = CH.normLook(S.look, S.who); await ensureProto(S.look.t);

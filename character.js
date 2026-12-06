@@ -304,29 +304,33 @@ export function updateCharacter(inst, dt) {
 // kind -> клип библиотеки. from/to — доли клипа, speed — скорость, hit — доля длительности,
 // в которую срабатывает событие (посадка семени, удар топора…), prop — предмет в руке
 export const ACTIONS = {
-  plant:     { clip: 'plant',        speed: 1.5,  to: 0.92, hit: 0.55 },
-  water:     { clip: 'water',        speed: 1.5,  to: 0.86, hit: 0.5,  prop: 'can' },
-  harvest:   { clip: 'harvest',      speed: 1.45, to: 0.9,  hit: 0.55 },
-  chop:      { clip: 'chop',         speed: 0.9,  from: 0.5, len: 1, hit: 0.72, prop: 'axe' },
-  feed:      { clip: 'harvest',      speed: 1.6,  from: 0.15, to: 0.8, hit: 0.55, prop: 'hay' },
-  pet:       { clip: 'interact',     speed: 1.15, from: 0.1, to: 0.85, hit: 0.5 },
-  milk:      { clip: 'kneel_fix',    speed: 1.9,  from: 0.05, to: 0.78, hit: 0.65, prop: 'bucket' },
-  collect:   { clip: 'harvest',      speed: 1.5,  to: 0.9,  hit: 0.55 },
-  fill:      { clip: 'chest_open',   speed: 1.1,  to: 0.95, hit: 0.55, prop: 'can' },
+  plant:     { clip: 'idle', D: 2.9, hit: 0.76, fb: { clip: 'plant', speed: 1.5, to: 0.92, hit: 0.55 } },
+  water:     { clip: 'idle', D: 2.7, hit: 0.7, fb: { clip: 'water', speed: 1.5, to: 0.86, hit: 0.5, prop: 'can' } },
+  harvest:   { clip: 'idle', D: 2.3, hit: 0.56, fb: { clip: 'harvest', speed: 1.45, to: 0.9, hit: 0.55 } },
+  chop:      { clip: 'idle', D: 3.0, hit: 0.677, fb: { clip: 'chop', speed: 0.9, from: 0.5, len: 1, hit: 0.72, prop: 'axe' } },
+  feed:      { clip: 'idle', D: 2.6, hit: 0.615, fb: { clip: 'harvest', speed: 1.6, from: 0.15, to: 0.8, hit: 0.55, prop: 'hay' } },
+  pet:       { clip: 'idle', D: 3.2, hit: 0.62, fb: { clip: 'interact', speed: 1.15, from: 0.1, to: 0.85, hit: 0.5 } },
+  milk:      { clip: 'idle', D: 3.6, hit: 0.85, fb: { clip: 'kneel_fix', speed: 1.9, from: 0.05, to: 0.78, hit: 0.65, prop: 'bucket' } },
+  collect:   { clip: 'idle', D: 2.6, hit: 0.62, fb: { clip: 'harvest', speed: 1.5, to: 0.9, hit: 0.55 } },
+  fill:      { clip: 'idle', D: 3.5, hit: 0.85, fb: { clip: 'chest_open', speed: 1.1, to: 0.95, hit: 0.55, prop: 'can' } },
   pickup:    { clip: 'pickup_table', speed: 0.8,  hit: 0.5 },
-  cook:      { clip: 'interact',     speed: 1.0,  hit: 0.5 },
+  cook:      { clip: 'idle', D: 3.0, hit: 0.8, fb: { clip: 'interact', speed: 1.0, hit: 0.5 } },
   cheer:     { clip: 'yes',          speed: 1.25, to: 0.72, hit: 0.3 },
   dance:     { clip: 'dance',        loop: true },
   eat:       { clip: 'consume',      speed: 1.0,  hit: 0.5 },
-  fish_cast: { clip: 'throw',        speed: 1.0,  to: 0.85, hit: 0.42, prop: 'rod' },
-  fish_wait: { clip: 'idle_lantern', loop: true, prop: 'rod' },
-  fish_reel: { clip: 'push',         loop: true, speed: 1.8, prop: 'rod' },
+  fish_cast: { clip: 'throw',        speed: 1.0,  to: 0.85, hit: 0.42, overlay: true },   // удочка — своя у pond.js
+  fish_wait: { clip: 'idle_lantern', loop: true, overlay: true },
+  fish_reel: { clip: 'push',         loop: true, speed: 1.8, overlay: true },
   sit: { special: true }, sleep: { special: true }, carry: { special: true },
 };
 // старые имена клипов из game.js -> kind
 const OLD = { PickUp: 'pickup', Punch: 'chop', Idle: 'pet', Victory: 'cheer', SitDown: 'sit', Walk_Carry: 'carry' };
 export const kindFromOld = name => ACTIONS[name] ? name : (OLD[name] || 'pickup');
 
+// слой действий (actions.js): сценарии поз, IK рук, реквизит и эффекты поверх клипов
+let LAYER = null;
+export function setActionLayer(l) { LAYER = l; }
+export const playerInternals = () => PL;
 const PL = { inst: null, mode: 'loco', act: null, carry: false, idleT: 0, nextVar: 9, variant: null, fp: false, props: {}, propF: {}, onStep: null, stepT: -1, stepClip: null, seat: null, lie: null, turn: null };
 export function setPlayer(inst) {
   PL.inst = inst; PL.mode = 'loco'; PL.act = null; PL.seat = PL.lie = null; PL.variant = null; PL.idleT = 0; PL.props = {};
@@ -397,7 +401,7 @@ function showProp(name, on) {
 function hideProps() { for (const k in PL.props) PL.props[k].visible = false; }
 
 /* --- ходьба и стояние --- */
-export const GAIT_FIX = { walk: 1.0, jog: 1.1, sprint: 1.0, carry: 1.0 };   // подобрано по проскальзыванию стоп
+export const GAIT_FIX = { walk: 0.88, jog: 0.92, sprint: 1.0, carry: 1.0 };   // по скорости опорной стопы в клипе (замер: шаг ≈0.55, трусца ≈3 м/с)
 function gaitSpeed(name) { const c = getClip(PL.inst.proto, name); return Math.max(0.2, c.userData.speed * PL.inst.scale * (GAIT_FIX[name] || 1)); }
 // Вызывать каждый кадр, когда игрок свободен. speed — м/с по земле
 export function locomote(speed, dt) {
@@ -440,25 +444,31 @@ export function playAction(kind, opts = {}) {
   if (kind === 'sit') return sitOn(opts.seat || opts);
   if (kind === 'sleep') return lieDown(opts.bed || opts);
   if (kind === 'carry') { setCarry(opts.on !== false); return 0; }
-  const def = ACTIONS[kind]; if (!def) return 0;
+  let def = ACTIONS[kind]; if (!def) return 0;
   if (PL.mode === 'sit' || PL.mode === 'lie') return 0;
+  if (def.D && def.fb && !(LAYER && LAYER.can(kind, opts))) def = def.fb;   // сценарий не умеет эту цель — обычный клип
   endAction(true);
   const clip = getClip(i.proto, def.clip); if (!clip) return 0;
   const cd = clip.duration, from = (def.from || 0) * cd, len = (def.len ?? ((def.to ?? 1) - (def.from || 0))) * cd;
   let speed = def.speed || 1; if (opts.dur) speed = len / opts.dur;
   const loop = opts.loop ?? def.loop ?? false;
-  const D = len / speed;
-  play(i, def.clip, { fade: 0.18, restart: true, loop: loop || !!def.len, speed, from });
+  // сценарные действия (def.D): клип — только основа (стойка, присед), движение рук и реквизит — в actions.js
+  const D = def.D ? (opts.dur || def.D) : len / speed;
+  if (def.D) play(i, def.clip, { fade: def.fade ?? 0.3, loop: true, speed: 1 });
+  else play(i, def.clip, { fade: 0.18, restart: true, loop: loop || !!def.len, speed, from });
   PL.mode = 'action'; PL.variant = null;
   PL.act = { kind, loop, t: 0, D, hitAt: (def.hit ?? 0.5) * D, hit: false, onHit: opts.onHit, onDone: opts.onDone, prop: opts.prop === false ? null : def.prop };
-  hideProps(); if (PL.act.prop) showProp(PL.act.prop, true);
-  if (opts.face) faceTo(opts.face.x, opts.face.z);
+  hideProps();
+  if (opts.face) faceTo(opts.face.x, opts.face.z, def.D ? 0.25 : 0.18);
+  if (LAYER && (def.D || def.overlay)) PL.act.dir = LAYER.start(kind, PL.act, opts) || null;
+  if (PL.act.prop && !(PL.act.dir && PL.act.dir.ownProps)) showProp(PL.act.prop, true);
   return D;
 }
 export function stopAction() { if (PL.mode === 'action') endAction(false); }
 function endAction(silent) {
   const a = PL.act; if (!a) return;
   PL.act = null; PL.mode = 'loco'; hideProps();
+  if (a.dir && a.dir.end) a.dir.end(silent);
   if (!silent) play(PL.inst, PL.carry ? 'carry' : 'idle', { fade: 0.25 });
   if (a.onDone) a.onDone();
 }
@@ -518,7 +528,7 @@ export function lieDown(bed = {}) {
 export function getUp() {
   const i = PL.inst; if (!i || PL.mode !== 'lie') return 0;
   const c = getClip(i.proto, 'lay_to_idle');
-  const a = play(i, 'lay_to_idle', { fade: 0.15, loop: false, restart: true, speed: 1 });
+  const a = play(i, 'lay_to_idle', { fade: 0, loop: false, restart: true, speed: 1 });   // тот же клип: без затухания, иначе на кадр проваливается
   const L = PL.lie; L.phase = 'up'; L.t = 0; L.D = c.duration;
   L.from = { x: i.g.position.x, z: i.g.position.z, rot: i.g.rotation.y, y: i.g.position.y };
   const st = L.standAt || { x: i.g.position.x, z: i.g.position.z };
@@ -549,6 +559,7 @@ export function updatePlayer(dt) {
     const k = Math.min(1, dt / Math.max(0.01, PL.turn.t)); g.rotation.y += d * k; PL.turn.t -= dt; if (PL.turn.t <= 0 || Math.abs(d) < 0.01) { g.rotation.y = PL.turn.want; PL.turn = null; }
   }
   updateCharacter(i, dt);
+  if (LAYER) LAYER.update(dt, PL);
   if (PL.mode === 'action') {
     const a = PL.act; a.t += dt;
     if (!a.hit && a.t >= a.hitAt) { a.hit = true; if (a.onHit) a.onHit(); }

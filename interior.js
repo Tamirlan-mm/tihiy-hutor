@@ -337,7 +337,8 @@ export function initInterior(G) {
     const I = (id, x, z, r, label, ok, act, extra = {}) => { const p = L(x, z); G.inter.push({ id, x: p.x, z: p.z, r, label, ok, act, ...extra }); };
     I('in_door', 1.8, hd - 0.75, 1.0, () => 'Выйти на улицу', () => true, () => exit());
     I('in_bed', BD.x - 0.5, BD.z + 1.2, 1.0, () => S().min >= 18 * 60 ? 'Лечь спать' : 'Вздремнуть пару часов', () => true, () => bedAct());
-    I('in_stove', ST.x + 1.05, ST.z + 0.15, 0.9, () => 'Печь: готовить', () => true, () => openCook());
+    I('in_stove', ST.x + 1.05, ST.z + 0.15, 0.9, () => 'Печь: готовить', () => true, () => openCook(),
+      { spot: () => { const p = L(ST.x + 1.05, ST.z + 0.15), q = L(ST.x + 0.82, ST.z + 0.42); return { x: p.x, z: p.z, fx: q.x, fz: q.z }; } });   // стоим у печи лицом к котелку
     I('in_table', TB.x, TB.z + 1.05, 1.1, () => tableLabel(), () => tableOk(), () => tableAct());
     I('in_chest', BD.x - 1.75, -hd + 1.25, 0.8, () => 'Сундук: дневник и письма', () => true, () => openDiary());
     I('in_fire', FP.x, FP.z + 1.15, 1.0, () => S().house.fire ? 'Погреться у камина' : (S().prod.wood > 0 ? 'Разжечь камин (1 полено)' : 'Нужны дрова для камина'),
@@ -474,20 +475,25 @@ export function initInterior(G) {
   }
 
   /* ---------------- действия ---------------- */
+  // кровать для героя: середина матраса, высота, куда смотрит голова (изголовье у стены, +x), где встать утром
+  const bedSpot = () => { const c = L(parts.BD.x - 0.05, parts.BD.z), w = wakeSpot(); return { x: c.x, z: c.z, y: 0.47, rot: Math.PI / 2, standAt: { x: w.x, z: w.z } }; };
   function bedAct() {
-    if (S().min >= 18 * 60) { snd('bed', 'click', 0.4); G.sleep(); return; }
+    // сначала лечь под одеяло, потом уже затемнение
+    const lay = G.lieDown && parts.BD ? G.lieDown(bedSpot()) : 0;
+    if (S().min >= 18 * 60) { snd('bed', 'click', 0.4); G.lock(lay + 0.5); setTimeout(() => G.sleep(), lay * 1000 + 350); return; }
     snd('bed', 'click', 0.4);
-    const f = G.fade; G.lock(2.0); f.style.opacity = '1';
+    const f = G.fade; G.lock(lay + 2.2); setTimeout(() => { f.style.opacity = '1'; }, lay * 1000 + 200);
     setTimeout(() => {
       const s = S(), gsec = 60;   // 2 игровых часа = 60 секунд роста
       s.min += 120;
       for (let i = 0; i < s.beds; i++) { const b = s.bed[i]; if (b.c && b.w && b.st < 3) b.t += gsec; }
       for (const a of s.animals) if (a.fed === true && a.ready > 0) a.ready -= gsec;
       if (s.rain > 0) s.rain = Math.max(0, s.rain - gsec);
-      const w = wakeSpot(); G.P.g.position.set(w.x, 0, w.z); G.P.g.rotation.y = w.r;
+      if (lay && G.getUp) setTimeout(() => G.lock(G.getUp() + 0.1), 450);   // проснуться и встать с кровати
+      else { const w = wakeSpot(); G.P.g.position.set(w.x, 0, w.z); G.P.g.rotation.y = w.r; }
       G.updateHud(); f.style.opacity = '0';
       G.toast(`Ты вздремнул${g2('а', '')} пару часов. Уже ${G.clockStr()}`);
-    }, 900);
+    }, lay * 1000 + 1100);
   }
   function fireAct() {
     const s = S();
