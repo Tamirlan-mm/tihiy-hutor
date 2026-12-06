@@ -8,6 +8,7 @@ import { heightAt, buildTerrain, buildForest, buildClouds, updateWorld, spinMill
 import { createFire } from './fire.js';
 import { buildDecor } from './decor.js';
 import { initInterior } from './interior.js';
+import { initShadowProxies } from './shadows.js';
 
 /* =================================================================
    Тихий хутор — спокойная 3D-игра про домик и огород.
@@ -85,6 +86,7 @@ sun.castShadow = true; sun.shadow.mapSize.set(isTouch ? 1024 : 2048, isTouch ? 1
 Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 24, bottom: -24, near: 1, far: 120 });
 sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
 scene.add(sun, sun.target);
+const shadowProxies = initShadowProxies(renderer, scene);   // неподвижные тени — склеенными мешами по клеткам (shadows.js)
 scene.fog = new THREE.Fog(0xcfe8f5, 35, 470);   // радиальный (см. world.js): лес и горы уходят в дымку
 
 // небо: купол с градиентом
@@ -1282,7 +1284,7 @@ async function startGame(n, d, isNew) {
   if (!d) return;
   startAudio(); sfx('door', 0.4);
   d.look = CH.normLook(d.look, d.who); await ensureProto(d.look.t);
-  slot = n; applyState(d); mode = 'play'; save();
+  slot = n; applyState(d); mode = 'play'; save(); shadowProxies.rescan();
   if (preview) preview.g.visible = false; P.g.visible = true; menuView = 'main'; setFirstPerson(firstPerson);
   $('menu').classList.add('hide'); $('ui').style.display = '';
   if (isNew || !S.help) { S.help = true; setTimeout(() => info('Как тут жить', HELP_HTML), 700); }
@@ -1347,6 +1349,7 @@ async function boot() {
   const l = latestSlot(); if (l) { S = l.d; slot = l.n; }
   S.look = CH.normLook(S.look, S.who); await ensureProto(S.look.t);
   applyState(S);
+  shadowProxies.rescan();
   t0 = performance.now(); renderer.compile(scene, camera); bmark('compile', t0);
   $('progWrap').style.display = 'none'; bmark('menu');
   ['mContinue', 'mNew', 'mLoad'].forEach(id => $(id).disabled = false);
@@ -1358,7 +1361,7 @@ async function boot() {
 boot().catch(e => { console.error(e); $('mContinue').style.display = ''; $('mContinue').textContent = 'Ошибка загрузки: ' + e.message; });
 
 // для отладки
-window.__hutor = { get S() { return S; }, get mode() { return mode; }, get slot() { return slot; }, camera, scene, renderer, get cam() { return { yaw: camYaw, pitch: camPitch, dist: camDist }; }, get target() { return currentTarget && currentTarget.id; }, act, tp(x, z) { P.g.position.set(x, 0, z); }, setMin(m) { S.min = m; }, inter, sleep, P: () => P,
+window.__hutor = { shadowProxies, get S() { return S; }, get mode() { return mode; }, get slot() { return slot; }, camera, scene, renderer, get cam() { return { yaw: camYaw, pitch: camPitch, dist: camDist }; }, get target() { return currentTarget && currentTarget.id; }, act, tp(x, z) { P.g.position.set(x, 0, z); }, setMin(m) { S.min = m; }, inter, sleep, P: () => P,
   CH, addAnimal(k) { const rec = { k, fed: false, ready: 0, petted: false }; S.animals.push(rec); spawnAnimal(rec, S.animals.length - 1); return animals[animals.length - 1]; },
   setCam(yaw, pitch, dist, fp) { if (fp != null) fpPitch = fp; if (yaw != null) camYaw = yaw; if (pitch != null) camPitch = pitch; if (dist != null) camDist = dist; }, setFirstPerson,
   step(n = 1, dt = 1 / 30) { stepDt = dt; try { for (let i = 0; i < n; i++) frameInner(); } finally { stepDt = null; } clk.getDelta(); },
