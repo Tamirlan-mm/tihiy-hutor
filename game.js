@@ -141,16 +141,17 @@ function pathStrip(pts, w) {
 const loader = new GLTFLoader();
 const T = {};          // статичные модели по имени
 const A = {};          // анимированные gltf
-let loaded = 0; const TOTAL = 10 + 18;
+let loaded = 0; const TOTAL = 11 + 18;
 const tick = () => { loaded++; $('prog').style.width = Math.round(loaded / TOTAL * 100) + '%'; };
-async function loadPack(url) {
+async function loadPack(url, prio = 0) {   // prio: модель из пака с большим prio заменяет одноимённую
   const g = await loader.loadAsync(url); tick();
   const root = g.scene.getObjectByName('pack') || g.scene; root.position.set(0, 0, 0); root.updateMatrixWorld(true);
   for (const ch of [...root.children]) {
+    if (T[ch.name] && T[ch.name].prio > prio) continue;
     ch.position.set(0, 0, 0); ch.rotation.set(0, 0, 0); ch.scale.set(1, 1, 1); ch.updateMatrixWorld(true);
     const b = new THREE.Box3().setFromObject(ch); const s = b.getSize(new THREE.Vector3()), c = b.getCenter(new THREE.Vector3());
     ch.traverse(m => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; const mats = [].concat(m.material); mats.forEach(mt => { if (!mt.userData.fixed) { mt.userData.fixed = 1; if (!mt.map) mt.color.convertLinearToSRGB(); } if (mt.map) mt.map.colorSpace = THREE.SRGBColorSpace; if (/Leav|Grass|Flower|Clover|Pine/i.test(mt.name)) { mt.alphaTest = 0.45; mt.transparent = false; mt.side = THREE.DoubleSide; addWind(mt, /Grass|Clover|Flower/i.test(mt.name) ? 0.08 : 0.012, false); } }); } });
-    T[ch.name] = { obj: ch, sy: s.y || 1, sx: s.x, sz: s.z, cx: c.x, cz: c.z, minY: b.min.y };
+    T[ch.name] = { obj: ch, sy: s.y || 1, sx: s.x, sz: s.z, cx: c.x, cz: c.z, minY: b.min.y, prio };
   }
 }
 async function loadAnim(key, url) {
@@ -993,6 +994,7 @@ async function boot() {
   const sounds = ['amb_day.mp3', 'amb_night.mp3', 'rain.ogg', 'fire.ogg', 'music_1.ogg', 'music_2.mp3', 'dig_1.ogg', 'dig_2.ogg', 'water_1.ogg', 'water_2.ogg', 'pop_1.ogg', 'pop_2.ogg', 'chop_1.ogg', 'chop_2.ogg', 'chop_3.ogg', 'coins.ogg', 'door.ogg', 'click.ogg', 'wood_drop.ogg'];
   const jobs = [
     loadPack('assets/village.glb'), loadPack('assets/crops.glb'), loadPack('assets/nature.glb'),
+    loadPack('assets/world.glb', 1),   // мельница и колодец без «проволоки», папоротник, высокая трава
     loadAnim('farmer', 'assets/farmer.fbx'), loadAnim('farmer2', 'assets/farmer2.fbx'),
     loadAnim('cow', 'assets/cow.fbx'), loadAnim('sheep', 'assets/sheep.fbx'), loadAnim('pig', 'assets/pig.fbx'), loadAnim('horse', 'assets/horse.fbx'),
     ...sounds.map(f => loadSound(f.replace(/\.(mp3|ogg)$/, ''), 'assets/sfx/' + f)),
