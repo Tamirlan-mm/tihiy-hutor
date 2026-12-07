@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import * as CH from './character.js';
 import * as FX from './actionfx.js';
 import * as PR from './props.js';
+import { makeMeal } from './meals.js';
 
 /* =================================================================
    Слой действий героя. Клип библиотеки даёт основу (стойка, присед,
@@ -185,13 +186,19 @@ export const layer = {
   update(dt, PL) {
     if (!PL.inst) return;
     const r = ensureRig(PL); r.begin(); r.frame();
+    if (meal && PL.mode !== 'sit' && meal.t > 0.5) endMeal();   // встал из-за стола — посуду убираем
     if (cur && PL.mode === 'action') { cur.t += dt; cur.update(dt, r, cur.t); }
+    else if (meal && PL.mode === 'sit') { meal.t += dt; meal.s.update(dt, r, meal.t); }
     else idleLook(dt, r, PL);
     r.seal();
     FX.update(dt, G && G.camera);
     for (let i = loose.length - 1; i >= 0; i--) if (loose[i](dt) === false) loose.splice(i, 1);
   },
 };
+// ужин за столом (meals.js): идёт, пока герой сидит
+let meal = null;
+export function startMeal(id, at, face, onEnd) { endMeal(); meal = { s: makeMeal(id, at, face, world), t: 0, onEnd }; }
+export function endMeal() { if (!meal) return; const m = meal; meal = null; m.s.stop(); if (m.onEnd) m.onEnd(); }
 // независимые «хвосты» анимаций (полено улетает в поленницу уже после действия)
 const loose = [];
 export const after = fn => loose.push(fn);

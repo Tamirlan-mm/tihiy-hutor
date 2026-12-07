@@ -307,7 +307,7 @@ export function initInterior(G) {
     const ty = 0.78;
     put('I_CandleStick_Triple', { h: 0.42, x: TB.x + 0.05, z: TB.z - 0.05, y: ty, r: 0.2 });
     put('I_Table_Plate', { s: 0.9, x: TB.x - 0.6, z: TB.z + 0.25, y: ty });
-    put('I_Bread', { h: 0.16, x: TB.x - 0.6, z: TB.z + 0.25, y: ty + 0.015, r: 0.7 });
+    parts.breadDecor = put('I_Bread', { h: 0.16, x: TB.x - 0.6, z: TB.z + 0.25, y: ty + 0.015, r: 0.7 });
     put('I_Table_Plate', { s: 0.9, x: TB.x + 0.55, z: TB.z + 0.25, y: ty });
     put('I_Mug', { h: 0.16, x: TB.x + 0.85, z: TB.z + 0.05, y: ty, r: -0.6 });
     parts.pot = put('I_CookingPot_Soup', { h: 0.22, x: TB.x - 0.05, z: TB.z + 0.28, y: ty });
@@ -589,7 +589,10 @@ export function initInterior(G) {
     s.dishes[id]--; if (!s.dishes[id]) delete s.dishes[id];
     s.buff = s.day; s.stats.eaten++; s.min += 15;
     const c = L(parts.TB.x - 0.6, parts.TB.z + 0.72);
-    G.sitAt(c.x, c.z, Math.PI, `Вкусно! До конца дня шаг бодрее. Двинься, чтобы встать`);
+    G.sitAt(c.x, c.z, Math.PI, `${RECIPES[id].name}. Приятного аппетита! До конца дня шаг бодрее`);
+    // на тарелку перед стулом — само блюдо; ест его герой по-своему (meals.js)
+    const pl = L(parts.TB.x - 0.6, parts.TB.z + 0.27);
+    if (G.startMeal) { parts.breadDecor.visible = false; G.startMeal(id, new THREE.Vector3(pl.x, 0.78 + 0.008, pl.z), Math.PI, () => { parts.breadDecor.visible = true; }); }
     G.sfx('pop_1', 0.5); refresh(); G.updateBar(); G.save();
   }
 
