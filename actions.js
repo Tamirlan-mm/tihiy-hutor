@@ -255,9 +255,12 @@ function setupChop() {
 }
 // топор воткнут в срез: точка кромки p, рукоять наклонена от вертикали к dirOut на угол tilt
 function placeAxeEmbedded(p, dirOut, tilt) {
-  const up = V(0, 1, 0).multiplyScalar(Math.cos(tilt)).addScaledVector(dirOut, Math.sin(tilt)).normalize();   // ось рукояти
-  const edge = V(0, -1, 0).addScaledVector(up, up.y).normalize();   // лезвие — вниз, поперёк рукояти
-  setAxe(AXE, p, up, edge, 0.04);
+  // так же, как топор остаётся после удара (axeFromEdge с phi = −0.95): ось модели +Y (от торца к голове)
+  // смотрит вниз в колоду, торец рукояти — вверх к тропинке, лезвие уходит в срез
+  void tilt; const phi = -0.95, fwd = V().copy(dirOut).negate();
+  const hd = V().copy(fwd).multiplyScalar(Math.cos(phi)).add(V(0, Math.sin(phi), 0)).normalize();
+  const ed = V(0, -Math.cos(phi), 0).addScaledVector(fwd, Math.sin(phi));
+  setAxe(AXE, p, hd, ed, 0);
   axeRest.p.copy(AXE.position); axeRest.q.copy(AXE.quaternion);
 }
 // поставить топор так, чтобы кромка была в точке p (с заглублением dig), рукоять вдоль up, лезвие вдоль edge

@@ -519,7 +519,7 @@ export function initInterior(G) {
   }
   const unreadLetter = () => S().house.mail && LETTERS.find(l => l.id === S().house.mail);
   function tableLabel() {
-    if (unreadLetter()) return 'Прочитать письмо';
+    if (unreadLetter()) return dishCount() && S().buff !== S().day ? 'Прочитать письмо (потом — ужин)' : 'Прочитать письмо';
     if (!dishCount()) return 'Стол: сначала приготовь что-нибудь в печи';
     if (S().buff === S().day) return `Ты уже сыт${g2('а', '')} — до завтра`;
     return 'Поужинать';
@@ -574,7 +574,7 @@ export function initInterior(G) {
       s.dishes[id] = (s.dishes[id] || 0) + 1; s.stats.cooked++; s.min += 20; stoveHeat = 1;
       snd('stove', 'pop_2', 0.7);
       const p = L(parts.ST.x + 0.85, parts.ST.z + 0.42); G.popAt(p.x, 1.2, p.z, `+1 ${r.name.toLowerCase()}`);
-      G.toast(`Готово: ${r.name}. Продать — в лавке, поесть — за столом`);
+      G.toast(`Готово: ${r.name}. Поесть — нажми «Блюда» внизу или подойди к столу; продать — в лавке`);
       G.progress('cook'); refresh(); G.updateBar(); G.save();
     });
   }
@@ -739,9 +739,20 @@ export function initInterior(G) {
     }
     return rows;
   }
+  // нажатие на «Блюда» внизу: дома — сразу меню ужина (герой сам сядет за стол), на улице — подсказка
+  function dishesClick() {
+    const s = S();
+    if (!dishCount()) return G.toast('Блюд нет: приготовь что-нибудь в печи дома');
+    if (!inside) return G.toast('Поесть можно дома, за столом. Зайди в дом и нажми «Блюда» ещё раз');
+    if (s.buff === s.day) return G.toast(`Ты уже сыт${g2('а', '')} — поесть снова можно завтра`);
+    openEat();
+  }
+  let barHooked = false;
+  function hookBar() { if (barHooked) return; barHooked = true; G.$('bar').addEventListener('click', e => { if (e.target.closest('[data-dishes]')) { G.sfx('click', 0.3); dishesClick(); } }); }
   function barChips() {
+    hookBar();
     const n = dishCount(); let h = '';
-    if (n) h += `<div class="chip static">Блюда <small>${n}</small></div>`;
+    if (n) h += `<button class="chip" data-dishes title="Поесть">Блюда <small>${n}</small></button>`;   // нажать — поесть (дома за столом)
     if (S().buff === S().day) h += `<div class="chip static">Сыт${g2('а', '')} <small>шаг бодрее</small></div>`;
     return h;
   }
