@@ -313,6 +313,19 @@ function buildWorld() {
   pathStrip([[HOUSE.x + 1.2, -2.2], [CHOP.x + 1.2, CHOP.z]], 0.55);
   // колодец (модель уходит на 0.25 под землю — шахта)
   make('Well', { s: K, x: WELL.x, z: WELL.z, r: 0.3, y: -0.25 * K });
+  { // ствол колодца: внутри кольца не трава, а уходящая вниз тёмная кладка и вода на дне (нарисованная глубина)
+    const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d');
+    const gr = g.createRadialGradient(128, 128, 4, 128, 128, 128);
+    gr.addColorStop(0, '#0c1a20'); gr.addColorStop(0.42, '#10222a'); gr.addColorStop(0.5, '#1d2a2c'); gr.addColorStop(0.62, '#2a2d2b'); gr.addColorStop(0.86, '#4a4a46'); gr.addColorStop(1, '#5d5c57');
+    g.fillStyle = gr; g.fillRect(0, 0, 256, 256);
+    g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 2;   // швы кладки
+    for (let r = 74; r < 128; r += 13) { g.beginPath(); g.arc(128, 128, r, 0, 6.283); g.stroke(); }
+    for (let i = 0; i < 26; i++) { const a = i / 26 * 6.283, r0 = 74 + (i % 2) * 13; g.beginPath(); g.moveTo(128 + Math.cos(a) * r0, 128 + Math.sin(a) * r0); g.lineTo(128 + Math.cos(a) * (r0 + 13), 128 + Math.sin(a) * (r0 + 13)); g.stroke(); }
+    g.fillStyle = 'rgba(150,200,215,.22)'; g.beginPath(); g.ellipse(112, 116, 26, 9, -0.5, 0, 6.283); g.fill();   // отблеск воды
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+    const hole = new THREE.Mesh(new THREE.CircleGeometry(0.6, 32), new THREE.MeshBasicMaterial({ map: tex, fog: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    hole.rotation.x = -Math.PI / 2; hole.position.set(WELL.x, groundY(WELL.x, WELL.z) + 0.02, WELL.z); hole.name = 'wellShaft'; scene.add(hole);
+  }
   colliders.push({ x: WELL.x, z: WELL.z, r: 1.15 }); avoid.push({ x: WELL.x, z: WELL.z, r: 2.1 });
   inter.push({ id: 'well', x: WELL.x, z: WELL.z + 1.6, r: 1.5,
     label: () => S.water >= S.canCap ? 'Лейка полная' : 'Набрать воды', ok: () => S.water < S.canCap,
