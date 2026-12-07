@@ -312,7 +312,7 @@ function buildWorld() {
   pathStrip([[3, 3], [PEN.x - 2, PEN.z + PEN.hd + 0.3], [PEN.x, PEN.z + PEN.hd - 0.5]], 0.6);
   pathStrip([[HOUSE.x + 1.2, -2.2], [CHOP.x + 1.2, CHOP.z]], 0.55);
   // колодец (модель уходит на 0.25 под землю — шахта)
-  make('Well', { s: K, x: WELL.x, z: WELL.z, r: 0.3, y: -0.25 * K });
+  const wellObj = make('Well', { s: K, x: WELL.x, z: WELL.z, r: 0.3, y: -0.25 * K });
   { // ствол колодца: внутри кольца не трава, а уходящая вниз тёмная кладка и вода на дне (нарисованная глубина)
     const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d');
     const gr = g.createRadialGradient(128, 128, 4, 128, 128, 128);
@@ -323,8 +323,15 @@ function buildWorld() {
     for (let i = 0; i < 26; i++) { const a = i / 26 * 6.283, r0 = 74 + (i % 2) * 13; g.beginPath(); g.moveTo(128 + Math.cos(a) * r0, 128 + Math.sin(a) * r0); g.lineTo(128 + Math.cos(a) * (r0 + 13), 128 + Math.sin(a) * (r0 + 13)); g.stroke(); }
     g.fillStyle = 'rgba(150,200,215,.22)'; g.beginPath(); g.ellipse(112, 116, 26, 9, -0.5, 0, 6.283); g.fill();   // отблеск воды
     const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
-    const hole = new THREE.Mesh(new THREE.CircleGeometry(0.6, 32), new THREE.MeshBasicMaterial({ map: tex, fog: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
-    hole.rotation.x = -Math.PI / 2; hole.position.set(WELL.x, groundY(WELL.x, WELL.z) + 0.02, WELL.z); hole.name = 'wellShaft'; scene.add(hole);
+    // центр и внутренний радиус каменного кольца — по самой модели (у неё кольцо смещено от точки опоры)
+    wellObj.updateMatrixWorld(true); const v = new THREE.Vector3(), ring = [];
+    wellObj.traverse(m => { if (!m.isMesh) return; const p = m.geometry.attributes.position; for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(m.matrixWorld); if (v.y > -0.05 && v.y < 0.2) ring.push(v.x, v.z); } });
+    let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (let i = 0; i < ring.length; i += 2) { x0 = Math.min(x0, ring[i]); x1 = Math.max(x1, ring[i]); z0 = Math.min(z0, ring[i + 1]); z1 = Math.max(z1, ring[i + 1]); }
+    const cx = ring.length ? (x0 + x1) / 2 : WELL.x, cz = ring.length ? (z0 + z1) / 2 : WELL.z;
+    let rin = 9; for (let i = 0; i < ring.length; i += 2) rin = Math.min(rin, Math.hypot(ring[i] - cx, ring[i + 1] - cz));
+    if (!(rin > 0.3 && rin < 2)) rin = 0.6;
+    const hole = new THREE.Mesh(new THREE.CircleGeometry(rin + 0.02, 40), new THREE.MeshBasicMaterial({ map: tex, fog: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    hole.rotation.x = -Math.PI / 2; hole.position.set(cx, groundY(cx, cz) + 0.02, cz); hole.name = 'wellShaft'; scene.add(hole);
   }
   colliders.push({ x: WELL.x, z: WELL.z, r: 1.15 }); avoid.push({ x: WELL.x, z: WELL.z, r: 2.1 });
   inter.push({ id: 'well', x: WELL.x, z: WELL.z + 1.6, r: 1.5,
@@ -1610,7 +1617,7 @@ const IN = initInterior({
   scene, camera, T, make, loadPack, inter, CROPS, PRODUCTS, SND, coinsW, plural, clockStr, $, fade: $('fade'),
   get S() { return S; }, get P() { return P; }, get dayF() { return dayF; }, get rain() { return rain; }, sky, stars, sun, hemi, camPos, camLook,
   cam: { get yaw() { return camYaw; }, set yaw(v) { camYaw = v; }, get pitch() { return camPitch; }, set pitch(v) { camPitch = v; }, get dist() { return camDist; }, set dist(v) { camDist = v; } },
-  sfx, toast, info, popAt, updateBar, updateHud, progress, save, sleep, actAnim, sitAt, lock: s => { busy = s; busyFn = null; },
+  sfx, toast, info, popAt, updateBar, updateHud, progress, save, sleep, actAnim, sitAt, startMeal: (id, at, face, onEnd) => AC.startMeal(id, at, face, onEnd), lock: s => { busy = s; busyFn = null; },
   lieDown: b => CH.lieDown(b), getUp: () => CH.getUp(),
   // радио — тонкая обёртка над музыкой (после переделки звука: переключение мелодии)
   radio: { get on() { return !$('bMusic').classList.contains('off'); }, get playing() { return !$('bMusic').classList.contains('off'); }, toggle() { $('bMusic').click(); }, playNow() {} },
