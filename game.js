@@ -45,7 +45,7 @@ const CROPS = {
 const CROP_IDS = Object.keys(CROPS);
 const PRODUCTS = { milk: { name: 'Молоко', sell: 40 }, wool: { name: 'Шерсть', sell: 32 }, truffle: { name: 'Трюфель', sell: 70 }, wood: { name: 'Дрова', sell: 5 } };
 const ANIMALS = {
-  cow:   { name: 'Корова', price: 260, h: 1.45, product: 'milk',    verb: 'Подоить', time: 70 },
+  cow:   { name: 'Корова', price: 260, h: 1.45, product: 'milk',    verb: 'Подоить', time: 20, perDay: 2 },
   sheep: { name: 'Овца',   price: 140, h: 1.0,  product: 'wool',    verb: 'Остричь', time: 60 },
   pig:   { name: 'Свинья', price: 200, h: 0.85, product: 'truffle', verb: 'Забрать трюфель', time: 80 },
   horse: { name: 'Лошадь', price: 650, h: 1.9,  product: null,      verb: '', time: 0 },
@@ -603,6 +603,9 @@ function animalLabel(an) {
   const d = ANIMALS[an.rec.k];
   if (!an.rec.fed && d.product) return S.feed > 0 || (S.crops.wheat || 0) > 0 ? `Покормить: ${d.name.toLowerCase()}` : `${d.name} голодная — нужен корм или пшеница`;
   if (d.product && an.rec.ready <= 0 && an.rec.fed === true) return `${d.verb}`;
+  // понятно, когда можно доить: сколько ждать или что уже на сегодня всё
+  if (d.product && an.rec.fed === true) return `Погладить · ${d.verb.toLowerCase()} через ${Math.max(1, Math.ceil(an.rec.ready))} мин`;
+  if (d.product && an.rec.fed === 'done') return `Погладить · ${d.verb.toLowerCase()} — завтра`;
   return `Погладить: ${d.name.toLowerCase()}`;
 }
 function animalOk(an) { const d = ANIMALS[an.rec.k]; if (!an.rec.fed && d.product) return S.feed > 0 || (S.crops.wheat || 0) > 0; return true; }
@@ -613,7 +616,9 @@ function animalAct(an) {
     r.fed = true; r.ready = d.time; sfx('feed', 1, { x: g.x, z: g.z }); sfx('eat', 0.8, { x: g.x, z: g.z, delay: 1.4 }); popAt(g.x, 1.6, g.z, 'Ням'); progress('feed'); updateBar();
   });
   if (d.product && r.fed === true && r.ready <= 0) return doAction('PickUp', 0.9, () => {
-    S.prod[d.product] = (S.prod[d.product] || 0) + 1; r.fed = 'done'; sfx('collect');
+    S.prod[d.product] = (S.prod[d.product] || 0) + 1; r.milks = (r.milks || 0) + 1;
+    r.fed = r.milks >= (d.perDay || 1) ? 'done' : false;   // корову можно снова покормить и подоить ещё раз за день
+    sfx('collect'); if (r.fed === false) setTimeout(() => toast(`${d.name} снова проголодается — покорми, и через ${d.time} мин можно ${d.verb.toLowerCase()} ещё раз`), 900);
     popAt(g.x, 1.6, g.z, `+1 ${PRODUCTS[d.product].name.toLowerCase()}`); progress('collect'); updateBar();
   });
   return doAction('Idle', 0.6, () => { an.heart = 1.2; animalCall(an.rec.k, g.x, g.z, { pet: true }); popAt(g.x, 1.8, g.z, '♥'); r.petted = true; progress('pet'); });
@@ -765,11 +770,19 @@ const SKILLS = {
   chop:    { type: 'timing', a: 1.5,  b: 1.88, slow: 0.34, zone: [0.58, 0.86], title: 'Замах…',       hint: `${KEY_E} — в зелёной` },
   harvest: { type: 'timing', a: 0.72, b: 1.2,  slow: 0.42, zone: [0.56, 0.84], title: 'Тянем…',       hint: `${KEY_E} — в зелёной` },
   water:   { type: 'hold',   a: 0.75, b: 1.85, zone: [0.7, 0.95],             title: 'Поливаем',     hint: `держи ${KEY_E} · отпусти в зелёной` },
-  milk:    { type: 'hold',   a: 0.85, b: 3.0,  zone: [0.78, 0.95],            title: 'Доим',         hint: `держи ${KEY_E} · отпусти в зелёной` },
+  milk:    { type: 'manual', a: 0.85, b: 3.05, n: 8,                        title: 'Доим',         hint: isTouch ? 'води пальцем вниз-вверх' : 'двигай мышь вниз-вверх' },
   collect: { type: 'hold',   a: 0.5,  b: 1.55,                                title: 'Собираем',     hint: `держи ${KEY_E}` },
   pet:     { type: 'hold',   a: 0.5,  b: 1.9,                                 title: 'Гладим',       hint: `держи ${KEY_E}` },
   fill:    { type: 'hold',   a: 0.35, b: 1.95,                                title: 'Крутим ворот', hint: `держи ${KEY_E}` },
 };
+let milkGame = null;   // дойка мышью: { pull 0..1, armed, hand, strokes, squirt, n, view }
+// потянуть: вниз — сжать и потянуть сосок; полный ход вниз после подъёма — струйка в ведро
+function milkPull(dy) {
+  const m = milkGame; if (!m) return;
+  m.pull = clamp(m.pull + dy / 150, 0, 1);
+  if (m.pull < 0.25) m.armed = true;
+  if (m.armed && m.pull > 0.85) { m.armed = false; m.strokes++; m.squirt++; m.hand ^= 1; }
+}
 let skill = null, keyHeld = false, ptrHeld = false, actRepeat = false;
 const actHeld = () => keyHeld || ptrHeld;
 function skillShow(on) {
@@ -791,6 +804,16 @@ function skillRate(dt) {
   if (el < k.a) return 1;
   if (!k.on) { k.on = true; skillShow(true); }
   if (k.t && k.t.animal) k.t.animal.hold = Math.max(k.t.animal.hold, 1.5);   // пока возимся, животное не уходит
+  if (k.type === 'manual') {
+    // дойка от первого лица: часы действия стоят, пока игрок сам не надоит ведро мышью
+    if (!milkGame) { milkGame = { pull: 0, armed: true, hand: 0, strokes: 0, squirt: 0, n: k.n, view: null, t0: performance.now() }; CH.setFirstPerson(true); }
+    $('skP').style.width = (milkGame.strokes / k.n * 100).toFixed(1) + '%';
+    if (milkGame.strokes < k.n) return 0;
+    const fast = (performance.now() - milkGame.t0) / 1000 < k.n * 1.6;   // ровный уверенный ритм
+    milkGame = null; CH.setFirstPerson(firstPerson); skillFinish(fast);
+    busy = Math.min(busy, k.D - k.b);   // остаток «дойки по времени» пропускаем: сразу убираем ведро
+    return 1;
+  }
   const p = clamp((el - k.a) / (k.b - k.a), 0, 1);
   if (k.type === 'timing') {
     $('skM').style.left = (p * 100).toFixed(1) + '%';
@@ -823,7 +846,7 @@ function perfectBonus(kind, t, crop) {
 // что нужно слою действий (actions.js)
 function actionCtx() {
   return { scene, camera, renderer, make, colliders, inter, CHOP, WELL, PEN, ANIMALS, bedPos, bedObjs, soilMat, CROPS, sfx, animalCall, groundY,
-    get S() { return S; }, get P() { return P; }, get animals() { return animals; },
+    get S() { return S; }, get P() { return P; }, get animals() { return animals; }, milkGame: () => milkGame,
     target: () => currentTarget && !currentTarget.animal && currentTarget.bed === undefined ? { x: currentTarget.face ? currentTarget.face.x : currentTarget.x, z: currentTarget.face ? currentTarget.face.z : currentTarget.z, y: 0.6 }
       : currentTarget && currentTarget.animal ? { x: currentTarget.x, z: currentTarget.z, y: 0.9 } : currentTarget ? { x: currentTarget.x, z: currentTarget.z, y: 0.2 } : null };
 }
@@ -1075,7 +1098,10 @@ function progress(k, add = 1) {
   IN.stat(k, add);
   const t = S.tasks.find(x => x.k === k && x.c < x.n); if (!t) return;
   t.c = Math.min(t.n, t.c + add);
-  if (t.c >= t.n) { S.coins += 10; S.earned += 10; sfx('coins', 0.5); toast(`Дело сделано: ${t.text} · +10 монет`); }
+  if (t.c >= t.n) {
+    S.coins += 10; S.earned += 10; S.taskCoins = (S.taskCoins || 0) + 10; sfx('coins', 0.5); toast(`Дело сделано: ${t.text} · +10 монет`);
+    if (S.tasks.every(x => x.c >= x.n)) { S.coins += 25; S.earned += 25; S.taskCoins += 25; setTimeout(() => { sfx('coins', 0.7); toast('Все дела дня сделаны! Бонус +25 монет'); }, 1200); }
+  }
   renderTasks();
 }
 const done = k => progress(k, 99);
@@ -1126,11 +1152,11 @@ function toggleHud() { hudOff = !hudOff; $('ui').classList.toggle('hud-off', hud
 function sleep() {
   const fade = $('fade'); fade.style.opacity = '1'; busy = 2.2; busyFn = null;
   setTimeout(() => {
-    const ok = S.tasks.filter(t => t.c >= t.n).length, earned = S.earned;
+    const ok = S.tasks.filter(t => t.c >= t.n).length, earned = S.earned, forTasks = S.taskCoins || 0; S.taskCoins = 0;
     const noteIn = IN.newDay(ok, earned) || '';
     S.day++; S.totalDays++; S.min = DAY_START; S.fire = false; S.earned = 0;
     for (const b of S.bed) { if (b.c && b.w && b.st < 3) { b.st++; b.w = X.stageUp(b); b.t = 0; } else b.w = false; }
-    for (const a of S.animals) { a.fed = false; a.ready = 0; a.petted = false; }
+    for (const a of S.animals) { a.fed = false; a.ready = 0; a.petted = false; a.milks = 0; }
     S.rain = Math.random() < 0.28 ? rand(90, 200) : 0;
     const note = (X.newDay() || '') + noteIn;
     newTasks(); renderTasks(); for (let i = 0; i < MAX_BEDS; i++) refreshBed(i);
@@ -1140,7 +1166,7 @@ function sleep() {
     sitting = false; P.approach = null; if (!lying) CH.setPlayer(P.a); else setTimeout(() => { busy = CH.getUp() + 0.1; busyFn = null; }, 700);
     save(); updateBar(); updateHud();
     fade.style.opacity = '0';
-    info(`Утро, день ${S.day}`, `<p>Вчера сделано дел: ${ok}. Заработано: ${coinsW(earned)}.</p><p>Политые грядки за ночь подросли.${S.rain ? ' Сегодня будет дождь: он польёт грядки сам.' : ''}${note}</p>`);
+    info(`Утро, день ${S.day}`, `<p>Вчера сделано дел: ${ok}${forTasks ? ` (за них ${coinsW(forTasks)})` : ''}. Всего заработано за день: ${coinsW(earned)}, у тебя сейчас ${coinsW(S.coins)}.</p><p>Политые грядки за ночь подросли.${S.rain ? ' Сегодня будет дождь: он польёт грядки сам.' : ''}${note}</p>`);
   }, 900);
 }
 
@@ -1258,6 +1284,8 @@ canvas.addEventListener('pointermove', e => {
     let dx = e.clientX - joyO.x, dy = e.clientY - joyO.y; const d = Math.hypot(dx, dy), m = 50; if (d > m) { dx *= m / d; dy *= m / d; }
     input.x = dx / m; input.z = dy / m; $('joy').firstElementChild.style.transform = `translate(${dx}px,${dy}px)`; return;
   }
+  if (milkGame && e.pointerType !== 'mouse') { if (drag && e.pointerId === drag.id) { milkPull(e.clientY - drag.y); drag.x = e.clientX; drag.y = e.clientY; } return; }
+  if (milkGame) return;
   if (drag && e.pointerId === drag.id) {
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     if (firstPerson) { camYaw -= dx * 0.005; fpPitch = clamp(fpPitch - dy * 0.004, -1.25, 1.2); }
@@ -1269,6 +1297,7 @@ const endPtr = e => { if (e.pointerId === joyId) { joyId = null; input.x = input
 canvas.addEventListener('pointerup', endPtr); canvas.addEventListener('pointercancel', endPtr);
 canvas.addEventListener('wheel', e => { if (!firstPerson) camDist = clamp(camDist + e.deltaY * 0.01, 3.5, 22); }, { passive: true });
 canvas.addEventListener('contextmenu', e => e.preventDefault());
+addEventListener('mousemove', e => { if (milkGame) milkPull(e.movementY || 0); });
 
 /* ---------------- главный цикл ---------------- */
 const clk = new THREE.Clock(); let hudT = 0, saveT = 0, styleT = 0;
@@ -1283,6 +1312,12 @@ function setFirstPerson(on) {
   if (firstPerson) fpPitch = -0.15;
 }
 function updateCamera(dt, pp) {
+  if (milkGame && milkGame.view) {   // дойка: взгляд из-за плеча прямо на вымя и свои руки
+    const v = milkGame.view, k = 1 - Math.exp(-dt * 6);
+    if (!milkGame.camIn) { milkGame.camIn = true; camPos.copy(camera.position); camLook.copy(v.look); }
+    camPos.lerp(v.pos, k); camLook.lerp(v.look, k);
+    camera.position.copy(camPos); camera.lookAt(camLook); return;
+  }
   if (firstPerson) {
     const e = CH.eyePosition(camPos);
     // во время дела взгляд сам опускается на то, с чем работаем
@@ -1370,7 +1405,7 @@ function frameInner() {
   sky.position.copy(camera.position); stars.position.copy(camera.position);
   updateLight(); updateWorld(dt, ENV); decor.update(dt, ENV);
   IN.frame(dt);   // в доме: свой свет, срез стен, камин, печь
-  { const on = !firstPerson && !IN.inside; NEAR_FADE.set(on ? 2.6 : 0, on ? 1.1 : 0, 0, 0); }   // кроны и стены у самой камеры растворяются
+  { const on = !firstPerson && !IN.inside && !milkGame; NEAR_FADE.set(on ? 2.6 : 0, on ? 1.1 : 0, 0, 0); }   // кроны и стены у самой камеры растворяются
   updateStyle(dt, ENV); amb.update(dt, ENV);   // туман, окна, пылинки, листья, дым, лучи…
   styleT -= dt; if (styleT < 0) { styleT = 3; stylize(scene); }   // новые предметы (урожай, мебель) — в общий стиль
   // костёр
@@ -1535,7 +1570,8 @@ const HELP_HTML = `<p>Подходи к вещам и жми <b>E</b>, проб�
   <p><b>Огород.</b> Выбери семена внизу и посади. Набери воды у колодца и полей. Политая грядка подрастает на стадию, потом её снова надо полить. Спелое собери и продай в лавке.</p>
   <p><b>Животные.</b> Покорми сеном или пшеницей — через какое-то время можно подоить или остричь.</p>
   <p><b>Экран.</b> F — на весь экран и обратно (игра сама открывается на весь экран). H — спрятать интерфейс, Tab — список дел. Без движения мыши кнопки и курсор исчезают сами.</p>
-  <p><b>Ловкость.</b> Многие дела можно вести самому: лить воду, доить и крутить ворот — держа E; при рубке и сборе урожая — нажать E, когда метка в зелёной зоне. Попал — небольшой подарок: лишнее полено, быстрый рост, пара монет. Не попал — дело всё равно сделано.</p>
+  <p><b>Корова.</b> Покорми её — через 20 минут игрового времени можно доить, дважды в день. Доишь сам: камера опускается к вымени, двигай мышь вниз-вверх (на телефоне — пальцем), каждая потяжка — струйка в ведро. Все дела дня — бонус +25 монет.</p>
+  <p><b>Ловкость.</b> Многие дела можно вести самому: лить воду и крутить ворот — держа E; при рубке и сборе урожая — нажать E, когда метка в зелёной зоне. Попал — небольшой подарок: лишнее полено, быстрый рост, пара монет. Не попал — дело всё равно сделано.</p>
   <p><b>Вечер.</b> Наколи дров, разожги костёр и посиди у огня. Спать — в доме, в кровати, с 18:00: за ночь политые грядки подрастут. Днём можно вздремнуть пару часов.</p>
   <p><b>Дом.</b> Заходи в любое время. В печи готовь блюда из урожая: в лавке они дороже, а ужин бодрит до конца дня. <b>Как поесть:</b> 1) у печи нажми E и выбери блюдо; 2) нажми «Блюда» на полоске внизу (или E у стола) — герой сядет и поест. Есть можно раз в день. Камин греет и светит, радио играет музыку, в сундуке — дневник хутора и письма. Мебель продаётся в лавке на вкладке «Дом».</p>
   <p><b>Пруд.</b> Встань на край мостков и закинь удочку. Поплавок нырнул — жми сразу. Потом держи кнопку, чтобы тянуть, и отпускай, когда натяжение доходит до красного. Ночью и в дождь клюёт другая рыба.</p>

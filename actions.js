@@ -961,23 +961,29 @@ SCRIPTS.milk = (act, opts, r) => {
       } else { bk.position.copy(bp); bk.scale.setScalar(t > T.up ? Math.max(0.001, 1 - EASE.in(clamp((t - T.up - 0.15) / 0.25, 0, 1))) : 1); }
       bk.rotation.y = r.yaw;
       // доим: попеременно правой и левой, на каждое сжатие — струйка молока в ведро
-      const ph = (t - T.sq0) / 0.36, i = Math.floor(ph), u = ph - i;
-      const squeezing = t >= T.sq0 && t < T.sq1;
+      // дойка мышью (game.js → milkGame): руки тянут соски по ходу мыши, струйка — на каждую потяжку
+      const mg = G.milkGame && G.milkGame();
+      if (mg) {
+        { const perp = V(toMe.z, 0, -toMe.x), cp = V().copy(teat).addScaledVector(toMe, 1.0).addScaledVector(perp, 0.7); cp.y = 1.0; mg.view = { pos: cp, look: V().copy(teat).add(V(0, -0.12, 0)) }; }   // сбоку-сверху: рука на вымени, ведро, бок коровы
+        if (mg.squirt !== s.sq) { s.sq = mg.squirt; s.burst = { sd: mg.hand ? 1 : -1 }; }
+      }
+      const ph = (t - T.sq0) / 0.36, i = mg ? mg.strokes : Math.floor(ph), u = ph - Math.floor(ph);
+      const squeezing = !mg && t >= T.sq0 && t < T.sq1;
       for (const [sd, sg] of [['R', 1], ['L', -1]]) {
         let p;
         if (t < T.put) p = V().copy(bk.position).addScaledVector(side, sg * 0.14).add(V(0, 0.2, 0));      // руки на ведре
         else {
           const base = V().copy(teat).addScaledVector(side, sg * 0.06);
           const mine = squeezing && (i % 2 === (sd === 'R' ? 0 : 1));
-          const pull = mine ? Math.sin(u * Math.PI) : 0;
+          const pull = mg ? ((mg.hand ? 'R' : 'L') === sd ? 0.15 : mg.pull) : mine ? Math.sin(u * Math.PI) : 0;
           p = base.add(V(0, -0.03 - pull * 0.07, 0));
           if (t > T.up) p.lerp(r.W(sg * 0.2, 0.55, 0.15), EASE.sio(clamp((t - T.up) / 0.3, 0, 1)));
         }
         r.ik(sd, p.addScaledVector(toMe, 0.05), r.W(sg * 0.6, 0.3, -0.2), w);
         r.hand(sd, V(0, -1, 0).addScaledVector(toMe, -0.4), side, w * 0.7);
       }
-      if (squeezing && i !== s.last && u > 0.35) {
-        s.last = i; const sd = i % 2 === 0 ? 1 : -1;
+      if ((squeezing && i !== s.last && u > 0.35) || s.burst) {
+        const sd = s.burst ? s.burst.sd : (i % 2 === 0 ? 1 : -1); s.last = i; if (s.burst) s.fill = Math.min(0.85, (mg ? mg.strokes / mg.n : 1) * 0.85) - 0.85 / 6; s.burst = null;
         const from = V().copy(teat).addScaledVector(side, sd * 0.06).add(V(0, -0.12, 0));
         for (let j = 0; j < 7; j++) FX.drop(from.clone().add(V(rand(-0.01, 0.01), -j * 0.02, rand(-0.01, 0.01))), V(rand(-0.05, 0.05), -1.2 - j * 0.15, rand(-0.05, 0.05)).addScaledVector(V().copy(bp).sub(from).setY(0), 1.2), '#fbf8ef', rand(0.016, 0.024), bp.y + 0.03 + s.fill * 0.18, { life: 0.6 });
         s.fill = Math.min(0.85, s.fill + 0.85 / 6);
