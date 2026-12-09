@@ -17,6 +17,7 @@ import { initShadowProxies } from './shadows.js';
 import { initShadowCache } from './shadowcache.js';
 import { initDetailLod, initTreeLod } from './lod.js';
 import { initQuality, qualityFrame, getQuality, setQuality as setPerfQuality } from './quality.js';
+import * as EV from './events.js';   // гости и события: соседи, ярмарка, коробейник, посылки, ночные чудеса
 
 /* =================================================================
    Тихий хутор — спокойная 3D-игра про домик и огород.
@@ -1007,7 +1008,7 @@ function findTarget() {
   }
   return best;
 }
-function act() { if (X.onAct()) return; if (skillPress()) return; if (busy > 0 || !P || P.approach) return; if (actRepeat && (sitting || !currentTarget || !currentTarget.ok())) return; if (sitting) { standUp(); return; } const t = currentTarget; if (!t) return; if (!t.ok()) { sfx('click', 0.3); toast(t.label()); return; } t.act(); }
+function act() { if (X.onAct()) return; if (EV.onAct()) return; if (skillPress()) return; if (busy > 0 || !P || P.approach) return; if (actRepeat && (sitting || !currentTarget || !currentTarget.ok())) return; if (sitting) { standUp(); return; } const t = currentTarget; if (!t) return; if (!t.ok()) { sfx('click', 0.3); toast(t.label()); return; } t.act(); }
 
 /* ---------------- время, погода, свет ---------------- */
 const C = (h) => new THREE.Color(h);
@@ -1159,14 +1160,14 @@ function sleep() {
     for (const a of S.animals) { a.fed = false; a.ready = 0; a.petted = false; a.milks = 0; }
     S.rain = Math.random() < 0.28 ? rand(90, 200) : 0;
     const note = (X.newDay() || '') + noteIn;
-    newTasks(); renderTasks(); for (let i = 0; i < MAX_BEDS; i++) refreshBed(i);
+    newTasks(); const evNote = EV.newDay(); renderTasks(); for (let i = 0; i < MAX_BEDS; i++) refreshBed(i);   // EV: гости, ярмарка, посылки на сегодня
     const w = IN.inside ? IN.wakeSpot() : null;   // в доме просыпаемся у кровати
     const lying = CH.playerMode() === 'lie';      // легли в кровать — утром встаём с неё
     if (!lying) { if (w) { P.g.position.set(w.x, 0, w.z); P.g.rotation.y = w.r; } else { P.g.position.set(HOUSE.x + 1, 0, HOUSE.z + 4.6); P.g.rotation.y = 0.3; } }
     sitting = false; P.approach = null; if (!lying) CH.setPlayer(P.a); else setTimeout(() => { busy = CH.getUp() + 0.1; busyFn = null; }, 700);
     save(); updateBar(); updateHud();
     fade.style.opacity = '0';
-    info(`Утро, день ${S.day}`, `<p>Вчера сделано дел: ${ok}${forTasks ? ` (за них ${coinsW(forTasks)})` : ''}. Всего заработано за день: ${coinsW(earned)}, у тебя сейчас ${coinsW(S.coins)}.</p><p>Политые грядки за ночь подросли.${S.rain ? ' Сегодня будет дождь: он польёт грядки сам.' : ''}${note}</p>`);
+    info(`Утро, день ${S.day}`, `<p>Вчера сделано дел: ${ok}${forTasks ? ` (за них ${coinsW(forTasks)})` : ''}. Всего заработано за день: ${coinsW(earned)}, у тебя сейчас ${coinsW(S.coins)}.</p><p>Политые грядки за ночь подросли.${S.rain ? ' Сегодня будет дождь: он польёт грядки сам.' : ''}${note}</p>${evNote}`);
   }, 900);
 }
 
@@ -1193,7 +1194,7 @@ function renderShop() {
     if (items.length > 1) rows.push(row('Продать всё', '', `+${sellValue()}`, false, reg(() => { const v = sellValue(); S.coins += v; S.earned += v; S.crops = {}; S.prod = { wood: 0 }; S.dishes = {}; sfx('coins', 0.6); progress('sell'); })));
   } else if (shopTab === 'seeds') {
     rows.push({ html: '<p>Пакетик — 1 грядка. Полить можно раз в стадию; спелое собирай.</p>' });
-    for (const id of CROP_IDS) { const c = CROPS[id]; rows.push(row(`${c.name} <small style="font-weight:600;color:#6c7560">есть ${S.seeds[id] || 0}</small>`, `продаётся по ${c.sell} · растёт ${Math.round(c.grow * 3 / 60 * 10) / 10} мин`, `${c.seed} ×1`, S.coins < c.seed, reg(() => { S.coins -= c.seed; S.seeds[id] = (S.seeds[id] || 0) + 1; sfx('click', 0.4); }))); }
+    for (const id of CROP_IDS) { const c = CROPS[id]; if (c.rare) continue;   /* редкие семена — у купца и от соседей (events.js) */ rows.push(row(`${c.name} <small style="font-weight:600;color:#6c7560">есть ${S.seeds[id] || 0}</small>`, `продаётся по ${c.sell} · растёт ${Math.round(c.grow * 3 / 60 * 10) / 10} мин`, `${c.seed} ×1`, S.coins < c.seed, reg(() => { S.coins -= c.seed; S.seeds[id] = (S.seeds[id] || 0) + 1; sfx('click', 0.4); }))); }
   } else if (shopTab === 'home') {
     rows.push(...IN.homeRows(row, reg));
   } else if (shopTab === 'farm') {
@@ -1203,6 +1204,7 @@ function renderShop() {
     for (const k in ANIMALS) { const d = ANIMALS[k], have = S.animals.filter(a => a.k === k).length; if (have >= 3) continue; rows.push(row(d.name, d.product ? `даёт: ${PRODUCTS[d.product].name.toLowerCase()} · есть ${have}` : `просто радует · есть ${have}`, `${d.price}`, S.coins < d.price || S.animals.length >= 8, reg(() => { S.coins -= d.price; const rec = { k, fed: false, ready: 0, petted: false }; S.animals.push(rec); spawnAnimal(rec, S.animals.length - 1); sfx('coins', 0.5); toast(`${d.name} уже в загоне`); }))); }
   }
   X.shopRows(shopTab, rows, row, reg);
+  EV.shopRows(shopTab, rows, row, reg);   // ярмарка: цены выше
   body.innerHTML = rows.map(r => r.html).join('');
   body.querySelectorAll('[data-fn]').forEach(b => b.onclick = () => { shopFns[b.dataset.fn](); updateBar(); updateHud(); renderShop(); save(); });
 }
@@ -1214,7 +1216,7 @@ $('infoOk').onclick = () => $('info').classList.remove('show');
 function updateHud() { $('time').textContent = clockStr(); $('day').textContent = `День ${S.day}`; $('coins').textContent = coinsW(S.coins); }
 function updateBar() {
   const bar = $('bar'); let h = '';
-  CROP_IDS.forEach((id, i) => { const n = S.seeds[id] || 0; if (!n && S.sel !== id) return; h += `<button class="chip${S.sel === id ? ' sel' : ''}" data-s="${id}"><span class="dot" style="background:${CROPS[id].color}"></span>${CROPS[id].name} <small>${n}</small>${isTouch ? '' : `<small>${i + 1}</small>`}</button>`; });
+  CROP_IDS.forEach((id, i) => { const n = S.seeds[id] || 0; if (!n && S.sel !== id) return; h += `<button class="chip${S.sel === id ? ' sel' : ''}" data-s="${id}"><span class="dot" style="background:${CROPS[id].color}"></span>${CROPS[id].name} <small>${n}</small>${isTouch || i > 8 ? '' : `<small>${i + 1}</small>`}</button>`; });
   h += `<div class="chip static">Лейка <span class="can"><b style="width:${S.water / S.canCap * 100}%"></b></span><small>${S.water}</small></div>`;
   h += `<div class="chip static">Дрова <small>${S.prod.wood || 0}</small></div>`;
   if (S.feed) h += `<div class="chip static">Сено <small>${S.feed}</small></div>`;
@@ -1265,7 +1267,7 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyF' && !e.repeat) setFull(!fullOn(), true);
   if (e.code === 'KeyH' && !e.repeat) toggleHud();
   if (e.code === 'Tab') { e.preventDefault(); if (!e.repeat) setTasksMin(!$('tasks').classList.contains('min')); }
-  const d = parseInt(e.key, 10); if (d >= 1 && d <= 7) { const id = CROP_IDS[d - 1]; S.sel = id; updateBar(); }
+  const d = parseInt(e.key, 10); if (d >= 1 && d <= 9 && CROP_IDS[d - 1]) { const id = CROP_IDS[d - 1]; S.sel = id; updateBar(); }   // 8–9 — редкие семена (events.js)
 });
 addEventListener('keyup', e => { keys.delete(e.code); if (e.code === 'KeyE' || e.code === 'Space' || e.code === 'Enter') keyHeld = false; });
 for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, () => { ptrHeld = false; });
@@ -1377,7 +1379,7 @@ function frameInner() {
       menuAng += dt * 0.035;
       menuCamera(dt);
       sky.position.copy(camera.position); stars.position.copy(camera.position);
-      updateLight(MENU_HOUR); updateWorld(dt, ENV); decor.update(dt, ENV); updateAnimals(dt, 0); updateMenuPreview(dt);
+      updateLight(MENU_HOUR); updateWorld(dt, ENV); decor.update(dt, ENV); updateAnimals(dt, 0); updateMenuPreview(dt); EV.update(dt, 0);
       updateStyle(dt, ENV); amb.update(dt, ENV);
       fireMesh.visible = false; fireUnlit.visible = true; fireLight.intensity = 0; fire.update(dt, false); rain.material.opacity = 0;
     }
@@ -1397,7 +1399,7 @@ function frameInner() {
     if (b.st >= 3) h.rotation.y = Math.sin(windU.value * 2 + i) * 0.04;
   }
   if (S.rain > 0) S.rain -= gdt;
-  updatePlayer(dt); updateAnimals(dt, gdt); X.update(dt, gdt);
+  updatePlayer(dt); updateAnimals(dt, gdt); X.update(dt, gdt); EV.update(dt, gdt);
   currentTarget = findTarget(); updatePrompt();
   // камера
   const pp = P.g.position;
@@ -1578,6 +1580,9 @@ const HELP_HTML = `<p>Подходи к вещам и жми <b>E</b>, проб�
   <p><b>Сад.</b> Саженцы яблони и апельсина продаются в лавке. Сад — за поленницей. Посади и поливай: за пару дней вырастет дерево, потом оно даёт плоды. Полил — созреют быстрее.</p>
   <p><b>Дары леса.</b> Каждое утро у опушки вырастают грибы, ягоды и цветы. После дождя грибов больше.</p>
   <p><b>Улучшения.</b> В лавке можно удобрить грядки, провести капельный полив, поставить парники, дождеватель, кормушку и купить удочку получше.</p>
+  <p><b>Гости.</b> Соседи — Марья, дед Михей и Степан — иногда приходят по дороге из леса, машут и садятся на лавочку у дома. Подойди и нажми E. Просьба («принести 3 морковки») попадёт в дела: отдай до вечера или, если сосед ушёл, положи в почтовый ящик у дороги — утром там будет благодарность. За помощь дарят монеты, редкие семена, новые рецепты для печи и украшения двора: пугало, скворечник, самовар, флюгер, огоньки у крыльца.</p>
+  <p><b>Ярмарка.</b> Каждый седьмой день у лавки праздник: флажки, огоньки, гармонист, соседи пляшут. Купец Савва продаёт редкие семена, украшения и рецепты, а в лавке всё покупают на четверть дороже. Иногда днём заходит коробейник Яков со своим коробом.</p>
+  <p><b>Посылки и ночи.</b> Родня присылает посылки — они стоят у крыльца. Ясной ночью смотри на небо: увидишь падающую звезду — жми E (на телефоне — надпись вверху) и загадай желание, утром будет маленький подарок. В тёплые ночи светлячков особенно много. Редкие семена — на поясе внизу, клавиши 8 и 9.</p>
   <p><b>Сохранение.</b> Игра сохраняется сама каждые несколько секунд и когда ложишься спать. Сохранить вручную и выйти в меню — через Esc или кнопку меню.</p>`;
 const CREDITS_HTML = `<p>Игра сделана для отдыха. Все готовые ресурсы — под лицензией CC0 (общественное достояние).</p>
   <p><b>3D-модели:</b> Quaternius — паки Crops (с апельсином и ягодным кустом), Medieval Village, Survival, Stylized Nature MegaKit, Farm Animals, Ultimate Animated Characters, Ultimate House Interior, Fantasy Props MegaKit, Ultimate Food Pack. Пруд, мостки, рыбы, удочка, парники и дождеватель собраны в коде игры.</p>
@@ -1591,7 +1596,7 @@ $('bHelp').onclick = () => info('Как тут жить', HELP_HTML);
 if (isTouch) $('keys').textContent = 'Слева — джойстик, справа — кнопка действия. Камеру крути пальцем по правой половине экрана. Кнопка с глазом — вид от первого лица. Пауза и сохранение — кнопка меню вверху.';
 
 function applyState(d) {
-  S = IN.normalize(d); X.migrate(S); IN.leaveInstant();
+  S = IN.normalize(d); X.migrate(S); EV.migrate(S); IN.leaveInstant();
   for (const an of animals) scene.remove(an.a.g);
   animals.length = 0;
   for (let i = inter.length - 1; i >= 0; i--) if (inter[i].animal) inter.splice(i, 1);
@@ -1601,7 +1606,7 @@ function applyState(d) {
   if (P) scene.remove(P.g);
   makePlayer(); sitting = false; busy = 0; busyFn = null;
   camPos.set(P.g.position.x + Math.sin(camYaw) * 10, 7, P.g.position.z + Math.cos(camYaw) * 10); camLook.copy(P.g.position);
-  X.applyState();
+  X.applyState(); EV.applyState();
   lastPrompt = ''; updateBar(); renderTasks(); updateHud(); IN.refresh();
 }
 async function startGame(n, d, isNew) {
@@ -1659,6 +1664,13 @@ const IN = initInterior({
   radio: { get on() { return !$('bMusic').classList.contains('off'); }, get playing() { return !$('bMusic').classList.contains('off'); }, toggle() { $('bMusic').click(); }, playNow() {} },
 });
 
+/* ---------------- гости и события (events.js) ---------------- */
+EV.init({
+  THREE, scene, camera, renderer, T, make, inter, colliders, avoid, CROPS, CROP_IDS, PRODUCTS, TASKS, HOUSE, WELL, SHOP, FIRE, PEN, K, isTouch, windU, ENV, X,
+  shadowCache, benchSeat, refreshBed, renderTasks, actAnim, sfx, toast, popAt, info, progress, done, updateBar, updateHud, save, coinsW, plural,
+  get S() { return S; }, get P() { return P; }, get mode() { return mode; }, get IN() { return IN; },
+});
+
 // профиль загрузки: performance.getEntriesByType('mark') / window.__hutorBoot
 const BOOT = {}; const bmark = (n, t0) => { const t = performance.now(); BOOT[n] = Math.round(t0 != null ? t - t0 : t); try { performance.mark('hutor:' + n); } catch (e) {} };
 const timed = (n, p) => p.then(v => { bmark(n); return v; });   // момент готовности (от начала навигации)
@@ -1676,7 +1688,7 @@ async function boot() {
   ];
   await Promise.all(jobs); loaded = TOTAL - 1; tick(); bmark('assets');
   borrowWalk('cow', 'sheep', 'WalkSlow'); borrowWalk('cow', 'pig', 'WalkSlow');
-  let t0 = performance.now(); buildWorld(); bmark('buildWorld', t0); t0 = performance.now(); annotateInter(); X.build(); bmark('contentBuild', t0);
+  let t0 = performance.now(); buildWorld(); bmark('buildWorld', t0); t0 = performance.now(); annotateInter(); X.build(); EV.build(); bmark('contentBuild', t0);
   // единый стиль, тёплые окна, живой воздух (style.js, ambient.js)
   scene.traverse(o => { const c = o.children && o.children[0], k = c && { House_1: 1, Mill: 0.6, Stable: 0.55 }[c.name]; if (o.isGroup && k) lightWindows(o, k); });
   stylize(scene);

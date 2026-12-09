@@ -437,6 +437,12 @@ export function updateAudio(dt, st) {
   updateMusic(dt, partOfDay(h));
 }
 
+/* ---------------- для событий (events.js, eventsound.js) ---------------- */
+// шина для своих звуков: 'sfx' | 'mus' | 'amb' (громкость и выключатели — общие)
+export const audioBus = name => (name === 'mus' ? musIn : name === 'amb' ? ambIn : sfxIn);
+// придержать фоновую музыку (рядом играет гармонист): текущая плавно стихнет, новая не начнётся sec секунд
+export function holdMusic(sec) { if (!actx || !started) return; if (mus.src) musicStop(4); mus.wait = Math.max(mus.wait, sec); }
+
 /* ---------------- отладка ---------------- */
 export function audioDebug() {
   const a = new Float32Array(meter.fftSize); meter.getFloatTimeDomainData(a);
