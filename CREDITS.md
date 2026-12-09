@@ -88,3 +88,4 @@
 ## Код
 
 three.js r170 (MIT) — https://threejs.org
+PeerJS 1.5.5 (MIT, © Michelle Bu, Eric Zhang и авторы) — https://peerjs.com — игра вместе по сети (`lib/peerjs.min.js`, лицензия — `lib/peerjs.LICENSE`). Сервер-посредник по умолчанию — бесплатный публичный 0.peerjs.com.

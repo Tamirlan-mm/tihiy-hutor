@@ -50,11 +50,12 @@ function ok(i) {
 function act(i) {
   const t = tree(i), [x, z] = PLOTS[i], S = G.S;
   if (!t.k) return G.actAnim('plant', 0.85, () => {
-    const k = sapKind(); if (!k) return;
+    const k = sapKind(); if (!k || t.k) return;   // coop: лунку уже занял другой
     S.saplings[k]--; Object.assign(t, { k, st: 0, w: false, fr: false, cd: 0 });
     G.sfx('dig_' + (1 + (Math.random() * 2 | 0)), 0.7); G.popAt(x, 1.3, z, TREES[k].name); refresh(i); G.updateBar();
   });
   if (t.fr) return G.actAnim('harvest', 0.85, () => {
+    if (!t.fr || !TREES[t.k]) return;   // coop: пока шли, собрал другой
     const d = TREES[t.k], n = d.n[0] + (Math.random() * (d.n[1] - d.n[0] + 1) | 0);
     S.prod[d.fruit] = (S.prod[d.fruit] || 0) + n; t.fr = false; t.cd = d.cd;
     G.sfx('pop_' + (1 + (Math.random() * 2 | 0)), 0.8); G.popAt(x, 2.2, z, `+${G.ru(n, d.f)}`);
@@ -62,6 +63,7 @@ function act(i) {
     G.progress('fruit'); refresh(i); G.updateBar();
   });
   if (!t.w && S.water > 0) return G.actAnim('water', 0.8, () => {
+    if (t.w || !t.k) return;   // coop: уже полил другой
     S.water--; t.w = true; G.splash(x, z); G.sfx('water_2', 0.45); if (t.st < 2) G.progress('tree'); refresh(i); G.updateBar();
   });
 }

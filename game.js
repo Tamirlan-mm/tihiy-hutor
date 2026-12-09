@@ -17,6 +17,7 @@ import { initShadowProxies } from './shadows.js';
 import { initShadowCache } from './shadowcache.js';
 import { initDetailLod, initTreeLod } from './lod.js';
 import { initQuality, qualityFrame, getQuality, setQuality as setPerfQuality } from './quality.js';
+import * as CO from './coop.js';   // игра вместе по сети: комнаты по коду, аватары, общий хутор (coop.js)
 
 /* =================================================================
    Тихий хутор — спокойная 3D-игра про домик и огород.
@@ -70,6 +71,7 @@ function readSlot(n) { try { const d = JSON.parse(localStorage.getItem(SLOT_KEY(
 try { const old = localStorage.getItem(KEY); if (old && !localStorage.getItem(SLOT_KEY(1))) localStorage.setItem(SLOT_KEY(1), old); if (old) localStorage.removeItem(KEY); } catch (e) {}
 function save() {
   if (mode === 'menu') return false;
+  if (CO.isGuest()) return false;   // coop: в гостях хутор сохраняет хозяин, свои ячейки не трогаем
   S.savedAt = Date.now();
   try { localStorage.setItem(SLOT_KEY(slot), JSON.stringify(S)); localStorage.setItem('tihiy-hutor-last', String(slot)); return true; } catch (e) { return false; }
 }
@@ -554,13 +556,14 @@ function bedOk(i) {
 }
 function bedAct(i) {
   const b = S.bed[i], p = bedPos(i);
-  if (!b.c) return doAction('PickUp', 0.85, () => { S.seeds[S.sel]--; b.c = S.sel; b.st = 0; b.w = false; b.t = 0; sfx('dig_' + (1 + (Math.random() * 2 | 0)), 0.7); progress('plant'); refreshBed(i); updateBar(); });
+  if (!b.c) return doAction('PickUp', 0.85, () => { if (b.c || !(S.seeds[S.sel] > 0)) return;   /* coop: пока шли, посадил другой */ S.seeds[S.sel]--; b.c = S.sel; b.st = 0; b.w = false; b.t = 0; sfx('dig_' + (1 + (Math.random() * 2 | 0)), 0.7); progress('plant'); refreshBed(i); updateBar(); });
   if (b.st >= 3) return doAction('PickUp', 0.85, () => {
+    if (!b.c || b.st < 3) return;   // coop: пока шли, собрал другой
     const id = b.c, n = (id === 'wheat' ? 2 : 1) * X.harvestMul(b); S.crops[id] = (S.crops[id] || 0) + n;
     b.c = null; b.st = 0; b.w = false; b.t = 0; sfx('pop_' + (1 + (Math.random() * 2 | 0)), 0.8);
     popAt(p.x, 1.3, p.z, `+${n} ${CROPS[id].name.toLowerCase()}`); if (!AC.produceInHands()) flyProduce(id, p.x, p.z); progress('harvest'); refreshBed(i); updateBar();
   });
-  if (!b.w) return doAction('PickUp', 0.8, () => { S.water--; b.w = true; X.watered(b); splash(p.x, p.z); sfx('water_2', 0.45); progress('water'); refreshBed(i); updateBar(); });
+  if (!b.w) return doAction('PickUp', 0.8, () => { if (!b.c || b.w) return;   /* coop: уже полил другой */ S.water--; b.w = true; X.watered(b); splash(p.x, p.z); sfx('water_2', 0.45); progress('water'); refreshBed(i); updateBar(); });
 }
 const ROOT_SINK = { carrot: [0, 0.12, 0.3, 0.36] };   // доля высоты модели под землёй по стадиям
 function refreshBed(i) {
@@ -645,6 +648,7 @@ function updateAnimals(dt, gdt) {
   for (const an of animals) {
     const { a, rec } = an; a.mixer.update(dt); groundAnimated(a);
     if (rec.fed === true && rec.ready > 0) rec.ready -= gdt;
+    if (CO.driveAnimal(an, dt)) continue;   // coop: у гостя животными в загоне управляет хозяин
     const g = a.g; const canWalk = !!a.acts.WalkSlow;
     an.wait -= dt;
     if (an.hold > 0) {   // с животным что-то делают: стоит спокойно, никуда не уходит
@@ -1150,6 +1154,7 @@ function toggleHud() { hudOff = !hudOff; $('ui').classList.toggle('hud-off', hud
 
 /* ---------------- сон, новый день ---------------- */
 function sleep() {
+  if (CO.isGuest()) return;   // coop: ночь наступает, когда ложится хозяин хутора
   const fade = $('fade'); fade.style.opacity = '1'; busy = 2.2; busyFn = null;
   setTimeout(() => {
     const ok = S.tasks.filter(t => t.c >= t.n).length, earned = S.earned, forTasks = S.taskCoins || 0; S.taskCoins = 0;
@@ -1371,7 +1376,7 @@ function frameInner() {
   if (detailLod) detailLod.update(P && mode !== 'menu' ? P.g.position : camera.position);   // от героя, не от камеры: при вращении камеры трава не меняется
   qualityFrame();   // карта теней не каждый кадр на слабых уровнях, адаптивное разрешение
   const dt = stepDt ?? Math.min(0.05, clk.getDelta());
-  if (mode !== 'play') {
+  if (mode !== 'play' && !CO.keepRunning(mode)) {   // coop: в игре вместе пауза мир не останавливает
     windU.value += dt;
     if (mode === 'menu') {
       menuAng += dt * 0.035;
@@ -1383,16 +1388,16 @@ function frameInner() {
     }
     updateAudio(dt, audioState()); post.render(dt); return;
   }
-  const speed = sitting ? 8 : 1;
+  const speed = CO.timeSpeed(sitting ? 8 : 1);   // coop: у костра быстрее, только если сидят все
   const gdt = dt * speed;
   S.min += gdt * MIN_PER_SEC;
-  if (S.min >= 26 * 60) { toast(IN.inside ? 'Глаза слипаются — пора спать…' : 'Ты задремал(а) прямо на улице…'); sleep(); S.min = 26 * 60 - 1; }
+  if (S.min >= 26 * 60 && !CO.isGuest()) { toast(IN.inside ? 'Глаза слипаются — пора спать…' : 'Ты задремал(а) прямо на улице…'); sleep(); S.min = 26 * 60 - 1; }
   windU.value += dt;
   // рост
   for (let i = 0; i < S.beds; i++) {
     const b = S.bed[i]; if (!b.c) continue;
     if (S.rain > 0 && !b.w && b.st < 3) { b.w = true; X.watered(b); refreshBed(i); }
-    if (b.w && b.st < 3) { b.t += gdt * X.growMul(b); if (b.t >= CROPS[b.c].grow) { b.st++; b.t = 0; b.w = X.stageUp(b); refreshBed(i); bedObjs[i].holder.userData.pop = 0; } }
+    if (b.w && b.st < 3 && !CO.isGuest()) { /* coop: рост считает хозяин */ b.t += gdt * X.growMul(b); if (b.t >= CROPS[b.c].grow) { b.st++; b.t = 0; b.w = X.stageUp(b); refreshBed(i); bedObjs[i].holder.userData.pop = 0; } }
     const h = bedObjs[i].holder; if (h.userData.pop !== undefined && h.userData.pop < 1) { h.userData.pop = Math.min(1, h.userData.pop + dt * 3); const k = h.userData.pop; h.scale.setScalar(0.6 + 0.4 * (1 - Math.pow(1 - k, 3)) + Math.sin(k * Math.PI) * 0.08); }
     if (b.st >= 3) h.rotation.y = Math.sin(windU.value * 2 + i) * 0.04;
   }
@@ -1430,6 +1435,7 @@ function frameInner() {
   }
   // капли
   if (drops.visible) { const d = drops.userData; d.t += dt; const p = drops.geometry.attributes.position.array; for (let i = 0; i < d.v.length; i++) { d.v[i][1] -= dt * 6; p[i * 3] += d.v[i][0] * dt; p[i * 3 + 1] = Math.max(0.15, p[i * 3 + 1] + d.v[i][1] * dt); p[i * 3 + 2] += d.v[i][2] * dt; } drops.geometry.attributes.position.needsUpdate = true; if (d.t > 0.7) drops.visible = false; }
+  CO.update(dt);   // coop: аватары друзей, имена над головой
   updatePops(dt); updateAudio(dt, audioState());
   hudT -= dt; if (hudT < 0) { hudT = 0.25; updateHud(); }
   saveT -= dt; if (saveT < 0) { saveT = 8; save(); }
@@ -1472,6 +1478,7 @@ function renderNew() {
 }
 $('mNew').onclick = () => { sfx('click', 0.3); let n = 1; while (n <= SLOTS && readSlot(n)) n++; newSlot = n > SLOTS ? 1 : n; newConfirm = false; renderNew(); renderCreator(); showView('new'); refreshPreview(); };
 $('mStart').onclick = () => {
+  if (CO.menuStart(look)) return;   // coop: вход на хутор друга с выбранным героем
   if (readSlot(newSlot) && !newConfirm) { newConfirm = true; renderNew(); return; }
   const d = fresh(); d.look = { ...look }; d.who = CH.templateOf(look.t).sex === 'm' ? 'farmer2' : 'farmer'; d.savedAt = Date.now(); startGame(newSlot, d, true);
 };
@@ -1578,6 +1585,7 @@ const HELP_HTML = `<p>Подходи к вещам и жми <b>E</b>, проб�
   <p><b>Сад.</b> Саженцы яблони и апельсина продаются в лавке. Сад — за поленницей. Посади и поливай: за пару дней вырастет дерево, потом оно даёт плоды. Полил — созреют быстрее.</p>
   <p><b>Дары леса.</b> Каждое утро у опушки вырастают грибы, ягоды и цветы. После дождя грибов больше.</p>
   <p><b>Улучшения.</b> В лавке можно удобрить грядки, провести капельный полив, поставить парники, дождеватель, кормушку и купить удочку получше.</p>
+  <p><b>Играть вместе.</b> В главном меню — «Играть вместе»: один создаёт комнату и говорит другу код из четырёх знаков (виден вверху экрана), друг входит по коду своим героем — вдвоём, втроём или вчетвером. Хутор, монеты, запасы и дела — общие, лейка у каждого своя. Время и сохранение ведёт хозяин: ночь наступает, когда он ложится спать, а у костра время ускоряется, только когда сидят все. Сохранения гостя не меняются. Позвать друга можно и из паузы (Esc), выйти — там же.</p>
   <p><b>Сохранение.</b> Игра сохраняется сама каждые несколько секунд и когда ложишься спать. Сохранить вручную и выйти в меню — через Esc или кнопку меню.</p>`;
 const CREDITS_HTML = `<p>Игра сделана для отдыха. Все готовые ресурсы — под лицензией CC0 (общественное достояние).</p>
   <p><b>3D-модели:</b> Quaternius — паки Crops (с апельсином и ягодным кустом), Medieval Village, Survival, Stylized Nature MegaKit, Farm Animals, Ultimate Animated Characters, Ultimate House Interior, Fantasy Props MegaKit, Ultimate Food Pack. Пруд, мостки, рыбы, удочка, парники и дождеватель собраны в коде игры.</p>
@@ -1613,7 +1621,7 @@ async function startGame(n, d, isNew) {
   if (preview) preview.g.visible = false; P.g.visible = true; menuView = 'main'; setFirstPerson(firstPerson);
   $('menu').classList.add('hide'); $('ui').style.display = '';
   if (isNew || !S.help) { S.help = true; setTimeout(() => info('Как тут жить', HELP_HTML), 700); }
-  else toast(`Ячейка ${n}: день ${S.day}`);
+  else if (!CO.isGuest()) toast(`Ячейка ${n}: день ${S.day}`);
 }
 function openPause() {
   if (mode !== 'play') return;
@@ -1657,6 +1665,16 @@ const IN = initInterior({
   lieDown: b => CH.lieDown(b), getUp: () => CH.getUp(),
   // радио — тонкая обёртка над музыкой (после переделки звука: переключение мелодии)
   radio: { get on() { return !$('bMusic').classList.contains('off'); }, get playing() { return !$('bMusic').classList.contains('off'); }, toggle() { $('bMusic').click(); }, playNow() {} },
+});
+
+/* ---------------- игра вместе по сети (coop.js) ---------------- */
+CO.init({
+  THREE, scene, camera, CH, IN, X, $, toast, info, sfx, hasSfx: n => !!SND[n], coinsW, slotLine, DAY_START, MAX_BEDS,
+  fresh, readSlot, latestSlot, startGame, applyState, ensureProto, renderMenu, showView, refreshBed, renderTasks, updateBar, updateHud, spawnAnimal, playAnim: play,
+  renderShop: () => { if ($('shop').classList.contains('show')) renderShop(); }, setLook: l => { look = CH.normLook(l, 'farmer'); },
+  goFull: () => { if (!isTouch && wantFull()) setFull(true); },
+  get S() { return S; }, get P() { return P; }, get mode() { return mode; }, get animals() { return animals; }, get inter() { return inter; },
+  get target() { return currentTarget ? currentTarget.id : ''; }, get approaching() { return !!(P && P.approach); },
 });
 
 // профиль загрузки: performance.getEntriesByType('mark') / window.__hutorBoot
