@@ -381,12 +381,13 @@ function buildBirds(scene) {
   for (let i = 0; i < N; i++) im.setColorAt(i, i < NX ? cBird : i < NX + NC ? cHawk : cBat);
   scene.add(im);
   const flock = { on: false, t: 0, next: rand(8, 20), o: V(), d: V(), p: V(), h: 18, sp: 7.5, off: Array.from({ length: NX }, (_, i) => { const row = (i + 1) >> 1, s = i % 2 ? -1 : 1; return { r: row, s, ph: Math.random() * 6.28, dz: rand(-0.4, 0.4), dy: rand(-0.6, 0.6), sc: rand(0.85, 1.1) }; }) };
-  const circ = { c: V(), ang: 0, ch: 0, birds: Array.from({ length: NC }, (_, i) => ({ a: i / NC * 6.283 + rand(-0.3, 0.3), r: rand(9, 15), h: rand(24, 34), sp: rand(0.17, 0.25), ph: Math.random() * 6.28, sc: rand(1.5, 1.9) })) };
+  const circ = { c: V(), to: V(), ch: 0, birds: Array.from({ length: NC }, (_, i) => ({ a: i / NC * 6.283 + rand(-0.3, 0.3), r: rand(9, 15), h: rand(24, 34), sp: rand(0.17, 0.25), ph: Math.random() * 6.28, sc: rand(1.5, 1.9) })) };
   const bats = Array.from({ length: NB }, (_, i) => ({ ph: i * 2.1 + Math.random(), px: 0, py: 0, pz: 0, sc: rand(0.32, 0.4) }));
   birds = { im, U, NX, NC, NB, N, flock, circ, bats, vis: { flock: 0, circ: 0, bats: 0 } };
-  pickCircle();
+  pickCircle(true);
 }
-function pickCircle() { const a = Math.random() * 6.283, d = rand(40, 58); birds.circ.c.set(Math.cos(a) * d, 0, Math.sin(a) * d); birds.circ.ch = rand(90, 200); }
+// новое место над лесом: невидимых ставим сразу, видимые плавно перелетают туда (без скачка)
+function pickCircle(jump) { const c = birds.circ, a = Math.random() * 6.283, d = rand(40, 58); c.to.set(Math.cos(a) * d, 0, Math.sin(a) * d); if (jump) c.c.copy(c.to); c.ch = rand(90, 200); }
 const _bm = new THREE.Matrix4(), _bq = new THREE.Quaternion(), _be = new THREE.Euler(0, 0, 0, 'YXZ'), _bs = V(), _bp = V(), _z = new THREE.Matrix4().makeScale(0, 0, 0);
 function setBird(i, x, y, z, yaw, pitch, bank, s) { _be.set(pitch, yaw, bank); _bq.setFromEuler(_be); _bm.compose(_bp.set(x, y, z), _bq, _bs.setScalar(s)); birds.im.setMatrixAt(i, _bm); }
 // куда смотреть герою, если птицы в небе перед ним (иначе null)
@@ -428,7 +429,8 @@ function updateBirds(dt, env) {
   } else for (let i = 0; i < B.NX; i++) B.im.setMatrixAt(i, _z);
   // кружат над лесом (хищные птицы): днём; центр иногда переезжает
   B.vis.circ += ((soar && T.on ? 1 : 0) - B.vis.circ) * Math.min(1, dt * 0.5);
-  const c = B.circ; c.ch -= dt; if (c.ch <= 0 && B.vis.circ < 0.05) pickCircle(); else if (c.ch <= -120) pickCircle();
+  const c = B.circ; c.ch -= dt; if (c.ch <= 0) pickCircle(B.vis.circ < 0.05);
+  { const dx = c.to.x - c.c.x, dz = c.to.z - c.c.z, d = Math.hypot(dx, dz); if (d > 0.01) { const k = Math.min(1, dt * 1.2 / d); c.c.x += dx * k; c.c.z += dz * k; } }
   for (let j = 0; j < B.NC; j++) {
     const i = B.NX + j, b = c.birds[j];
     if (B.vis.circ < 0.02) { B.im.setMatrixAt(i, _z); continue; }
