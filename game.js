@@ -18,6 +18,7 @@ import { initShadowCache } from './shadowcache.js';
 import { initDetailLod, initTreeLod } from './lod.js';
 import { initQuality, qualityFrame, getQuality, setQuality as setPerfQuality } from './quality.js';
 import { initSunlight } from './sunlight.js';   // [perf] солнце/луна и тени без рывков
+import { frameGate, getFps, capNow, setFps, FPS_CHOICES, unshareInstanced, autoLevel } from './perf.js';   // [perf] частота кадров, устройство
 
 /* =================================================================
    Тихий хутор — спокойная 3D-игра про домик и огород.
@@ -110,7 +111,7 @@ const shadowCache = initShadowCache(renderer, scene, sun, { dynamic: () => {
   for (const o of scene.children) if (o.userData.dyn) out.push(o);
   return out;   // всё прочее, что двигается, кэш находит сам
 } });
-const sunlight = initSunlight({ sun, shadowCache, getQuality, fpsCap: () => 60 });   // [perf] солнце/луна, шаг перезапекания тени — sunlight.js
+const sunlight = initSunlight({ sun, shadowCache, getQuality, fpsCap: () => capNow() || 60 });   // [perf] солнце/луна, шаг перезапекания тени — sunlight.js
 scene.fog = new THREE.Fog(0xcfe8f5, 35, 470);   // радиальный (см. world.js): лес и горы уходят в дымку
 
 // небо: купол с градиентом
@@ -118,7 +119,8 @@ const skyU = { top: { value: new THREE.Color() }, hor: { value: new THREE.Color(
   uGold: { value: 0 }, moonDir: { value: new THREE.Vector3(-0.4, 0.8, 0.35).normalize() }, uMoon: { value: 0 } };
 const sky = new THREE.Mesh(new THREE.SphereGeometry(200, 32, 16), new THREE.ShaderMaterial({
   uniforms: skyU, side: THREE.BackSide, depthWrite: false, fog: false,
-  vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
+  // [perf] купол — на дальней плоскости и рисуется последним из непрозрачного: под домами, деревьями и землёй его шейдер не считается
+  vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); gl_Position.z = gl_Position.w; }',
   fragmentShader: `uniform vec3 top, hor, sunDir, sunCol, moonDir; uniform float uGold, uMoon; varying vec3 vP;
     void main(){ vec3 v = normalize(vP); float h = clamp(v.y, -1., 1.); vec3 c = mix(hor, top, pow(max(h, 0.), .5));
       float s = max(dot(v, normalize(sunDir)), 0.);
@@ -136,7 +138,7 @@ const sky = new THREE.Mesh(new THREE.SphereGeometry(200, 32, 16), new THREE.Shad
       #include <colorspace_fragment>
     }`,
 }));
-sky.renderOrder = -1; scene.add(sky);
+sky.renderOrder = 1e6; scene.add(sky);   // [perf] после всего непрозрачного (было -1 — первым, на весь экран)
 const starGeo = new THREE.BufferGeometry(); { const p = []; for (let i = 0; i < 700; i++) { const a = Math.random() * 6.283, y = Math.random() * 0.9 + 0.08, r = Math.sqrt(1 - y * y); p.push(Math.cos(a) * r * 900, y * 900, Math.sin(a) * r * 900); } starGeo.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); }
 const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 1.4, sizeAttenuation: false, transparent: true, opacity: 0, fog: false, depthWrite: false }));
 stars.renderOrder = -1; scene.add(stars);   // дальше гор (900 м), рисуются раньше облаков
@@ -1023,8 +1025,9 @@ let palK = [0, 0, 0];
 function pal(key) {
   const [k1, k2, k3] = palK, n = PAL.night[key];
   if (typeof n === 'number') return lerp(lerp(lerp(n, PAL.dusk[key], k1), PAL.gold[key], k2), PAL.day[key], k3);
-  return tmpA.copy(n).lerp(PAL.dusk[key], k1).lerp(PAL.gold[key], k2).lerp(PAL.day[key], k3).clone();
+  return (PALC[key] || (PALC[key] = new THREE.Color())).copy(n).lerp(PAL.dusk[key], k1).lerp(PAL.gold[key], k2).lerp(PAL.day[key], k3);   // [perf] без нового цвета на каждый вызов
 }
+const PALC = {}, RAIN_GREY = new THREE.Color('#8e979e'), _grey = new THREE.Color();
 let dayF = 1;
 const MENU_FOCUS = new THREE.Vector3(1, 0, -3);
 const ENV = { hor: new THREE.Color(), sun: new THREE.Color(), dayF: 1, rain: false, camera };   // для облаков и мира
@@ -1035,7 +1038,7 @@ function updateLight(hOverride) {
   palK = [smooth(-0.26, -0.02, elev), smooth(-0.04, 0.12, elev), smooth(0.14, 0.55, elev)];
   const rainK = S.rain > 0 ? 0.55 : 0;
   const top = pal('top'), hor = pal('hor'), sc = pal('sun');
-  if (rainK) { const grey = new THREE.Color('#8e979e').multiplyScalar(0.35 + 0.65 * dayF); top.lerp(grey, rainK); hor.lerp(grey, rainK); }
+  if (rainK) { const grey = _grey.copy(RAIN_GREY).multiplyScalar(0.35 + 0.65 * dayF); top.lerp(grey, rainK); hor.lerp(grey, rainK); }
   const golden = (1 - smooth(0.08, 0.5, elev)) * smooth(-0.12, 0.02, elev);
   skyU.top.value.copy(top); skyU.hor.value.copy(hor); skyU.sunCol.value.copy(sc).multiplyScalar(smooth(-0.06, 0.04, elev) * Math.max(0, 1 - rainK * 1.5));
   skyU.uGold.value = golden * (1 - rainK); skyU.uMoon.value = (1 - smooth(-0.2, 0.05, elev)) * (1 - rainK);
@@ -1198,7 +1201,9 @@ $('infoOk').onclick = () => $('info').classList.remove('show');
 
 
 /* ---------------- HUD ---------------- */
-function updateHud() { $('time').textContent = clockStr(); $('day').textContent = `День ${S.day}`; $('coins').textContent = coinsW(S.coins); }
+// [perf] текст меняем, только если он другой: запись того же текста всё равно заставляет браузер перерисовать панель
+const setText = (id, v) => { const el = $(id); if (el.textContent !== v) el.textContent = v; };
+function updateHud() { setText('time', clockStr()); setText('day', `День ${S.day}`); setText('coins', coinsW(S.coins)); }
 function updateBar() {
   const bar = $('bar'); let h = '';
   CROP_IDS.forEach((id, i) => { const n = S.seeds[id] || 0; if (!n && S.sel !== id) return; h += `<button class="chip${S.sel === id ? ' sel' : ''}" data-s="${id}"><span class="dot" style="background:${CROPS[id].color}"></span>${CROPS[id].name} <small>${n}</small>${isTouch ? '' : `<small>${i + 1}</small>`}</button>`; });
@@ -1327,22 +1332,14 @@ function updateCamera(dt, pp) {
 const _shk = new THREE.Vector3();
 $('bView').onclick = () => { sfx('click', 0.3); setFirstPerson(!firstPerson); };
 
-// не больше 60 кадров в секунду: на экранах 120–165 Гц браузер зовёт кадр в 2–3 раза чаще,
-// а спокойной игре лишние кадры не нужны — видеокарта отдыхает (?fps=0 — без ограничения)
-const FPS_CAP = (() => { const m = /[?&]fps=(\d+)/.exec(location.search); return m ? +m[1] : 60; })();
-// Рисуем каждый k-й вызов браузера, а не «раз в 16,7 мс»: на 144 Гц это ровные 72 к/с, на 165 Гц — 55,
-// на 120 и 240 — 60. Отсчёт по времени на таких экранах давал неровный шаг (2-3-2-3 обновления) — картинка дёргалась
-let rafDiv = 1, rafN = 0, rafLast = 0, rafEst = [];
+// [perf] не больше 30 или 60 кадров в секунду (пауза → «Кадры»; на телефоне по умолчанию 30): на экранах
+// 120–165 Гц браузер зовёт кадр в 2–4 раза чаще, а спокойной игре лишние кадры не нужны — perf.js frameGate
 function frame(now) {
   requestAnimationFrame(frame);
-  if (FPS_CAP > 0) {
-    const d = now - rafLast; rafLast = now;
-    if (d > 2 && d < 50) { rafEst.push(d); if (rafEst.length >= 45) { rafEst.sort((x, y) => x - y); const hz = 1000 / rafEst[rafEst.length >> 1]; rafDiv = hz >= FPS_CAP * 1.6 ? Math.round(hz / FPS_CAP) : 1; rafEst = []; } }
-    if (++rafN % rafDiv) return;
-  }
+  if (!frameGate(now)) return;
   try { frameInner(); } catch (e) { window.__err = String(e.stack || e); console.error(e); }
 }
-let menuAng = 0.4;
+let menuAng = 0.4, pauseT = 0;
 const MENU_HOUR = 18.75;   // в меню — золотой час
 let stepDt = null;     // для отладки: шаг с фиксированным dt
 // что нужно звуку каждый кадр
@@ -1368,7 +1365,9 @@ function frameInner() {
       updateStyle(dt, ENV); amb.update(dt, ENV);
       fireMesh.visible = false; fireUnlit.visible = true; fireLight.intensity = 0; fire.update(dt, false); rain.material.opacity = 0;
     }
-    updateAudio(dt, audioState()); post.render(dt); return;
+    updateAudio(dt, audioState());
+    if (mode === 'pause') { pauseT -= dt; if (pauseT > 0) return; pauseT = 0.25; }   // [perf] на паузе картинка стоит — рисуем ~4 раза в секунду
+    post.render(dt); return;
   }
   const speed = sitting ? 8 : 1;
   const gdt = dt * speed;
@@ -1565,7 +1564,8 @@ const HELP_HTML = `<p>Подходи к вещам и жми <b>E</b>, проб�
   <p><b>Сад.</b> Саженцы яблони и апельсина продаются в лавке. Сад — за поленницей. Посади и поливай: за пару дней вырастет дерево, потом оно даёт плоды. Полил — созреют быстрее.</p>
   <p><b>Дары леса.</b> Каждое утро у опушки вырастают грибы, ягоды и цветы. После дождя грибов больше.</p>
   <p><b>Улучшения.</b> В лавке можно удобрить грядки, провести капельный полив, поставить парники, дождеватель, кормушку и купить удочку получше.</p>
-  <p><b>Сохранение.</b> Игра сохраняется сама каждые несколько секунд и когда ложишься спать. Сохранить вручную и выйти в меню — через Esc или кнопку меню.</p>`;
+  <p><b>Сохранение.</b> Игра сохраняется сама каждые несколько секунд и когда ложишься спать. Сохранить вручную и выйти в меню — через Esc или кнопку меню.</p>
+  <p><b>Графика и нагрев.</b> Игра сама подбирает графику под устройство («авто»). Если телефон или ноутбук греется — в паузе выбери «Кадры: 30» или графику пониже; выбор запоминается.</p>`;
 const CREDITS_HTML = `<p>Игра сделана для отдыха. Все готовые ресурсы — под лицензией CC0 (общественное достояние).</p>
   <p><b>3D-модели:</b> Quaternius — паки Crops (с апельсином и ягодным кустом), Medieval Village, Survival, Stylized Nature MegaKit, Farm Animals, Ultimate Animated Characters, Ultimate House Interior, Fantasy Props MegaKit, Ultimate Food Pack. Пруд, мостки, рыбы, удочка, парники и дождеватель собраны в коде игры.</p>
   <p><b>Анимации героев:</b> Quaternius — Universal Animation Library 1 и 2.</p>
@@ -1613,7 +1613,16 @@ $('bMenu').onclick = () => { sfx('click', 0.3); openPause(); };
 // качество графики: свечение, MSAA, плотность частиц, чёткость (post.js); сохраняется в браузере
 function paintGfx() {
   const box = $('pGfx'); box.innerHTML = '';
-  for (const q of QUALITY) { const b = document.createElement('button'); b.textContent = QUALITY_NAME[q]; b.className = q === post.quality ? 'on' : ''; b.onclick = () => { sfx('click', 0.3); post.setQuality(q); paintGfx(); }; box.appendChild(b); }
+  const add = (txt, on, fn) => { const b = document.createElement('button'); b.textContent = txt; b.className = on ? 'on' : ''; b.onclick = () => { sfx('click', 0.3); fn(); paintGfx(); }; box.appendChild(b); };
+  add('авто', post.auto, () => post.setQuality(autoLevel(), false));   // [perf] «авто» — уровень по устройству (perf.js)
+  for (const q of QUALITY) add(QUALITY_NAME[q], !post.auto && q === post.quality, () => post.setQuality(q));
+  box.title = post.auto ? 'Сейчас: ' + QUALITY_NAME[post.quality] : '';
+  paintFps();
+}
+// [perf] частота кадров 30 / 60 (запоминается; на телефоне по умолчанию 30 — меньше греется)
+function paintFps() {
+  const box = $('pFps'); if (!box) return; box.innerHTML = '';
+  for (const f of FPS_CHOICES) { const b = document.createElement('button'); b.textContent = f + ' к/с'; b.className = f === getFps() ? 'on' : ''; b.onclick = () => { sfx('click', 0.3); setFps(f); paintFps(); }; box.appendChild(b); }
 }
 paintGfx();
 $('pResume').onclick = closePause;
@@ -1680,6 +1689,7 @@ async function boot() {
   shadowProxies.rescan();
   detailLod = initDetailLod(scene, { radius: LOD_R[getQuality().level] || 40 }); detailLod.update(camera.position, true);   // мелкая растительность: только вблизи (lod.js)
   treeLod = initTreeLod(scene, { radius: TREE_R[getQuality().level] || 26, onChange: () => shadowCache.invalidate() }); treeLod.update(camera.position, true);   // дальние деревья — упрощёнными копиями
+  unshareInstanced(scene);   // [perf] у InstancedMesh с общей геометрией — свой VAO (иначе ~880 перенастроек атрибутов на кадр)
   // шейдеры заранее в обоих вариантах — с уличными лампами и без, чтобы в сумерках и у костра не было подвисания
   t0 = performance.now(); setOutdoorLights(true); renderer.compile(scene, camera); setOutdoorLights(false); renderer.compile(scene, camera); bmark('compile', t0);
   $('progWrap').style.display = 'none'; bmark('menu');
@@ -1687,7 +1697,7 @@ async function boot() {
   renderMenu();
   document.addEventListener('pointerdown', startAudio, { once: true });
   clk.getDelta(); requestAnimationFrame(frame);
-  IN.load().then(() => stylize(scene)).catch(() => {});   // дом изнутри грузится в фоне, меню уже доступно
+  IN.load().then(() => { stylize(scene); unshareInstanced(scene); }).catch(() => {});   // дом изнутри грузится в фоне, меню уже доступно
 }
 boot().catch(e => { console.error(e); $('mContinue').style.display = ''; $('mContinue').textContent = 'Ошибка загрузки: ' + e.message; });
 

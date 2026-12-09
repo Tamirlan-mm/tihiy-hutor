@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { budgetPR } from './quality.js';
+import { autoLevel } from './perf.js';   // [perf] уровень «авто» по устройству
 import { FullScreenQuad } from './lib/addons/postprocessing/Pass.js';
 
 /* =================================================================
@@ -108,7 +109,8 @@ const LEVELS = { high: { bloom: 5, samples: 2, grain: 0.02, pr: 2 }, medium: { b
 export function initPost({ renderer, scene, camera, isTouch }) {
   let quality = null;
   try { quality = localStorage.getItem(KEY); } catch (e) {}
-  if (!QUALITY.includes(quality)) quality = isTouch ? 'medium' : 'high';
+  let auto = !QUALITY.includes(quality);   // [perf] не выбирали сами — «авто» по устройству
+  if (auto) quality = autoLevel();
   const listeners = [];
   const hdrOk = renderer.capabilities.isWebGL2 && (renderer.extensions.has('EXT_color_buffer_half_float') || renderer.extensions.has('EXT_color_buffer_float'));
 
@@ -204,7 +206,14 @@ export function initPost({ renderer, scene, camera, isTouch }) {
     render, setEnv,
     get quality() { return quality; },
     get hdr() { return hdrOk; }, info,
-    setQuality(q) { if (!QUALITY.includes(q) || q === quality) return; quality = q; try { localStorage.setItem(KEY, q); } catch (e) {} applyQuality(); },
+    // remember = false — «авто»: выбор не запоминается, при следующем запуске уровень снова по устройству
+    setQuality(q, remember = true) {
+      if (!QUALITY.includes(q)) return; auto = !remember;
+      try { if (remember) localStorage.setItem(KEY, q); else localStorage.removeItem(KEY); } catch (e) {}
+      if (q === quality) { listeners.forEach(f => f(quality)); return; }
+      quality = q; applyQuality();
+    },
+    get auto() { return auto; },
     onQuality(fn) { listeners.push(fn); fn(quality); },
     tune: { G, FU, pre, up, setSamples(n) { cfg = { ...cfg, samples: n }; }, setBloom(n) { cfg = { ...cfg, bloom: n }; } },   // для отладки
   };
