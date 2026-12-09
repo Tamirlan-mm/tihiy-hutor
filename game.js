@@ -17,6 +17,7 @@ import { initShadowProxies } from './shadows.js';
 import { initShadowCache } from './shadowcache.js';
 import { initDetailLod, initTreeLod } from './lod.js';
 import { initQuality, qualityFrame, getQuality, setQuality as setPerfQuality } from './quality.js';
+import * as CR from './crafts.js';   // ремёсла, украшения двора, красивые мелочи, фото-режим
 
 /* =================================================================
    Тихий хутор — спокойная 3D-игра про домик и огород.
@@ -1086,6 +1087,7 @@ const TASKS = {
 };
 function newTasks() {
   const pool = ['water', 'plant', 'harvest', 'wood', 'sell', 'pet', ...X.taskPool()];
+  pool.push(...CR.taskPool());   // ремёсла (crafts.js)
   if (S.animals.some(a => ANIMALS[a.k].product)) pool.push('feed', 'collect');
   if (S.day >= 2) pool.push('cook');
   const pick = new Set(['water']);
@@ -1158,7 +1160,7 @@ function sleep() {
     for (const b of S.bed) { if (b.c && b.w && b.st < 3) { b.st++; b.w = X.stageUp(b); b.t = 0; } else b.w = false; }
     for (const a of S.animals) { a.fed = false; a.ready = 0; a.petted = false; a.milks = 0; }
     S.rain = Math.random() < 0.28 ? rand(90, 200) : 0;
-    const note = (X.newDay() || '') + noteIn;
+    const note = (X.newDay() || '') + (CR.newDay() || '') + noteIn;   // CR — ремёсла (crafts.js)
     newTasks(); renderTasks(); for (let i = 0; i < MAX_BEDS; i++) refreshBed(i);
     const w = IN.inside ? IN.wakeSpot() : null;   // в доме просыпаемся у кровати
     const lying = CH.playerMode() === 'lie';      // легли в кровать — утром встаём с неё
@@ -1203,6 +1205,7 @@ function renderShop() {
     for (const k in ANIMALS) { const d = ANIMALS[k], have = S.animals.filter(a => a.k === k).length; if (have >= 3) continue; rows.push(row(d.name, d.product ? `даёт: ${PRODUCTS[d.product].name.toLowerCase()} · есть ${have}` : `просто радует · есть ${have}`, `${d.price}`, S.coins < d.price || S.animals.length >= 8, reg(() => { S.coins -= d.price; const rec = { k, fed: false, ready: 0, petted: false }; S.animals.push(rec); spawnAnimal(rec, S.animals.length - 1); sfx('coins', 0.5); toast(`${d.name} уже в загоне`); }))); }
   }
   X.shopRows(shopTab, rows, row, reg);
+  CR.shopRows(shopTab, rows, row, reg);   // вкладка «Двор» (crafts.js → yard.js)
   body.innerHTML = rows.map(r => r.html).join('');
   body.querySelectorAll('[data-fn]').forEach(b => b.onclick = () => { shopFns[b.dataset.fn](); updateBar(); updateHud(); renderShop(); save(); });
 }
@@ -1219,6 +1222,7 @@ function updateBar() {
   h += `<div class="chip static">Дрова <small>${S.prod.wood || 0}</small></div>`;
   if (S.feed) h += `<div class="chip static">Сено <small>${S.feed}</small></div>`;
   h += X.barChips();
+  h += CR.barChips();   // мелочи и украшения (crafts.js)
   const goods = Object.values(S.crops).reduce((a, b) => a + b, 0) + Object.keys(S.prod).reduce((a, k) => a + (k !== 'wood' && PRODUCTS[k] ? S.prod[k] || 0 : 0), 0);
   if (goods) h += `<div class="chip static">В корзине <small>${goods}</small></div>`;
   h += IN.barChips();
@@ -1312,6 +1316,7 @@ function setFirstPerson(on) {
   if (firstPerson) fpPitch = -0.15;
 }
 function updateCamera(dt, pp) {
+  if (CR.camera(dt)) return;   // фото-режим: своя свободная камера (crafts.js → photo.js)
   if (milkGame && milkGame.view) {   // дойка: взгляд из-за плеча прямо на вымя и свои руки
     const v = milkGame.view, k = 1 - Math.exp(-dt * 6);
     if (!milkGame.camIn) { milkGame.camIn = true; camPos.copy(camera.position); camLook.copy(v.look); }
@@ -1398,6 +1403,7 @@ function frameInner() {
   }
   if (S.rain > 0) S.rain -= gdt;
   updatePlayer(dt); updateAnimals(dt, gdt); X.update(dt, gdt);
+  CR.update(dt, gdt);   // ремёсла, двор, фото (crafts.js)
   currentTarget = findTarget(); updatePrompt();
   // камера
   const pp = P.g.position;
@@ -1578,6 +1584,8 @@ const HELP_HTML = `<p>Подходи к вещам и жми <b>E</b>, проб�
   <p><b>Сад.</b> Саженцы яблони и апельсина продаются в лавке. Сад — за поленницей. Посади и поливай: за пару дней вырастет дерево, потом оно даёт плоды. Полил — созреют быстрее.</p>
   <p><b>Дары леса.</b> Каждое утро у опушки вырастают грибы, ягоды и цветы. После дождя грибов больше.</p>
   <p><b>Улучшения.</b> В лавке можно удобрить грядки, провести капельный полив, поставить парники, дождеватель, кормушку и купить удочку получше.</p>
+  <p><b>Мастерская</b> (между домом и костром). Сыроварня: 2 молока — в сырницу, закрути пресс, головка зреет на полке до утра. Коптильня: 2 рыбы попроще и полено — к утру копчёная рыба. Верстак: поделки из шишек, камешков и перьев. Варенье варится дома в печи (в том же окне, что и блюда) — банки встают на полку у окна. Сыр, варенье и копчёная рыба в лавке дороже сырья.</p>
+  <p><b>Красивые мелочи и двор.</b> Каждое утро у опушки поблёскивают шишки, гладкие камешки и перья. В лавке на вкладке «Двор» — горшки с цветами, клумба, скворечник, лавочка, фонарик, пугало, гирлянда: купи и поставь сам (колесо мыши или R — повернуть, клик — поставить; на телефоне — коснись земли и «Поставить»). Не ставится на тропинки, грядки и вплотную к постройкам. Переставить или убрать — там же. <b>Фото-режим</b> — кнопка с фотоаппаратом или P: свободная камера, время для кадра, «Снимок» сохраняет картинку.</p>
   <p><b>Сохранение.</b> Игра сохраняется сама каждые несколько секунд и когда ложишься спать. Сохранить вручную и выйти в меню — через Esc или кнопку меню.</p>`;
 const CREDITS_HTML = `<p>Игра сделана для отдыха. Все готовые ресурсы — под лицензией CC0 (общественное достояние).</p>
   <p><b>3D-модели:</b> Quaternius — паки Crops (с апельсином и ягодным кустом), Medieval Village, Survival, Stylized Nature MegaKit, Farm Animals, Ultimate Animated Characters, Ultimate House Interior, Fantasy Props MegaKit, Ultimate Food Pack. Пруд, мостки, рыбы, удочка, парники и дождеватель собраны в коде игры.</p>
@@ -1592,6 +1600,7 @@ if (isTouch) $('keys').textContent = 'Слева — джойстик, спра�
 
 function applyState(d) {
   S = IN.normalize(d); X.migrate(S); IN.leaveInstant();
+  CR.migrate(S);   // S.craft (crafts.js)
   for (const an of animals) scene.remove(an.a.g);
   animals.length = 0;
   for (let i = inter.length - 1; i >= 0; i--) if (inter[i].animal) inter.splice(i, 1);
@@ -1602,6 +1611,7 @@ function applyState(d) {
   makePlayer(); sitting = false; busy = 0; busyFn = null;
   camPos.set(P.g.position.x + Math.sin(camYaw) * 10, 7, P.g.position.z + Math.cos(camYaw) * 10); camLook.copy(P.g.position);
   X.applyState();
+  CR.applyState();   // ремёсла и двор (crafts.js)
   lastPrompt = ''; updateBar(); renderTasks(); updateHud(); IN.refresh();
 }
 async function startGame(n, d, isNew) {
@@ -1647,6 +1657,12 @@ X.init({
   get S() { return S; }, get P() { return P; }, get mode() { return mode; }, get dayF() { return dayF; }, get busy() { return busy; },
   get camYaw() { return camYaw; }, set camYaw(v) { camYaw = v; },
 });
+// ремёсла, украшения двора, красивые мелочи, фото-режим (crafts.js)
+CR.init({
+  THREE, scene, camera, renderer, post, inter, colliders, segs, avoid, inAvoid, groundY, make, pathStrip, windU, CROPS, PRODUCTS, ANIMALS, TASKS,
+  bedPos, MAX_BEDS, isTouch, keys, input, shadowCache, actAnim, sitAt, sfx, hasSfx: n => !!SND[n], toast, popAt, progress, done, updateBar, updateHud, info, save, plural, coinsW,
+  get S() { return S; }, get P() { return P; }, get mode() { return mode; }, get dayF() { return dayF; }, get busy() { return busy; }, get IN() { return IN; },
+});
 
 /* ---------------- дом изнутри (interior.js) ---------------- */
 const IN = initInterior({
@@ -1676,7 +1692,7 @@ async function boot() {
   ];
   await Promise.all(jobs); loaded = TOTAL - 1; tick(); bmark('assets');
   borrowWalk('cow', 'sheep', 'WalkSlow'); borrowWalk('cow', 'pig', 'WalkSlow');
-  let t0 = performance.now(); buildWorld(); bmark('buildWorld', t0); t0 = performance.now(); annotateInter(); X.build(); bmark('contentBuild', t0);
+  let t0 = performance.now(); buildWorld(); bmark('buildWorld', t0); t0 = performance.now(); annotateInter(); X.build(); CR.build(); bmark('contentBuild', t0);   // CR — мастерская, мелочи, двор (crafts.js)
   // единый стиль, тёплые окна, живой воздух (style.js, ambient.js)
   scene.traverse(o => { const c = o.children && o.children[0], k = c && { House_1: 1, Mill: 0.6, Stable: 0.55 }[c.name]; if (o.isGroup && k) lightWindows(o, k); });
   stylize(scene);
