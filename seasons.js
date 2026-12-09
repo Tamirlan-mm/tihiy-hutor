@@ -4,6 +4,7 @@ import { GROUND_FOG } from './style.js';
 import { getCtx, playBuffer, setLoop } from './audio.js';
 import { PLOTS } from './orchard.js';
 import { POND, pondR } from './pond.js';
+import { eyePosition } from './character.js';
 
 /* =================================================================
    Времена года и погода.
@@ -352,6 +353,7 @@ export function build() {
   root = new THREE.Group(); root.name = 'seasons'; scene.add(root);
   bolt = buildBolt(); root.add(bolt);
   ice = buildIce(); scene.add(ice);
+  breath.m = buildBreath(); root.add(breath.m);
   rainbow.m = buildRainbow(); root.add(rainbow.m);
   G.post.onQuality(q => buildParticles(q));
   built = true;
@@ -412,7 +414,7 @@ function buildParticles(q) {
   quality = q;
   for (const k in fx) if (fx[k]) { root.remove(fx[k].m); fx[k].m.geometry.dispose(); fx[k].m.material.dispose(); fx[k] = null; }
   const C = COUNTS[q] || COUNTS.medium, k = G.isTouch ? 0.7 : 1;
-  fx.snow = fallPoints('snow', Math.round(C.snow * k), [36, 16, 36], { speed: 1.05, sway: 0.35, size: 0.075, wind: [0.35, 0.12] });
+  fx.snow = fallPoints('snow', Math.round(C.snow * k), [36, 16, 36], { speed: 1.05, sway: 0.35, size: 0.09, wind: [0.35, 0.12] });
   fx.petal = fallPoints('petal', Math.round(C.petal * k), [30, 8, 30], { speed: 0.32, sway: 0.65, size: 0.075, wind: [0.28, 0.1], cols: ['#ffd1dc', '#ffffff', '#ffc0d0', '#fff0f4', '#f7a8c0'] });
   fx.leaf = fallPoints('leaf', Math.round(C.leaf * k), [32, 10, 32], { speed: 0.55, sway: 0.9, size: 0.13, wind: [0.4, 0.15], cols: ['#e0a128', '#d0701f', '#b8401a', '#e8c040', '#a8501c', '#c98a2a'] });
   fx.bfly = buildButterflies(Math.round(C.bfly * k));
@@ -451,6 +453,47 @@ function buildButterflies(n) {
     im.instanceMatrix.needsUpdate = true;
   }
   return { m: im, update };
+}
+
+/* ---------- пар изо рта на морозе: маленькое облачко раз в пару секунд ---------- */
+const breath = { m: null, N: 24, age: null, vel: null, t: 1, head: 0, eye: new THREE.Vector3() };
+function buildBreath() {
+  const n = breath.N, g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3)); g.setAttribute('alpha', new THREE.BufferAttribute(new Float32Array(n), 1));
+  breath.age = new Float32Array(n).fill(9); breath.vel = new Float32Array(n * 3);
+  const m = new THREE.Points(g, new THREE.ShaderMaterial({
+    uniforms: { uScale: PU.uScale, uCol: { value: new THREE.Color(1, 1, 1) } }, transparent: true, depthWrite: false,
+    vertexShader: 'uniform float uScale; attribute float alpha; varying float vA; void main(){ vec4 mv = modelViewMatrix * vec4( position, 1. ); vA = alpha; gl_PointSize = clamp( ( .1 + ( 1. - alpha ) * .22 ) * uScale / max( -mv.z, .2 ), 1., 90. ); gl_Position = projectionMatrix * mv; }',
+    fragmentShader: 'uniform vec3 uCol; varying float vA; void main(){ float r = length( gl_PointCoord - .5 ); float a = 1. - smoothstep( .05, .5, r ); gl_FragColor = vec4( uCol, a * a * vA * .32 ); }',
+  }));
+  m.frustumCulled = false; m.renderOrder = 6; m.visible = false;
+  return m;
+}
+function updateBreath(dt, on, light) {
+  const b = breath, m = b.m; if (!m) return;
+  const pos = m.geometry.attributes.position.array, al = m.geometry.attributes.alpha.array;
+  b.t -= dt;
+  if (on && b.t <= 0 && G.P) {
+    b.t = rand(2.4, 3.6);
+    const e = eyePosition(b.eye), yaw = G.P.g.rotation.y, fx = Math.sin(yaw), fz = Math.cos(yaw);
+    if (G.camera.position.distanceTo(e) < 0.8) return;   // от первого лица облачко было бы прямо в камере
+    for (let k = 0; k < 6; k++) {
+      const i = b.head; b.head = (b.head + 1) % b.N;
+      pos[i * 3] = e.x + fx * 0.06; pos[i * 3 + 1] = e.y - 0.13; pos[i * 3 + 2] = e.z + fz * 0.06;
+      b.vel[i * 3] = fx * rand(0.35, 0.6) + rand(-0.05, 0.05); b.vel[i * 3 + 1] = rand(0.02, 0.12); b.vel[i * 3 + 2] = fz * rand(0.35, 0.6) + rand(-0.05, 0.05);
+      b.age[i] = -k * 0.05;
+    }
+  }
+  let live = 0;
+  for (let i = 0; i < b.N; i++) {
+    const a = b.age[i] += dt; if (a > 1.3) { al[i] = 0; continue; }
+    if (a < 0) { al[i] = 0; live++; continue; }
+    const d = Math.exp(-dt * 2.2); b.vel[i * 3] *= d; b.vel[i * 3 + 1] = b.vel[i * 3 + 1] * d + dt * 0.05; b.vel[i * 3 + 2] *= d;
+    pos[i * 3] += b.vel[i * 3] * dt; pos[i * 3 + 1] += b.vel[i * 3 + 1] * dt; pos[i * 3 + 2] += b.vel[i * 3 + 2] * dt;
+    al[i] = Math.min(1, a / 0.12) * (1 - a / 1.3); live++;
+  }
+  m.visible = live > 0;
+  if (m.visible) { m.geometry.attributes.position.needsUpdate = m.geometry.attributes.alpha.needsUpdate = true; m.material.uniforms.uCol.value.copy(light); }
 }
 
 /* ---------- забереги: лёд кольцом у берегов пруда, середина открыта ---------- */
@@ -540,7 +583,7 @@ function strike(near) {
 }
 function synthThunder(near) {
   const ac = getCtx(); if (!ac) return null;
-  const sr = 22050, dur = near ? 6.5 : 5.2, n = Math.floor(sr * dur), STEP = 64;
+  const sr = 16000, dur = near ? 6.5 : 5.2, n = Math.floor(sr * dur), STEP = 64;   // гром низкий — 16 кГц хватает
   const buf = ac.createBuffer(1, n, sr), d = buf.getChannelData(0);
   const bumps = near ? [{ t: 0, a: 1, at: 0.004, dc: 0.4 }] : [];
   const k = near ? 7 : 5;
@@ -564,9 +607,17 @@ function synthThunder(near) {
   for (let i = 0; i < n; i++) d[i] *= g * (i > n - fade ? (n - i) / fade : 1);
   return buf;
 }
+// раскаты готовим заранее, в простое, пока гроза только надвигается (синтез одного ~10–20 мс)
+let warming = false;
+function warmThunder() {
+  if (warming || (thunder.near.length >= 3 && thunder.far.length >= 3) || !getCtx()) return;
+  warming = true;
+  const idle = window.requestIdleCallback || (f => setTimeout(f, 120));
+  idle(() => { warming = false; const near = thunder.near.length <= thunder.far.length; const b = synthThunder(near); if (b) (near ? thunder.near : thunder.far).push(b); }, { timeout: 2000 });
+}
 function thunderAt(x, z, near, delay) {
   const list = near ? thunder.near : thunder.far;
-  let buf = list.length >= 3 ? list[Math.random() * list.length | 0] : null;
+  let buf = list.length ? list[Math.random() * list.length | 0] : null;
   if (!buf) { buf = synthThunder(near); if (!buf) return; list.push(buf); }
   playBuffer(buf, near ? 0.95 : 0.6, { x, y: 40, z, ref: 400, bus: 'amb', delay, rate: rand(0.85, 1.08) });
 }
@@ -683,9 +734,10 @@ export function frame(dt, env, menu) {
   const focus = G.camera.position, lightK = day;   // коробка частиц — вокруг камеры
   tmp.copy(C.nightLight).lerp(tmp2.setRGB(1, 1, 1), lightK);
   const snowOp = Math.max(W.snow, 0) * (menu ? 0.6 : 1);
-  setFx(fx.snow, snowOp * 0.85, focus, tmp);
+  setFx(fx.snow, snowOp, focus, tmp);
   setFx(fx.petal, P.lBloom * dry * (1 - W.storm) * 0.9 * (s === 0 ? 1 : 0), focus, tmp);
   setFx(fx.leaf, s === 2 ? sm(0.3, 1.5, t) * (0.65 + 0.35 * dry) : 0, focus, tmp);
+  updateBreath(dt, play && (s === 3 || P.snow > 0.1), tmp);   // мороз: видно дыхание
   if (fx.bfly) fx.bfly.update(dt, (s === 1 ? 1 : s === 0 ? sm(1.5, 3, t) * 0.8 : 0) * dry * sm(0.6, 0.95, day) * (1 - (env.golden || 0) * 0.6) * (1 - oc));
   // ветер в снегопад и грозу
   const wantWind = play && (W.snow > 0.3 || W.storm > 0.5);
@@ -693,6 +745,7 @@ export function frame(dt, env, menu) {
   if (!play) { rainbow.m.visible = false; return; }
 
   /* гроза: молнии и раскаты */
+  if (S.wx.k === 'storm' && S.wx.st < 2 && S.min > S.wx.at - 120) warmThunder();
   if (W.storm > 0.25) {
     if (S.rain > 0) { strikeT -= dt; if (strikeT <= 0) { strikeT = rand(6, 15); strike(Math.random() < 0.4); } }
     else { rumbleT -= dt; if (rumbleT <= 0) { rumbleT = rand(9, 17); pulses.push({ t: 0, a: 0.22 }); const a = Math.random() * 6.28; thunderAt(focus.x + Math.cos(a) * 600, focus.z + Math.sin(a) * 600, false, rand(2, 4.5)); } }
