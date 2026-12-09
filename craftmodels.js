@@ -181,10 +181,12 @@ export function cheesePress() {
   const wheels = keep(g, 'wheels');
   for (const x of [-0.22, 0.2]) {
     const wg = new THREE.Group(); wg.position.set(x, 0.26, 0.02); wheels.add(wg);
-    const raw = part(wg, new THREE.CylinderGeometry(0.13, 0.13, 0.1, 14), C('#efe9da'), 0, 0.05, 0);
-    part(raw, new THREE.TorusGeometry(0.1, 0.012, 3, 10), C('#c9b89a'), 0, 0.051, 0, Math.PI / 2, 0, 0);   // узелок тряпицы
-    const ripe = part(wg, new THREE.CylinderGeometry(0.13, 0.13, 0.1, 14), C('#efc14e'), 0, 0.05, 0);
-    part(ripe, new THREE.CylinderGeometry(0.131, 0.131, 0.02, 14), C('#d99a2a'), 0, 0.04, 0);
+    const raw = new THREE.Group(), ripe = new THREE.Group(); wg.add(raw, ripe);
+    part(raw, new THREE.CylinderGeometry(0.13, 0.13, 0.1, 14), C('#efe9da'), 0, 0.05, 0);
+    part(raw, new THREE.TorusGeometry(0.1, 0.012, 3, 10), C('#c9b89a'), 0, 0.101, 0, Math.PI / 2, 0, 0);   // узелок тряпицы
+    part(ripe, new THREE.CylinderGeometry(0.13, 0.13, 0.1, 14), C('#efc14e'), 0, 0.05, 0);
+    part(ripe, new THREE.CylinderGeometry(0.131, 0.131, 0.02, 14), C('#d99a2a'), 0, 0.09, 0);
+    bake(raw); bake(ripe);
     raw.name = 'raw'; ripe.name = 'ripe'; wg.visible = false;
   }
   // бидон у ножки стола и мисочка под носиком
@@ -195,6 +197,7 @@ export function cheesePress() {
   const bowl = new THREE.Group(); bowl.position.set(PX + 0.15, 0, 0.47); g.add(bowl);
   part(bowl, lathe([[0, 0], [0.07, 0], [0.11, 0.05], [0.115, 0.07], [0.1, 0.07], [0.06, 0.02], [0, 0.02]], 12), C(P.woodL, { side: true }), 0, 0, 0);
   const whey = keep(bowl, 'whey'); part(whey, new THREE.CircleGeometry(0.095, 12), C('#f1ebc4', { smooth: true }), 0, 0.03, 0, -Math.PI / 2, 0, 0).castShadow = false; whey.visible = false;
+  bake(screw);   // винт с гнётом и воротком — одним мешем (вороток остаётся группой для точек хвата)
   g.userData = { curd, screw, handle, wheels: wheels.children, whey, moldTop: new THREE.Vector3(PX, 0.87, 0), spout: new THREE.Vector3(PX + 0.15, 0.74, 0.33), bowl: new THREE.Vector3(PX + 0.15, 0.04, 0.47), curdBase: 0.755, screwUp: 1.04, screwDown: 0.8, can: new THREE.Vector3(-0.68, 0, 0.12) };
   bake(g);
   return g;
@@ -268,6 +271,7 @@ export function smokehouse() {
   cyl(door, 0.015, 0.015, 0.08, 6, C(P.iron), 0.52, 0.8, 0.035, Math.PI / 2, 0, 0);
   // щепа для дыма у стенки
   for (let i = 0; i < 4; i++) box(g, 0.2, 0.06, 0.07, C(i % 2 ? '#c99a62' : '#b07f4a'), 0.5, 0.03 + (i > 1 ? 0.06 : 0), -0.1 + (i % 2) * 0.09, 0, 0.3 + i * 0.4, 0);
+  bake(door);
   g.userData = { door, fish: fish.children, glow: glowM, pipe: new THREE.Vector3(0.16, 1.78, -0.14), mouth: new THREE.Vector3(0, 0.14, 0.34), handle: new THREE.Vector3(0.52, 0.8, 0.035) };
   bake(g);
   return g;
@@ -277,9 +281,10 @@ const FISH_RAW = new THREE.Color('#b9c4cc'), FISH_SMOKED = new THREE.Color('#b87
 export function fishModel(i = 0) {
   const g = new THREE.Group();
   const mat = new THREE.MeshStandardMaterial({ color: FISH_RAW.clone(), roughness: 0.5, flatShading: true });
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.05, 7, 5), mat); body.scale.set(0.45, 1.7, 0.95); body.position.y = -0.1; g.add(body);
-  const tail = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.06, 4), mat); tail.position.y = -0.005; tail.rotation.z = Math.PI; tail.scale.set(0.3, 1, 1); g.add(tail);
-  const eye = new THREE.Mesh(new THREE.SphereGeometry(0.006, 4, 3), C('#151515')); eye.position.set(0.021, -0.165, 0.025); g.add(eye);
+  const bg = new THREE.SphereGeometry(0.05, 7, 5).toNonIndexed(); bg.scale(0.45, 1.7, 0.95); bg.translate(0, -0.1, 0);
+  const tg = new THREE.ConeGeometry(0.035, 0.06, 4).toNonIndexed(); tg.scale(0.3, 1, 1); tg.rotateZ(Math.PI); tg.translate(0, -0.005, 0);
+  for (const q of [bg, tg]) for (const k of Object.keys(q.attributes)) if (k !== 'position' && k !== 'normal') q.deleteAttribute(k);
+  g.add(new THREE.Mesh(mergeGeometries([bg, tg]), mat));
   g.rotation.y = (i % 2 ? 0.3 : -0.2);
   g.userData.mat = mat;
   g.userData.smoke = k => mat.color.copy(FISH_RAW).lerp(FISH_SMOKED, k);
@@ -412,7 +417,7 @@ export function birdhouse(seed = 1) {
   part(inner, new THREE.ConeGeometry(0.008, 0.025, 4), C('#e0b03a'), 0, 0.078, 0.058, Math.PI / 2, 0, 0);
   box(inner, 0.04, 0.008, 0.06, body, 0, 0.04, -0.07, 0.4, 0, 0);
   for (const s of [-1, 1]) sph(inner, 0.005, C('#151515'), s * 0.017, 0.088, 0.04, 1, 1, 1, 4, 3);
-  inner.traverse(o => { if (o.isMesh) o.castShadow = false; });
+  bake(inner); inner.traverse(o => { if (o.isMesh) o.castShadow = false; });
   g.userData = { bird, inner };
   return bake(g);
 }

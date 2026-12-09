@@ -139,13 +139,13 @@ export function build() {
   };
   add('press', CM.cheesePress); add('bench', CM.workbench); add('smoke', CM.smokehouse);
   // фонарик и пара мелочей у мастерской
-  const lamp = CM.lantern(); lamp.position.set(-8.45, 0, 3.95); lamp.rotation.y = Math.PI; G.scene.add(lamp); lampHalo = lamp.userData.halo; G.colliders.push({ x: -8.45, z: 3.95, r: 0.12 });
+  const lamp = CM.lantern(); lamp.name = 'cr_lamp'; lamp.position.set(-8.45, 0, 3.95); lamp.rotation.y = Math.PI; G.scene.add(lamp); lampHalo = lamp.userData.halo; G.colliders.push({ x: -8.45, z: 3.95, r: 0.12 });
   // красивые мелочи у опушки: по одному инстанс-мешу на вид и деталь
   bitsMesh = {};
   for (const k in BITS) {
     const proto = CM.bake(CM.BIT[k](3)), parts = [];
     proto.updateMatrixWorld(true);
-    proto.traverse(o => { if (o.isMesh) { const im = new THREE.InstancedMesh(o.geometry, o.material, 40); im.count = 0; im.castShadow = false; im.receiveShadow = true; im.userData.local = o.matrixWorld.clone(); im.frustumCulled = false; G.scene.add(im); parts.push(im); } });
+    proto.traverse(o => { if (o.isMesh) { const im = new THREE.InstancedMesh(o.geometry, o.material, 40); im.count = 0; im.name = 'cr_bits_' + k; im.castShadow = false; im.receiveShadow = true; im.userData.local = o.matrixWorld.clone(); im.frustumCulled = false; G.scene.add(im); parts.push(im); } });
     bitsMesh[k] = parts;
   }
   const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
@@ -153,9 +153,9 @@ export function build() {
   x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
   const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(30 * 3), 3)); gg.setDrawRange(0, 0);
   glints = new THREE.Points(gg, new THREE.PointsMaterial({ map: new THREE.CanvasTexture(c), size: 0.7, transparent: true, opacity: 0.7, depthWrite: false, blending: THREE.AdditiveBlending }));
-  glints.frustumCulled = false; G.scene.add(glints);
+  glints.frustumCulled = false; glints.name = 'cr_glints'; G.scene.add(glints);
   // полка для банок в доме (западная стена, у окна)
-  shelf = new THREE.Group(); shelf.position.set(ROOM.x - 3.88, 1.35, ROOM.z + 2.62); shelf.visible = false; G.scene.add(shelf);
+  shelf = new THREE.Group(); shelf.name = 'cr_shelfroot'; shelf.position.set(ROOM.x - 3.88, 1.35, ROOM.z + 2.62); shelf.visible = false; G.scene.add(shelf);
   Y.build();
 }
 let lampHalo = null;
@@ -341,8 +341,10 @@ function refreshShelf(force) {
   for (let i = 0; i < n; i++) { const j = CM.jar(CM.JAM_COL[list[i]], CM.JAM_CAP[list[i]]); j.position.copy(shelfSlots[i]); j.rotation.y = i * 1.7; j.scale.setScalar(1.15); all.add(j); }
   CM.bake(all); shelf.add(all);
 }
-function updateShelf() {
+let shelfT = 0;
+function updateShelf(dt) {
   const IN = G.IN; const vis = !!(IN && IN.inside && IN.ready);
+  if (vis && (shelfT -= dt) < 0) { shelfT = 0.5; refreshShelf(); }   // продали варенье в лавке — банок на полке меньше
   // западная стена срезана (камера за ней) — полку тоже прячем
   shelf.visible = vis && G.camera.position.x - ROOM.x > -4.05;
 }
@@ -416,7 +418,7 @@ let hintT = 0;
 export function update(dt, gdt) {
   void gdt;
   patchStove();
-  updateSmoke(dt); updateShelf();
+  updateSmoke(dt); updateShelf(dt);
   // мелочи поблёскивают
   if (glints) { const t = G.windU.value; glints.material.opacity = 0.4 + Math.sin(t * 2.6 + 1) * 0.25; glints.material.size = 0.6 + Math.sin(t * 3.7) * 0.12; }
   const night = 1 - G.dayF; if (lampHalo) for (const h of lampHalo) { h.material.opacity = night * 0.6; h.visible = night > 0.04; }
@@ -491,7 +493,7 @@ function injectUI() {
 .cr-pb{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}
 .cr-pb .btn{padding:8px 13px}
 .cr-sl{display:flex;align-items:center;gap:10px;margin:2px 0 6px}
-.cr-sl span{width:96px;font-weight:700;color:var(--dim);font-size:13px}
+.cr-sl span{flex:none;min-width:96px;font-weight:700;color:var(--dim);font-size:13px}
 .cr-sl input{flex:1;accent-color:var(--leaf);height:24px}
 .cr-sl b{min-width:54px;font-size:13px;text-align:right;white-space:nowrap}
 .cr-x{border:0;background:rgba(44,58,38,.08);border-radius:8px;width:28px;height:24px;font:inherit;font-weight:800;cursor:pointer;color:var(--ink)}
@@ -504,7 +506,7 @@ function injectUI() {
 @keyframes crflash{0%{opacity:.85}100%{opacity:0}}
 #crJoy{position:fixed;width:120px;height:120px;border-radius:50%;background:rgba(255,255,255,.18);border:2px solid rgba(255,255,255,.4);display:none;pointer-events:none;z-index:4}
 #crJoy b{position:absolute;left:35px;top:35px;width:50px;height:50px;border-radius:50%;background:rgba(255,255,255,.75)}
-@media (max-width:600px){.cr-sl span{width:78px}.cr-pb .btn{padding:8px 10px}}
+@media (max-width:600px){.cr-sl span{min-width:0;font-size:12.5px}.cr-sl b{min-width:44px}.cr-pb .btn{padding:8px 10px}}
 `;
   document.head.appendChild(st);
 }

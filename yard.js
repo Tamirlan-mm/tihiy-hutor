@@ -159,7 +159,7 @@ function confirm() {
   g.scale.set(1, 0.05, 1); pop();
   G.fx && G.fx.dust(new THREE.Vector3(rec.x, 0.05, rec.z), 5, '#cbb894', 0.18);
   G.sfx('wood_drop', 0.45); G.toast(`${YARD[rec.id].name}: ${p.moving ? 'переставлено' : 'стоит во дворе'}`);
-  if (!p.moving) G.progress('decor');
+  if (!p.moving) G.progress('cr_decor');
   G.updateBar(); G.save();
 }
 export function cancel(silent) {
