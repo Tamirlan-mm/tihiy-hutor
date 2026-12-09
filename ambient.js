@@ -317,16 +317,16 @@ export function initAmbient(ctx) {
     if (inside) return;
     const focus = env.focus || camera.position, wind = 0.35 + Math.sin(U.uTime.value * 0.11) * 0.2;
     // пылинки: тёплые днём, золотые на закате; в дождь нет
-    const dustOp = day * dry * (0.55 + (env.golden || 0) * 0.9 + (1 - smooth(7, 10, h)) * 0.4);
+    const dustOp = day * dry * (0.55 + (env.golden || 0) * 0.9 + (1 - smooth(7, 10, h)) * 0.4) * (env.dustK ?? 1);   // dustK, bugK, leafK — сезон и погода (seasons.js)
     B.dust.m.visible = dustOp > 0.01;
     if (B.dust.m.visible) { B.dust.u.uOp.value = dustOp; B.dust.u.uCam.value.copy(camera.position); B.dust.u.uSun.value.copy(env.sunDir || WHITE); B.dust.u.uCol.value.copy(env.sun).lerp(WHITE, 0.35); }
     // светлячки
-    const fliesOp = smooth(0.35, 0.85, env.night || 0) * dry;
+    const fliesOp = smooth(0.35, 0.85, env.night || 0) * dry * (env.bugK ?? 1);
     B.flies.m.visible = fliesOp > 0.01; B.flies.u.uOp.value = fliesOp;
     // листья: у ближних к игроку деревьев (пересчёт раз в 2 с)
     nearT -= dt;
     if (nearT < 0) { nearT = 2; near = trees.filter(t => Math.hypot(t.x - focus.x, t.z - focus.z) < 22); }
-    B.leaves.update(dt, wind, dry * (0.4 + day * 0.6));
+    B.leaves.update(dt, wind, dry * (0.4 + day * 0.6) * (env.leafK ?? 1));
     // дым из трубы: всегда лёгкий, гуще утром и вечером и когда топится камин или печь
     if (B.chimney) {
       const lit = env.hearth ? 1 : 0;
@@ -346,7 +346,7 @@ export function initAmbient(ctx) {
     tmpD.copy(env.sun).lerp(WHITE, 0.15);
     B.rays.update(dt, env.sunDir || WHITE, raysOp, tmpD, focus);
     // бабочки
-    B.bflies.update(dt, smooth(0.6, 0.95, day) * dry * (1 - (env.golden || 0) * 0.6));
+    B.bflies.update(dt, smooth(0.6, 0.95, day) * dry * (1 - (env.golden || 0) * 0.6) * (env.bugK ?? 1));
   }
   return {
     root,
