@@ -288,7 +288,7 @@ export function fishModel(i = 0) {
   g.rotation.y = (i % 2 ? 0.3 : -0.2);
   g.userData.mat = mat;
   g.userData.smoke = k => mat.color.copy(FISH_RAW).lerp(FISH_SMOKED, k);
-  g.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  g.traverse(o => { if (o.isMesh) o.castShadow = false; });   // видна, только пока дверца открыта
   return g;
 }
 
@@ -604,8 +604,8 @@ export function chime(seed = 1) {
   box(g, 0.03, 0.24, 0.03, wd, 0, 1.6, 0.06, -0.8, 0, 0);
   const sw = new THREE.Group(); sw.userData.keep = true; sw.position.set(0, 1.68, 0.34); g.add(sw);
   const c = chimeCore(seed); c.position.y = -0.2; sw.add(c);
-  c.traverse(o => { if (o.isMesh) o.castShadow = false; });
   bake(c);   // качающаяся часть — тоже одним мешем, но отдельно
+  c.traverse(o => { if (o.isMesh) o.castShadow = false; });   // качается — в запечённую тень мира не идёт
   g.userData = { sway: sw };
   return bake(g);
 }

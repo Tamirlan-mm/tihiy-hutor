@@ -133,6 +133,7 @@ function makeGhost(id, seed) {
 }
 export function startPlace(id, opt = {}) {
   if (!YARD[id] || !G.P) return;
+  if (G.IN && G.IN.inside) { G.toast('Украшения ставятся во дворе — выйди из дома'); return; }
   cancel(true); endPick(true);
   if (!opt.moving && placedCount() >= MAX_PLACED) { G.toast('Двор уже полон украшений — убери что-нибудь'); return; }
   const seed = opt.moving ? opt.moving.rec.s : 1 + (Math.random() * 9999 | 0);
@@ -178,9 +179,13 @@ function store() {   // убрать переставляемое в запас
 }
 const rotate = s => { if (place) { place.r += s * ROT_STEP; G.sfx('click', 0.15); } };
 
+// выйти из обоих режимов без вопросов (уход в главное меню)
+export function stop() { cancel(true); endPick(true); }
+
 /* ---------------- режим «переставить» ---------------- */
 export function startPick() {
   cancel(true);
+  if (G.IN && G.IN.inside) { G.toast('Переставлять украшения можно во дворе — выйди из дома'); return; }
   if (!objs.length) { G.toast('Во дворе пока нет украшений'); return; }
   pick = { hover: null, ring: new THREE.Mesh(new THREE.RingGeometry(0.5, 0.58, 32), ghostOk) };
   pick.ring.rotation.x = -Math.PI / 2; pick.ring.visible = false; root.add(pick.ring);

@@ -479,6 +479,7 @@ function injectUI() {
     b.onclick = () => { G.sfx('click', 0.3); if (Y.active()) Y.cancel(true); PH.enter(); };
     btns.insertBefore(b, document.getElementById('bHelp'));
   }
+  const pm = document.getElementById('pMenu'); if (pm) pm.addEventListener('click', () => Y.stop(), true);   // в главное меню — без призрака на экране
   const bar = document.getElementById('bar');
   if (bar) bar.addEventListener('click', e => { if (e.target.closest('[data-crinv]')) { G.sfx('click', 0.3); Y.openInventory(); } });
   const st = document.createElement('style'); st.textContent = `
