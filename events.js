@@ -123,7 +123,7 @@ const FAIR = {
 };
 // кто на ярмарке, когда и где
 const CAST = {
-  savva:  { at: H(7), until: H(21.5), spot: [-2.35, 12.9], rot: Math.PI / 2, base: 'idle' },
+  savva:  { at: H(7), until: H(21.5), spot: [-2.35, 12.9], rot: Math.PI / 2, base: 'idle', via: [[0.3, 15.7], [-2.5, 15.7], [-3.0, 14.4], [-2.95, 13.3]] },   // за прилавок — в обход ящиков
   grisha: { at: H(7.3), until: H(21.5), seat: true, base: 'sit_idle' },
   marya:  { at: H(10.5), until: H(19.5), spot: [2.35, 11.4], look: [3.2, 13.2], base: 'dance', dance: true },
   stepan: { at: H(11.2), until: H(20), spot: [3.2, 13.2], look: [2.35, 11.4], base: 'dance', dance: true },
@@ -325,6 +325,11 @@ function fairShow(on) {
   for (const c of f.cols) { const i = G.colliders.indexOf(c); if (on && i < 0) G.colliders.push(c); if (!on && i >= 0) G.colliders.splice(i, 1); }
   if (G.shadowCache) G.shadowCache.invalidate();
 }
+// дело «Заглянуть на ярмарку» (если дня ещё не закрыты все дела — чтобы не было второго бонуса)
+function fairTask() {
+  const p = plan(), T = G.S.tasks;
+  if (p && p.fair && T && T.length && !T.some(t => t.k === 'fair') && !T.every(t => t.c >= t.n)) { T.push({ k: 'fair', n: 1, c: 0, text: 'Заглянуть на ярмарку у лавки' }); G.renderTasks(); }
+}
 // в ярмарочный день в лавке всё дороже на четверть
 let boosted = false;
 function boost(on) {
@@ -361,11 +366,11 @@ let needRestore = true;
 export function applyState() {
   if (!G.S.ev) migrate(G.S);
   syncRecipes(); syncDecor();
-  NPC.removeAll(); clearTalk(); stopMusic(); hint(false); packHide(); P.parcelBusy = false;
+  NPC.removeAll(); clearTalk(); stopMusic(); hint(false); packHide(); P.parcelBusy = false; gen++;
   if (!plan()) planDay();
   const p = plan();
   boost(!!p.fair); fairShow(!!p.fair);
-  if (p.fair && !G.S.tasks.some(t => t.k === 'fair') && G.S.tasks.length && !G.S.tasks.every(t => t.c >= t.n)) G.S.tasks.push({ k: 'fair', n: 1, c: 0, text: 'Заглянуть на ярмарку у лавки' });
+  fairTask();
   if (EV().req) addAskTask();
   propsSync();
   needRestore = true;   // людей расставим в первом кадре (и в меню, на фоне)
@@ -373,7 +378,7 @@ export function applyState() {
 // утро: вызывается из sleep() после newTasks(); возвращает строку для утренней сводки
 export function newDay() {
   const S = G.S, ev = EV(), notes = [];
-  NPC.removeAll(); clearTalk(); stopMusic(); hint(false); packHide(); P.parcelBusy = false;
+  NPC.removeAll(); clearTalk(); stopMusic(); hint(false); packHide(); P.parcelBusy = false; gen++;
   // просьба: отнесли в ящик — утром благодарность; не успели — уже не надо
   if (ev.req) {
     const r = ev.req, p = PEOPLE[r.who];
@@ -389,7 +394,7 @@ export function newDay() {
   }
   const p = planDay();
   if (p.visit && p.visit.gift) notes.push('Говорят, сегодня к тебе собирается гость с подарком.');
-  if (p.fair) { notes.push('Сегодня у лавки <b>ярмарка</b>! Купец с редкими товарами, гармонист, а урожай в лавке дороже на четверть.'); ev.stats.fairs++; S.tasks.push({ k: 'fair', n: 1, c: 0, text: 'Заглянуть на ярмарку у лавки' }); }
+  if (p.fair) { notes.push('Сегодня у лавки <b>ярмарка</b>! Купец с редкими товарами, гармонист, а урожай в лавке дороже на четверть.'); ev.stats.fairs++; fairTask(); }
   else if (isFair(S.day + 1)) notes.push('Завтра у лавки ярмарка — прибереги урожай, продашь дороже.');
   if (p.merchant && Math.random() < 0.6) notes.push('Говорят, по дороге идёт коробейник — может, и к тебе заглянет.');
   // посылка от родни
@@ -400,8 +405,10 @@ export function newDay() {
   return notes.length ? `<p>${notes.join(' ')}</p>` : '';
 }
 // люди — по плану и часам (после загрузки или в первом кадре)
+// поколение людей: всё, что «в пути» из прошлой расстановки (загрузка шаблона ещё шла), при появлении уходит
+let gen = 0;
 function restore() {
-  needRestore = false;
+  needRestore = false; gen++;
   NPC.removeAll(); clearTalk();
   const p = plan(); if (!p) return;
   const m = G.S.min, v = p.visit, mc = p.merchant;
@@ -432,7 +439,7 @@ export function update(dt, gdt) {
   const S = G.S; if (!S || !S.ev || !root) return;
   const play = G.mode === 'play';
   if (needRestore) restore();
-  if (!plan() && play) { planDay(); boost(!!plan().fair); fairShow(!!plan().fair); }   // день сменился мимо сна (страховка)
+  if (!plan() && play) { planDay(); boost(!!plan().fair); fairShow(!!plan().fair); fairTask(); }   // день сменился мимо сна (страховка)
   const p = plan();
   if (play && p) { runTimers(dt); timeline(p, dt); starLogic(p, dt); }
   NPC.update(dt);
@@ -487,8 +494,9 @@ const visitEnd = v => (v.accepted ? H(18) : Math.max(v.at + 330, H(16.5)));
 const actors = {};    // кто сейчас на хуторе: ключ → npc
 async function spawnVisitor(v, already) {
   const def = PEOPLE[v.who]; v.st = 'loading';
+  const my = gen;
   let n; try { n = await NPC.spawn(def, ...(already ? [P.seat.x, P.seat.z] : ROAD[0])); } catch (e) { v.st = 'done'; return; }
-  if (plan() !== G.S.ev.plan || G.S.ev.plan.visit !== v) { NPC.remove(n); return; }
+  if (my !== gen || plan() !== G.S.ev.plan || G.S.ev.plan.visit !== v) { NPC.remove(n); return; }
   actors.visit = n; talkable(n, () => talkVisitor(v));
   if (!v.req && !v.welcome && !v.gift) v.req = makeRequest(v.who);
   if (already) { NPC.placeSitting(n, P.seat); v.st = 'wait'; return; }
@@ -549,8 +557,9 @@ function greetLine(v) {
 /* ---------------- коробейник ---------------- */
 async function spawnMerchant(mc, already) {
   mc.st = 'loading';
+  const my = gen;
   let n; try { n = await NPC.spawn(PEOPLE.yakov, ...(already ? [MERCH.x, MERCH.z] : ROAD[0])); } catch (e) { mc.st = 'done'; return; }
-  if (plan() !== G.S.ev.plan || G.S.ev.plan.merchant !== mc) { NPC.remove(n); return; }
+  if (my !== gen || plan() !== G.S.ev.plan || G.S.ev.plan.merchant !== mc) { NPC.remove(n); return; }
   actors.merchant = n; talkable(n, () => openTrade('merchant'));
   packEnsure(); P.pack.back.visible = true; P.pack.ground.visible = false;
   if (already) { n.g.rotation.y = MERCH.rot; packDown(); mc.st = 'here'; return; }
@@ -601,8 +610,9 @@ function packUp() { if (!P.pack) return; P.pack.back.visible = true; P.pack.grou
 async function spawnCast(k, already) {
   const p = plan(), c = CAST[k]; p.cast[k] = 'loading';
   const f = fairBuild();
+  const my = gen;
   let n; try { n = await NPC.spawn(PEOPLE[k], ...(already ? (c.spot || [f.seat.x, f.seat.z]) : ROAD[0])); } catch (e) { p.cast[k] = 'done'; return; }
-  if (plan() !== p || !p.fair) { NPC.remove(n); return; }
+  if (my !== gen || plan() !== p || !p.fair || actors[k]) { NPC.remove(n); return; }
   actors[k] = n;
   NPC.setBase(n, c.dance ? 'idle' : c.base);
   talkable(n, () => talkCast(k));
@@ -617,7 +627,7 @@ async function spawnCast(k, already) {
     arrived(); return;
   }
   p.cast[k] = 'come';
-  const path = [...ROAD_OUT.slice(1), [1.8, 14.6]];
+  const path = castPath(k).slice(1);
   if (c.seat) NPC.goSit(n, path, f.seat, arrived);
   else NPC.walk(n, [...path, c.spot], { rot: c.rot, then: arrived });
 }
@@ -636,10 +646,12 @@ function castLogic(k, dt, m) {
       p.cast[k] = 'leave'; if (k === 'grisha') { n.hold = null; fair.acc.g.visible = false; }
       NPC.say(n, k === 'grisha' ? 'Всё, братцы, пальцы устали!' : k === 'savva' ? 'Сворачиваю торговлю, до встречи!' : 'Хорошо погуляли!', 3);
       NPC.wave(n, 1.6);
-      later(1.5, () => { if (n.dead) return; retreat(n, [...ROAD_OUT, [1.8, 14.6]], () => { untalk(n); NPC.remove(n); actors[k] = null; p.cast[k] = 'done'; }); });
+      later(1.5, () => { if (n.dead) return; retreat(n, [...castPath(k), c.spot || [n.g.position.x, n.g.position.z]], () => { untalk(n); NPC.remove(n); actors[k] = null; p.cast[k] = 'done'; }); });
     }
   }
 }
+// путь на ярмарку из леса: дорога, вход под аркой, свой обход
+const castPath = k => [...ROAD_OUT, [1.8, 14.6], ...(CAST[k].via || [])];
 function castLine(k) {
   return pick({
     savva: ['Семена редкие, украшения — всё для хутора!', 'Подходи, погляди товар!', 'Ярмарка раз в неделю, не упусти!'],
@@ -1088,8 +1100,10 @@ function hint(on, html) {
 function starLogic(p, dt) {
   const S = G.S, m = S.min, inside = G.IN && G.IN.inside;
   if (!p.star || S.rain > 0 || m < H(21)) return;
-  if (!p.starHint && !inside) { p.starHint = true; if (!starHinted) { starHinted = true; G.toast('Ясная ночь. Говорят, в такие ночи падают звёзды — посмотри на небо'); } }
+  if (!p.starHint && !inside) { p.starHint = true; if (!starHinted) { starHinted = true; G.toast(`Ясная ночь — в такие ночи падают звёзды. Подними взгляд к небу: ${G.isTouch ? 'проведи пальцем вверх' : 'потяни мышью вверх'}`); } }
   if (!p.starAt) p.starAt = m + rand(16, 60);
+  // смотришь на небо — звезда не заставит себя ждать
+  if (camUp() > 0.05 && p.starAt > m + 8) p.starAt = m + rand(3, 8);
   const night = G.ENV ? G.ENV.night || 0 : 1;
   if (m >= p.starAt && p.starN < 3 && !P.star.on && !inside && night > 0.6) {
     p.starN++; p.starAt = m + rand(45, 110);
@@ -1097,11 +1111,13 @@ function starLogic(p, dt) {
     if (!EV().wish && !talking) { hintT = 8; hint(true, `Падающая звезда! ${G.isTouch ? 'Нажми сюда' : '<kbd>E</kbd>'} — загадай желание`); }
   }
 }
+// насколько высоко над горизонтом верх кадра (рад)
+function camUp() { const c = G.camera; return Math.asin(clamp(c.getWorldDirection(_a).y, -1, 1)) + THREE.MathUtils.degToRad(c.fov / 2); }
 function launchStar() {
   const cam = G.camera, f = cam.getWorldDirection(_a).setY(0).normalize(), right = _b.set(-f.z, 0, f.x);
   // в кадр: чуть выше середины взгляда, но не ниже горизонта
   const camEl = Math.asin(clamp(cam.getWorldDirection(_c).y, -1, 1));
-  const az = rand(-0.4, 0.4), el = clamp(camEl + rand(0.1, 0.28), 0.1, 0.75), side = Math.random() < 0.5 ? -1 : 1;
+  const az = rand(-0.4, 0.4), el = clamp(camEl + rand(0.14, 0.3), 0.2, 0.8), side = Math.random() < 0.5 ? -1 : 1;   // выше кромки леса
   const dirC = _c.copy(f).applyAxisAngle(_up.set(0, 1, 0), az).multiplyScalar(Math.cos(el)).setY(Math.sin(el)).normalize();
   const travel = new THREE.Vector3().copy(right).multiplyScalar(side).addScaledVector(new THREE.Vector3(0, 1, 0), -rand(0.3, 0.55)).normalize();
   const from = dirC.multiplyScalar(170).addScaledVector(travel, -35);
@@ -1143,7 +1159,7 @@ const DBG = {
   visit(who = 'stepan', gift = false, here = false) { const p = plan() || planDay(); p.visit = { who, at: G.S.min + 120, st: here ? 'come' : 'plan', gift }; if (here) needRestore = true; return p.visit; },
   merchant(here = false) { const p = plan() || planDay(); p.merchant = { at: G.S.min + 70, st: here ? 'come' : 'plan', until: G.S.min + 300 }; if (here) needRestore = true; return p.merchant; },
   fair() { const p = plan() || planDay(); p.fair = true; p.visit = null; p.merchant = null; for (const k of castKeys()) p.cast[k] = 'plan'; boost(true); fairShow(true); return p; },
-  star() { launchStar(); if (!EV().wish) { hintT = 8; hint(true, 'Падающая звезда! <kbd>E</kbd> — загадай желание'); } },
+  star() { launchStar(); if (!EV().wish) { hintT = 8; hint(true, `Падающая звезда! ${G.isTouch ? 'Нажми сюда' : '<kbd>E</kbd>'} — загадай желание`); } },
   parcel() { EV().parcel = makeParcel(); propsSync(); return EV().parcel; },
   flies(on = true) { plan().flies = on; },
   decor(id) { applyGift({ decor: id }, null, true); },

@@ -211,7 +211,8 @@ function stepWalk(n, dt, P) {
       if (ahead > 0.15) {
         const side = (ox * wz - oz * wx) > 0 ? 1 : -1, push = (1.7 - od) / 1.7 * 1.6;
         const nx = wx + wz * side * push, nz = wz - wx * side * push, l = Math.hypot(nx, nz) || 1; wx = nx / l; wz = nz / l;
-        if (od < 0.7 && ahead > 0.6) blocked = true;
+        if (od < 0.7 && ahead > 0.6) { n.blockT = (n.blockT || 0) + dt; blocked = n.blockT < 2.5; }   // стоит на пути — подождём, потом протиснемся
+        else n.blockT = 0;
       }
     }
   }

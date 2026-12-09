@@ -415,17 +415,17 @@ export function buildShootingStar(scene) {
       if (u >= 1) { S.on = false; mesh.visible = false; return; }
       const fade = Math.min(1, u * 5) * Math.min(1, (1 - u) * 3);
       mat.uniforms.uOp.value = fade;
-      const travel = 70 * u, tail = 22 * Math.min(1, u * 2.5);
+      const travel = 70 * u, tail = 26 * Math.min(1, u * 2.5);
       H.copy(S.from).addScaledVector(S.dir, travel).add(camera.position);
       Tl.copy(H).addScaledVector(S.dir, -tail);
       view.copy(H).sub(camera.position).normalize(); side.crossVectors(S.dir, view).normalize();
-      const w = 0.32;
+      const w = 0.5;
       pos[0] = H.x + side.x * w; pos[1] = H.y + side.y * w; pos[2] = H.z + side.z * w;
       pos[3] = H.x - side.x * w; pos[4] = H.y - side.y * w; pos[5] = H.z - side.z * w;
       pos[6] = Tl.x + side.x * w * 0.15; pos[7] = Tl.y + side.y * w * 0.15; pos[8] = Tl.z + side.z * w * 0.15;
       pos[9] = Tl.x - side.x * w * 0.15; pos[10] = Tl.y - side.y * w * 0.15; pos[11] = Tl.z - side.z * w * 0.15;
       geo.attributes.position.needsUpdate = true;
-      head.position.copy(H); head.scale.setScalar(4.5 * (0.6 + 0.4 * fade)); head.material.opacity = fade;
+      head.position.copy(H); head.scale.setScalar(6 * (0.6 + 0.4 * fade)); head.material.opacity = fade;
     },
   };
 }
