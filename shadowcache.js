@@ -80,6 +80,15 @@ export function initShadowCache(renderer, scene, light, opt = {}) {
     return moved;
   }
   const shown = o => { for (let p = o; p; p = p.parent) { if (!p.visible) return false; if (p === scene) return true; } return false; };
+  // свет сдвинули в обход invalidate() (например, дом изнутри ставит своё солнце) — запечённое уже не то
+  const lk = new Float64Array(10);
+  function lightMoved() {
+    const a = light.matrixWorld.elements, b = light.target.matrixWorld.elements, c = light.shadow.camera;
+    const v0 = a[12], v1 = a[13], v2 = a[14], v3 = b[12], v4 = b[13], v5 = b[14], v6 = c.left, v7 = c.right, v8 = c.top, v9 = c.far;
+    const moved = lk[0] !== v0 || lk[1] !== v1 || lk[2] !== v2 || lk[3] !== v3 || lk[4] !== v4 || lk[5] !== v5 || lk[6] !== v6 || lk[7] !== v7 || lk[8] !== v8 || lk[9] !== v9;
+    if (moved) { lk[0] = v0; lk[1] = v1; lk[2] = v2; lk[3] = v3; lk[4] = v4; lk[5] = v5; lk[6] = v6; lk[7] = v7; lk[8] = v8; lk[9] = v9; }
+    return moved;
+  }
 
   sm.render = function (lights, sc, cam) {
     if (!enabled || sc !== scene || !this.enabled || lights.length !== 1 || lights[0] !== light || this.type === THREE.VSMShadowMap) { stats.fallback++; return inner.call(this, lights, sc, cam); }
@@ -88,6 +97,7 @@ export function initShadowCache(renderer, scene, light, opt = {}) {
     if (findMovers()) dirty = true;
     const roots = named.filter(shown); for (const o of movers) if (shown(o)) roots.push(o);
     const sh = light.shadow;
+    if (lightMoved()) dirty = true;
     if (dirty || !sh.map || !cache || cache.width !== sh.map.width || cache.height !== sh.map.height) {
       // 1) статика без подвижных. Обязательно рисуем по-настоящему: если пропустить (карта «не требует
       //    обновления»), в кэш попала бы старая карта — со старым положением света и тенями героя

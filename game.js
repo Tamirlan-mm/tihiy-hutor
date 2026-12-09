@@ -17,6 +17,7 @@ import { initShadowProxies } from './shadows.js';
 import { initShadowCache } from './shadowcache.js';
 import { initDetailLod, initTreeLod } from './lod.js';
 import { initQuality, qualityFrame, getQuality, setQuality as setPerfQuality } from './quality.js';
+import { initSunlight } from './sunlight.js';   // [perf] солнце/луна и тени без рывков
 
 /* =================================================================
    Тихий хутор — спокойная 3D-игра про домик и огород.
@@ -109,6 +110,7 @@ const shadowCache = initShadowCache(renderer, scene, sun, { dynamic: () => {
   for (const o of scene.children) if (o.userData.dyn) out.push(o);
   return out;   // всё прочее, что двигается, кэш находит сам
 } });
+const sunlight = initSunlight({ sun, shadowCache, getQuality, fpsCap: () => 60 });   // [perf] солнце/луна, шаг перезапекания тени — sunlight.js
 scene.fog = new THREE.Fog(0xcfe8f5, 35, 470);   // радиальный (см. world.js): лес и горы уходят в дымку
 
 // небо: купол с градиентом
@@ -276,8 +278,6 @@ function rectSegs(cx, cz, x0, z0, x1, z1, rot = 0) {
 const LOD_R = { high: 40, medium: 32, low: 26 };
 let detailLod = null, treeLod = null;
 const TREE_R = { high: 26, medium: 20, low: 15 };
-const _sx = new THREE.Vector3(), _sy = new THREE.Vector3(), _sup = new THREE.Vector3(0, 1, 0);
-const SUNREF = { c: new THREE.Vector3(), sd: new THREE.Vector3(), t: 0 };
 let fireLight, fireMesh, fireUnlit, fire, decor, lantern, lanternGlow, amb, bedObjs = [], soilMat = [];
 const animals = [];
 
@@ -1041,23 +1041,10 @@ function updateLight(hOverride) {
   skyU.uGold.value = golden * (1 - rainK); skyU.uMoon.value = (1 - smooth(-0.2, 0.05, elev)) * (1 - rainK);
   scene.fog.color.copy(hor); scene.fog.near = rainK ? 14 : 35; scene.fog.far = rainK ? 170 : 470;
   ENV.hor.copy(hor); ENV.sun.copy(sc); ENV.dayF = dayF; ENV.rain = rainK > 0;
-  const sd = elev > -0.05 ? new THREE.Vector3(Math.cos(ang) * 0.9, Math.max(elev, 0.12), 0.45) : skyU.moonDir.value.clone();
-  sd.normalize(); skyU.sunDir.value.copy(elev > -0.05 ? sd : new THREE.Vector3(Math.cos(ang) * 0.9, elev, 0.45).normalize());
-  // свет стоит ступеньками: центр — пока герой не отошёл на 4 м, направление — пока солнце не сдвинулось на ~0,6°,
-  // и не дольше 2 с. Между ступеньками запечённая тень мира (shadowcache.js) остаётся верной
-  const center = P ? P.g.position : new THREE.Vector3(), now = performance.now();
-  // Шаг направления — 0,002 рад: сдвиг тени меньше точки карты, глазу это плавное движение.
-  // Центр привязан к сетке точек карты теней, поэтому при переносе края теней не «переливаются»
-  if (!SUNREF.t || Math.hypot(center.x - SUNREF.c.x, center.z - SUNREF.c.z) > 4 || SUNREF.sd.angleTo(sd) > 0.002 || now - SUNREF.t > 1500 || Math.abs(center.y - SUNREF.c.y) > 0.5) {
-    SUNREF.sd.copy(sd); SUNREF.t = now;
-    const sc2 = sun.shadow.camera, texel = (sc2.right - sc2.left) / sun.shadow.mapSize.x;
-    _sx.crossVectors(_sup, sd).normalize(); _sy.crossVectors(sd, _sx);
-    const cx = center.dot(_sx), cy = center.dot(_sy);
-    SUNREF.c.copy(center).addScaledVector(_sx, Math.round(cx / texel) * texel - cx).addScaledVector(_sy, Math.round(cy / texel) * texel - cy);
-    shadowCache.invalidate();
-  }
-  sun.position.copy(SUNREF.c).addScaledVector(SUNREF.sd, 50); sun.target.position.copy(SUNREF.c);
-  sun.color.copy(sc); sun.intensity = pal('sunI') * (1 - rainK * 0.6);
+  // [perf] направление света, плавная смена солнце→луна, перезапекание тени без рывков — sunlight.js
+  const lit = sunlight.update(ang, elev, P ? P.g.position : MENU_FOCUS, skyU.moonDir.value), sd = lit.dir;
+  sunlight.skyDir(ang, elev, skyU.sunDir.value);
+  sun.color.copy(sc); sun.intensity = pal('sunI') * (1 - rainK * 0.6) * lit.k;
   hemi.color.copy(pal('hemiS')); hemi.groundColor.copy(pal('hemiG')); hemi.intensity = pal('hemiI') * (1 - rainK * 0.15);
   renderer.toneMappingExposure = pal('exp') + rainK * 0.08 + (IN.inside ? 0.12 : 0);
   stars.material.opacity = (1 - dayF) * (1 - rainK) * 0.9;
