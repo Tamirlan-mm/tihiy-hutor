@@ -13,6 +13,7 @@ const SR = 24000;
 const TAB = new Float32Array(4096); for (let i = 0; i < 4096; i++) TAB[i] = Math.sin(i / 4096 * Math.PI * 2);
 const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
 
 // резонансы: [частота, полоса, сила] — лоренцева «шапка»
 const formant = (f, F) => { let a = 0; for (let i = 0; i < F.length; i++) { const d = (f - F[i][0]) / F[i][1]; a += F[i][2] / (1 + d * d); } return a; };
@@ -108,6 +109,21 @@ function flutter() {
   return finish(x, 0.8);
 }
 
+// петух: «ку-ка-ре-кууу» — четыре слога, последний долгий, с дрожью и хрипотцой
+function crow() {
+  const x = new Float32Array(Math.ceil(1.55 * SR)), p = rnd(0.95, 1.06);
+  const SYL = [
+    { d: 0.11, f: [470, 530], F: [[520, 200, 1], [1100, 260, 0.5], [2600, 500, 0.25]], a: 0.75 },
+    { d: 0.12, f: [560, 640], F: [[880, 250, 1], [1500, 300, 0.7], [2700, 500, 0.3]], a: 0.9 },
+    { d: 0.13, f: [640, 700], F: [[650, 220, 1], [1850, 300, 0.7], [2900, 500, 0.3]], a: 1 },
+  ];
+  let t = 0.02;
+  for (const y of SYL) { voice(x, t, { dur: y.d, f0: u => p * lerp(y.f[0], y.f[1], u), F: y.F, K: 18, tilt: 0.3, att: 0.008, decay: 0, rel: 0.03, rough: 0.45, noise: 0.04, click: 0.35, amp: y.a }); t += y.d + 0.035; }
+  const L = 0.78;
+  voice(x, t, { dur: L, f0: u => p * (u < 0.3 ? lerp(700, 770, u / 0.3) : lerp(770, 560, (u - 0.3) / 0.7)) * (1 + 0.025 * Math.sin(u * L * 6.283 * 6)), F: [[560, 220, 1], [1150, 260, 0.55], [2700, 500, 0.3]], K: 18, tilt: 0.3, att: 0.02, decay: 0, rel: 0.22, rough: 0.55, noise: 0.05, click: 0.2, amp: 1 });
+  return finish(x, 0.9, 5000);
+}
+
 /* ---------- утки ---------- */
 const DUCK_F = [[1050, 200, 1], [1650, 260, 0.6], [2550, 380, 0.55], [3500, 500, 0.25]];
 function quack(out, t0, p, amp = 1, dur = rnd(0.17, 0.23)) {
@@ -170,7 +186,7 @@ const RECIPES = [
   ['syn_hen_1', henTalk], ['syn_hen_2', henTalk], ['syn_hen_3', henTalk], ['syn_hen_4', henTalk],
   ['syn_hen_song_1', henSong], ['syn_hen_song_2', henSong],
   ['syn_hen_alarm_1', henAlarm], ['syn_hen_alarm_2', henAlarm],
-  ['syn_flutter_1', flutter], ['syn_flutter_2', flutter],
+  ['syn_flutter_1', flutter], ['syn_flutter_2', flutter], ['syn_rooster_1', crow], ['syn_rooster_2', crow],
   ['syn_duck_1', duckSeries], ['syn_duck_2', duckOne], ['syn_duck_3', duckOne], ['syn_duck_4', duckSeries],
   ['syn_drake_1', drake], ['syn_drake_2', drake],
   ['syn_smoker_1', smoker], ['syn_smoker_2', smoker], ['syn_grain_1', grain], ['syn_grain_2', grain],
@@ -181,6 +197,7 @@ Object.assign(BANK, {
   hen_song:  { f: ['syn_hen_song_1', 'syn_hen_song_2'], v: 0.5, ref: 4, r: [0.95, 1.05] },
   hen_alarm: { f: ['syn_hen_alarm_1', 'syn_hen_alarm_2'], v: 0.5, ref: 3.5, r: [0.94, 1.06] },
   flutter:   { f: ['syn_flutter_1', 'syn_flutter_2'], v: 0.5, ref: 3, r: [0.9, 1.1] },
+  rooster:   { f: ['syn_rooster_1', 'syn_rooster_2'], v: 0.45, ref: 6, r: [0.97, 1.03] },
   duck:      { f: ['syn_duck_1', 'syn_duck_2', 'syn_duck_3', 'syn_duck_4'], v: 0.42, ref: 4.5, r: [0.94, 1.06] },
   drake:     { f: ['syn_drake_1', 'syn_drake_2'], v: 0.4, ref: 3.5, r: [0.95, 1.05] },
   smoker:    { f: ['syn_smoker_1', 'syn_smoker_2'], v: 0.5, r: [0.9, 1.1] },
@@ -202,5 +219,5 @@ export function synthAll() {
   };
   setTimeout(next, 1500);
 }
-// для отладки: сколько готово
-export const synthReady = () => RECIPES.filter(([n]) => BANK && n).length;
+// для проверки на слух вне игры (node): имя → Float32Array, частота SR
+export const _recipes = RECIPES, _SR = SR;

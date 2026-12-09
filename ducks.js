@@ -52,8 +52,8 @@ function duckParts() {
     piece(new THREE.ConeGeometry(0.042, 0.075, 3), LEG, { p: [0, -0.115, 0.03], r: [Math.PI / 2, 0, 0], s: [1, 1, 0.12] }),
   ]);
   return [
-    { name: 'body', geo: body, tint: true }, { name: 'chest', geo: chest, tint: true }, { name: 'head', geo: head, tint: true },
-    { name: 'face', geo: face, shadow: false }, { name: 'wing', geo: wing, tint: true, per: 2, mat: MAT2 }, { name: 'leg', geo: leg, per: 2, mat: MAT2, shadow: false },
+    { name: 'body', geo: body, tint: true }, { name: 'chest', geo: chest, tint: true, shadow: !G.isTouch }, { name: 'head', geo: head, tint: true, shadow: !G.isTouch },
+    { name: 'face', geo: face, shadow: false }, { name: 'wing', geo: wing, tint: true, per: 2, mat: MAT2, shadow: !G.isTouch }, { name: 'leg', geo: leg, per: 2, mat: MAT2, shadow: false },
   ];
 }
 

@@ -33,7 +33,7 @@ const NEW_TASKS = {
   feather: { t: () => 'Поднять утиное перо у пруда', n: () => 1 },
   honey:   { t: () => 'Собрать мёд на пасеке', n: () => 1 },
 };
-const PRICE = { grain: 8, hen: 70, duck: 90, hive: 240 };
+const PRICE = { grain: 8, hen: 70, rooster: 120, duck: 90, hive: 240 };
 
 /* ---------- сохранение ---------- */
 const newHen = c => ({ c, laid: false, rolled: false, layAt: Math.round(rand(8 * 60, 11 * 60)) });
@@ -51,7 +51,7 @@ export function migrate(S) {
   for (const k in d) if (c[k] === undefined || c[k] === null) c[k] = d[k];
   if (!Array.isArray(c.hens)) c.hens = d.hens;
   c.hens = c.hens.filter(h => h && typeof h === 'object').slice(0, Hens.MAX);
-  for (const h of c.hens) { if (!(h.c >= 0 && h.c < Hens.COLORS.length)) h.c = 0; if (typeof h.layAt !== 'number') h.layAt = 600; h.laid = !!h.laid; h.rolled = !!h.rolled; }
+  for (const h of c.hens) { h.r = h.r ? 1 : 0; if (!(h.c >= 0 && h.c < Hens.COLORS.length)) h.c = 0; if (typeof h.layAt !== 'number') h.layAt = 600; h.laid = !!h.laid; h.rolled = !!h.rolled; }
   if (!Array.isArray(c.ducks)) c.ducks = d.ducks;
   c.ducks = c.ducks.filter(x => x && Ducks.TYPES[x.c]).slice(0, Ducks.MAX);
   if (!Array.isArray(c.feathers)) c.feathers = [];
@@ -278,10 +278,13 @@ export function update(dt, gdt) {
     if (on) { setLoop('crBees', 'syn_bees', { x: Bees.APIARY.x, z: Bees.APIARY.z, vol: Math.min(1, 0.45 + G.S.cr.hives.length * 0.25), ref: 2.2, roll: 1.5 }); buzzOn = true; }
     else if (buzzOn) { setLoop('crBees', null); buzzOn = false; }
   }
-  // один раз — рассказать о новых жителях
-  if (play && !G.S.cr.news && (newsT -= dt) <= 0) {
+  // один раз — рассказать о новых жителях (в новой игре об этом уже говорит «Как тут жить»)
+  if (play && !G.S.cr.news && (newsT -= dt) <= 0 && !document.querySelector('.modal.show')) {
     G.S.cr.news = true;
-    G.toast('Новое на хуторе: курятник у загона и утки на пруду. Ульи — в лавке');
+    if (G.S.day > 1) G.info('На хуторе новые жители', `<p><b>Куры.</b> У загона теперь курятник, в нём две несушки. Насыпь им зерна в кормушку — днём каждая снесёт яйцо, а гнездо сбоку курятника. Зерно продаётся в лавке, подойдёт и пшеница. Дарим ${G.S.cr.grain} ${G.plural(G.S.cr.grain, 'горсть', 'горсти', 'горстей')} зерна.</p>
+      <p><b>Утки.</b> На пруд прилетела пара крякв. Корми их с северного берега зерном или хлебом — сытые утки иногда роняют перья.</p>
+      <p><b>Пчёлы.</b> Улей продаётся в лавке на вкладке «Хозяйство» и встаёт на пасеке за садом. Мёд — раз в три дня.</p>
+      <p>Из яиц и мёда в печи выходят омлет, блины с мёдом, медовик и сбитень.</p>`);
   }
 }
 
@@ -332,9 +335,11 @@ export function shopRows(tab, rows, row, reg) {
     reg(() => { s.coins -= PRICE.grain; c.grain += 5; G.sfx('grain', 0.6); })));
   if (c.hens.length < Hens.MAX) {
     const col = c.hens.length % Hens.COLORS.length;
-    rows.push(row(`Курица <small style="font-weight:600;color:#6c7560">${Hens.COLOR_NAMES[col].toLowerCase()}</small>`, `несёт яйцо в день, если покормить · кур ${c.hens.length} из ${Hens.MAX}`, `${PRICE.hen}`, s.coins < PRICE.hen,
+    rows.push(row(`Курица <small style="font-weight:600;color:#6c7560">${Hens.COLOR_NAMES[col].toLowerCase()}</small>`, `несёт яйцо в день, если покормить · кур ${c.hens.filter(h => !h.r).length} · свободных мест ${Hens.MAX - c.hens.length}`, `${PRICE.hen}`, s.coins < PRICE.hen,
       reg(() => { s.coins -= PRICE.hen; const rec = newHen(col); rec.laid = true; c.hens.push(rec); Hens.add(rec); G.sfx('coins', 0.5); G.toast(`${Hens.COLOR_NAMES[col]} курица уже у курятника. Нестись начнёт с завтрашнего дня`); })));
   }
+  if (!c.hens.some(h => h.r) && c.hens.length < Hens.MAX) rows.push(row('Петух', 'будит хутор на рассвете; с ним куры несутся с утра', `${PRICE.rooster}`, s.coins < PRICE.rooster,
+    reg(() => { s.coins -= PRICE.rooster; const rec = newHen(1); rec.r = 1; rec.laid = true; c.hens.push(rec); Hens.add(rec); G.sfx('coins', 0.5); G.toast('Петух важно вышел к курятнику. Утром запоёт'); })));
   if (c.ducks.length < 6) rows.push(row('Белая утка', `живёт на пруду, роняет перья · уток ${c.ducks.length} из 6`, `${PRICE.duck}`, s.coins < PRICE.duck,
     reg(() => { s.coins -= PRICE.duck; const rec = { c: 'white' }; c.ducks.push(rec); Ducks.add(rec); G.sfx('coins', 0.5); G.toast('Белая утка идёт к пруду'); })));
   if (c.hives.length < Bees.SLOTS.length) {

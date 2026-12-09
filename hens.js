@@ -139,7 +139,7 @@ function henParts() {
     piece(blob(0), '#d63a2c', { s: [0.012, 0.026, 0.026], p: [0, 0.212, 0.08] }),
     piece(blob(0), '#d63a2c', { s: [0.014, 0.03, 0.013], p: [0, 0.09, 0.104] }),
     piece(blob(0), '#141414', { s: 0.0125, p: [0.06, 0.155, 0.085] }), piece(blob(0), '#141414', { s: 0.0125, p: [-0.06, 0.155, 0.085] }),
-    piece(blob(0), '#e9e2d2', { s: [0.006, 0.016, 0.012], p: [0.068, 0.125, 0.045] }), piece(blob(0), '#e9e2d2', { s: [0.006, 0.016, 0.012], p: [-0.068, 0.125, 0.045] }),
+    piece(blob(0), '#c8402e', { s: [0.005, 0.012, 0.01], p: [0.068, 0.125, 0.045] }), piece(blob(0), '#c8402e', { s: [0.005, 0.012, 0.01], p: [-0.068, 0.125, 0.045] }),
   ]);
   const wing = merged([piece(blob(1), W, { s: [0.032, 0.09, 0.15], p: [0.014, -0.046, -0.078], r: [0.12, 0, 0], shade: (x, y, z) => z < -0.16 ? 0.66 : y > 0.02 ? 0.92 : 0.84 })]);
   const LEG = '#e2a640';
@@ -150,9 +150,25 @@ function henParts() {
     piece(new THREE.BoxGeometry(0.012, 0.01, 0.065), LEG, { p: [-0.022, -0.178, 0.025], r: [0, -0.5, 0] }),
     piece(new THREE.BoxGeometry(0.01, 0.01, 0.04), LEG, { p: [0, -0.178, -0.022] }),
   ]);
+  // петух: высокий гребень, длинные серёжки и косицы хвоста дугой (у кур эти части пустые); золотая грива — цветом шеи
+  const R = '#d22f24', TL = ['#1d2a24', '#27403a', '#1a2320'];
+  const comb2 = merged([
+    piece(blob(0), R, { s: [0.014, 0.04, 0.03], p: [0, 0.235, -0.005] }), piece(blob(0), R, { s: [0.015, 0.05, 0.032], p: [0, 0.245, 0.035] }),
+    piece(blob(0), R, { s: [0.014, 0.044, 0.03], p: [0, 0.238, 0.075] }), piece(blob(0), R, { s: [0.012, 0.03, 0.022], p: [0, 0.222, 0.105] }),
+    piece(blob(0), R, { s: [0.012, 0.045, 0.014], p: [0.01, 0.075, 0.1] }), piece(blob(0), R, { s: [0.012, 0.045, 0.014], p: [-0.01, 0.075, 0.1] }),
+  ]);
+  const tl = [];
+  for (let k = 0; k < 5; k++) {
+    const a = -0.5 + k * 0.25, len = 0.26 + (k === 2 ? 0.06 : 0) - Math.abs(k - 2) * 0.02;
+    tl.push(piece(new THREE.TorusGeometry(len * 0.55, 0.022, 3, 9, Math.PI * 0.85), TL[k % 3], { p: [Math.sin(a) * 0.03, 0.13, -0.16], r: [0, Math.PI / 2 + a * 0.6, 0.35], s: [1, 1, 0.6] }));
+  }
+  tl.push(piece(blob(1), TL[0], { s: [0.04, 0.1, 0.08], p: [0, 0.1, -0.17], r: [-0.6, 0, 0] }));
+  const tail2 = merged(tl);
   return [
-    { name: 'body', geo: body, tint: true }, { name: 'head', geo: head, tint: true }, { name: 'face', geo: face, shadow: false },
-    { name: 'wing', geo: wing, tint: true, per: 2, mat: MAT2 }, { name: 'leg', geo: leg, per: 2, mat: MAT2 },
+    // на телефоне тень отбрасывает только корпус (меньше работы в проходе теней)
+    { name: 'body', geo: body, tint: true }, { name: 'head', geo: head, tint: true, shadow: !G.isTouch }, { name: 'face', geo: face, shadow: false },
+    { name: 'wing', geo: wing, tint: true, per: 2, mat: MAT2, shadow: !G.isTouch }, { name: 'leg', geo: leg, per: 2, mat: MAT2, shadow: !G.isTouch },
+    { name: 'comb2', geo: comb2, shadow: false }, { name: 'tail2', geo: tail2, mat: MAT2, shadow: !G.isTouch },
   ];
 }
 
@@ -178,14 +194,23 @@ export function applyState() {
   list.forEach((rec, i) => spawn(rec, i, nightNow()));
   for (let i = list.length; i < MAX; i++) flock.hide(i);
   flock.commit(list.length);
-  for (let i = 0; i < list.length; i++) { flock.tint('body', i, COLORS[list[i].c] || COLORS[0]); flock.tint('head', i, COLORS[list[i].c] || COLORS[0]); flock.tint('wing', i * 2, COLORS[list[i].c] || COLORS[0]); flock.tint('wing', i * 2 + 1, COLORS[list[i].c] || COLORS[0]); }
+  for (let i = 0; i < list.length; i++) paint(i, list[i]);
   refreshNest();
+}
+export const ROOSTER = { body: '#8a3b1d', head: '#dc8e30', wing: '#7a3519' };
+function paint(i, rec) {
+  const c = COLORS[rec.c] || COLORS[0], R = rec.r ? ROOSTER : null;
+  flock.tint('body', i, R ? R.body : c); flock.tint('head', i, R ? R.head : c);
+  flock.tint('wing', i * 2, R ? R.wing : c); flock.tint('wing', i * 2 + 1, R ? R.wing : c);
 }
 function spawn(rec, i, inside) {
   const a = rand(0, 6.28), r = Math.sqrt(Math.random()) * AREA.r * 0.8;
   const h = { rec, i, x: AREA.x + Math.cos(a) * r, y: 0, z: AREA.z + Math.sin(a) * r, yaw: rand(0, 6.28), v: 0, st: 'idle', t: rand(0.5, 3), tx: 0, tz: 0,
     ph: rand(0, 6), s: 0.86 + ((i * 37) % 10) / 70, pitch: 0, drop: 0, roll: 0, hp: 0, hy: 0, hf: 0, peck: 0, wing: 0, beat: 0, legL: 0, legR: 0,
-    inside, path: null, pi: 0, why: '', outAt: 0, cluck: rand(4, 16), peckT: 0, peckOn: false, lookT: 0, hyT: 0, hpT: 0, scr: 0, grain: -1, flapT: 0 };
+    inside, path: null, pi: 0, why: '', outAt: 0, cluck: rand(4, 16), peckT: 0, peckOn: false, lookT: 0, hyT: 0, hpT: 0, scr: 0, grain: -1, flapT: 0,
+    rooster: !!rec.r, crowT: rand(40, 120) };
+  if (h.rooster) { h.s = 1.12; rec.laid = true; }
+  flock.hide(i);
   if (inside) { h.x = RAMP[2].x; h.z = RAMP[2].z; h.y = RAMP_Y[2]; h.st = 'in'; h.why = 'night'; h.outAt = rand(0, 40); }
   hens.push(h);
   return h;
@@ -194,9 +219,7 @@ export function add(rec) {
   const i = G.S.cr.hens.length - 1, h = spawn(rec, i, false);
   // новая курица выходит из-за курятника
   const p = cw(0.4, 2.2); h.x = p.x; h.z = p.z;
-  flock.commit(hens.length);
-  for (const n of ['body', 'head']) flock.tint(n, i, COLORS[rec.c]);
-  flock.tint('wing', i * 2, COLORS[rec.c]); flock.tint('wing', i * 2 + 1, COLORS[rec.c]);
+  flock.commit(hens.length); paint(i, rec);
   return h;
 }
 export const list = () => hens;
@@ -246,7 +269,7 @@ export function update(dt, gdt, P, vis, hear = vis) {
     // бегущий или идущий вплотную герой пугает
     if (P && h.st !== 'toCoop' && h.st !== 'out' && h.st !== 'flee') {
       const dx = h.x - P.g.position.x, dz = h.z - P.g.position.z, d = Math.hypot(dx, dz);
-      const r = pv > 3 ? 2.4 : pv > 0.6 ? (h.st === 'eat' ? 0.85 : 1.35) : 0.55;
+      const r = (pv > 3 ? 2.4 : pv > 0.6 ? (h.st === 'eat' ? 0.85 : 1.35) : 0.55) * (h.rooster ? 0.65 : 1);
       if (d < r) {
         const a = Math.atan2(dx, dz) + rand(-0.6, 0.6), L = rand(2, 3.2);
         h.tx = h.x + Math.sin(a) * L; h.tz = h.z + Math.cos(a) * L;
@@ -259,12 +282,19 @@ export function update(dt, gdt, P, vis, hear = vis) {
     think(h, dt);
     move(h, dt, P);
     // голос
-    if (play && hear && (h.cluck -= dt) <= 0) { h.cluck = rand(7, 20); if (h.st !== 'flee') K.say('hen', h.x, h.z, rand(0.5, 0.85)); }
+    if (play && hear && (h.cluck -= dt) <= 0) { h.cluck = rand(7, 20); if (h.st !== 'flee' && !h.rooster) K.say('hen', h.x, h.z, rand(0.5, 0.85)); }
+    if (h.rooster && play && !night && (h.crowT -= dt) <= 0 && h.st !== 'flee' && h.st !== 'toCoop') crow(h, hear);
   }
   // поют по очереди (чтобы не хором)
   if (songQ.length && hear) { const s = songQ[0]; s.t -= dt; if (s.t <= 0) { songQ.shift(); K.say('hen_song', s.x, s.z, 0.95); } }
   else if (songQ.length && !hear) songQ.length = 0;
   if (vis) pose(dt);
+}
+// «кукареку»: петух встаёт повыше, вытягивает шею и хлопает крыльями
+function crow(h, hear) {
+  h.crowT = rand(110, 220);
+  setState(h, 'crow', 1.7); h.v = 0;
+  if (hear) K.say('rooster', h.x, h.z, 0.9);
 }
 function layEgg(h) {
   const S = G.S; h.rec.laid = true;
@@ -289,7 +319,7 @@ function think(h, dt) {
       else { setState(h, 'flap', 0.8); h.flapT = 0.8; if (Math.random() < 0.5) K.say('flutter', h.x, h.z, 0.35); }
     } break;
     case 'walk': if (Math.hypot(h.tx - h.x, h.tz - h.z) < 0.12 || h.t <= 0) setState(h, Math.random() < 0.6 ? 'peck' : 'idle', rand(0.6, 2.2)); break;
-    case 'peck': case 'look': case 'preen': case 'flap': if (h.t <= 0) setState(h, 'idle', rand(0.2, 1.4)); break;
+    case 'peck': case 'look': case 'preen': case 'flap': case 'crow': if (h.t <= 0) setState(h, 'idle', rand(0.2, 1.4)); break;
     case 'scratch': if (h.t <= 0) setState(h, 'peck', rand(1, 2)); break;
     case 'flee': if (h.t <= 0 || Math.hypot(h.tx - h.x, h.tz - h.z) < 0.2) setState(h, 'look', rand(1, 2)); break;
     case 'eat': {
@@ -303,7 +333,7 @@ function think(h, dt) {
       const tgt = h.path[h.pi]; h.tx = tgt.x; h.tz = tgt.z;
       if (Math.hypot(tgt.x - h.x, tgt.z - h.z) < 0.1) {
         if (h.st === 'toCoop') { if (h.pi < 2) h.pi++; else { h.inside = true; h.t = h.why === 'lay' ? rand(14, 24) : 0; h.outAt = rand(2, 45); flock.hide(h.i); } }
-        else { if (h.pi > 0) h.pi--; else setState(h, 'idle', rand(0.3, 1)); }
+        else { if (h.pi > 0) h.pi--; else if (h.rooster && h.why === 'night' && hourOf() < 9) { h.why = ''; crow(h, Math.hypot(G.P ? G.P.g.position.x - h.x : 99, G.P ? G.P.g.position.z - h.z : 99) < 30); } else setState(h, 'idle', rand(0.3, 1)); }
       }
       if (h.t <= 0 && h.st === 'out') setState(h, 'idle', 1);
     } break;
@@ -349,6 +379,7 @@ function pose(dt) {
     if (h.inside) continue;
     any = true;
     const k = damp(14, dt), st = h.st, moving = h.v > 0.05, run = h.v > 0.9;
+    const crowing = st === 'crow', cu = crowing ? 1 - h.t / 1.7 : 0;
     // клевание: голова вниз-вверх рывками
     let peckW = 0;
     if (st === 'peck' || (st === 'eat' && h.v < 0.3)) {
@@ -360,7 +391,7 @@ function pose(dt) {
     // оглядывание: голова поворачивается рывками
     h.lookT -= dt;
     if (h.lookT <= 0) { h.lookT = st === 'look' ? rand(0.3, 0.8) : rand(0.8, 2.5); h.hyT = st === 'look' ? rand(-0.9, 0.9) : st === 'preen' ? (Math.random() < 0.5 ? -2.2 : 2.2) : rand(-0.35, 0.35); h.hpT = st === 'look' ? rand(-0.35, 0.2) : 0; }
-    const hyT = moving || peckW ? 0 : h.hyT, hpT = st === 'preen' ? 0.55 + Math.sin(performance.now() / 90) * 0.1 : (moving ? 0.05 : h.hpT);
+    const hyT = moving || peckW || crowing ? 0 : h.hyT, hpT = crowing ? (cu < 0.25 ? 0.3 : -0.75) : st === 'preen' ? 0.55 + Math.sin(performance.now() / 90) * 0.1 : (moving ? 0.05 : h.hpT);
     h.hy += (hyT - h.hy) * damp(st === 'look' ? 28 : 10, dt);
     h.hp += (hpT - h.hp) * damp(18, dt);
     // кивок в такт шагу: голова «стоит» в воздухе, потом рывком вперёд
@@ -368,12 +399,12 @@ function pose(dt) {
     const hfT = moving && !run ? (f < 0.75 ? 0.5 - f / 0.75 : -0.5 + (f - 0.75) / 0.25) * 0.05 * sp : 0;
     h.hf += (hfT - h.hf) * damp(40, dt);
     // корпус
-    const pitchT = h.peck * 0.55 + (run ? 0.3 : 0) + (st === 'flap' ? -0.35 : 0) + (st === 'scratch' ? 0.15 : 0);
+    const pitchT = h.peck * 0.55 + (run ? 0.3 : 0) + (st === 'flap' ? -0.35 : 0) + (st === 'scratch' ? 0.15 : 0) + (crowing ? (cu < 0.25 ? 0.25 : -0.4) : 0);
     h.pitch += (pitchT - h.pitch) * k; h.drop += (h.peck * 0.045 - h.drop) * k;
     h.roll = moving ? Math.sin(h.ph) * 0.06 * Math.min(1, h.v * 3) : h.roll * (1 - k);
     // крылья: на бегу и при потягивании — машут
     if (h.flapT > 0) h.flapT -= dt;
-    const wT = st === 'flee' || run ? 0.55 : st === 'flap' ? 1 : st === 'preen' ? 0.15 : 0;
+    const wT = st === 'flee' || run ? 0.55 : st === 'flap' || (crowing && cu < 0.3) ? 1 : st === 'preen' ? 0.15 : 0;
     h.wing += (wT - h.wing) * damp(10, dt);
     h.beat += dt * (st === 'flap' ? 26 : 22);
     const flap = h.wing * (0.25 + (h.wing > 0.3 ? 0.6 * (0.5 + 0.5 * Math.sin(h.beat)) : 0));
@@ -392,6 +423,7 @@ function pose(dt) {
     flock.set('head', h.i, _m); flock.set('face', h.i, _m);
     trs(_loc, 0.135, 0.05, 0.06, 0, 0, flap); _m.multiplyMatrices(_body, _loc); flock.set('wing', h.i * 2, _m);
     trs(_loc, -0.135, 0.05, 0.06, 0, 0, -flap); _loc.scale(_flip); _m.multiplyMatrices(_body, _loc); flock.set('wing', h.i * 2 + 1, _m);
+    if (h.rooster) { flock.set('tail2', h.i, _body); trs(_loc, 0, 0.06 - h.peck * 0.07, 0.12 + h.peck * 0.05 + h.hf, h.hp + h.peck * 1.45, h.hy, 0); _m.multiplyMatrices(_body, _loc); flock.set('comb2', h.i, _m); }
     trs(_loc, 0.055, 0.185, 0, h.legL, 0, 0); _m.multiplyMatrices(_root, _loc); flock.set('leg', h.i * 2, _m);
     trs(_loc, -0.055, 0.185, 0, h.legR, 0, 0); _m.multiplyMatrices(_root, _loc); flock.set('leg', h.i * 2 + 1, _m);
   }
@@ -402,7 +434,8 @@ const _flip = new THREE.Vector3(-1, 1, 1);
 
 /* ---------- новый день ---------- */
 export function newDay() {
-  for (const r of G.S.cr.hens) { r.laid = false; r.rolled = false; r.layAt = Math.round(rand(7.5 * 60, 12 * 60)); }
+  const early = G.S.cr.hens.some(r => r.r);   // с петухом куры встают и несутся раньше
+  for (const r of G.S.cr.hens) { r.laid = !!r.r; r.rolled = false; r.layAt = Math.round(rand(early ? 7 * 60 : 7.5 * 60, early ? 10.5 * 60 : 12 * 60)); }
   // после сна все внутри — выйдут по одной
   for (const h of hens) { if (!h.inside) { h.inside = true; flock.hide(h.i); } h.why = 'night'; h.outAt = rand(1, 30); h.st = 'in'; }
   refreshNest();
