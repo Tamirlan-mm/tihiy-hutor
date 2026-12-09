@@ -37,8 +37,10 @@ const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const UP = V(0, 1, 0);
 
 // настройки (для отладки — window.__alive.T)
+// ?alive=0 — всё выключено, ?push=0 — без примятой травы (для замеров до/после)
+const Q = typeof location !== 'undefined' ? location.search : '';
 const T = {
-  on: true,
+  on: !/[?&]alive=0/.test(Q),
   push: { hero: 0.62, trail: 1.3, animal: 0.95 },
   lean: { side: 0.022, sideMax: 0.18, acc: 0.035, accMin: -0.12, accMax: 0.16, head: 0.28 },
   idle: { first: [6, 9], next: [9, 16] },
@@ -75,7 +77,7 @@ const pushSrc = inst => `{
 }`;
 // вызывается из onBeforeCompile материалов с ветром: только мелочь (трава, цветы, папоротник — сила ветра ≥ 0.04)
 export function grassPush(sh, strength, instanced) {
-  if (!(strength >= 0.04) || !sh.vertexShader.includes('#include <project_vertex>')) return;
+  if (!(strength >= 0.04) || /[?&](push|alive)=0/.test(Q) || !sh.vertexShader.includes('#include <project_vertex>')) return;
   sh.uniforms.uPush = PUSH;
   sh.vertexShader = `uniform vec4 uPush[${PN}];\n` + sh.vertexShader.replace('#include <project_vertex>', pushSrc(instanced) + '\n#include <project_vertex>');
 }
@@ -152,8 +154,8 @@ const GEST = {
     const hy = r.pos('Head', _a).y - r.o.y, sway = Math.sin(Math.max(0, t - 0.9) * 2.4) * 0.1 * w;
     r.spine(-0.22 * w, 0, sway, 1);
     r.look(r.W(0, hy + 2.6, 1.3, _b), 0.7 * w, 1.1);
-    for (const s of [1, -1]) {
-      const side = s > 0 ? 'R' : 'L', sh = r.pos('UpperArm' + side, _c);
+    for (const s of PM) {
+      const side = s > 0 ? 'R' : 'L', sh = r.pos(s > 0 ? 'UpperArmR' : 'UpperArmL', _c);
       _d.copy(sh).add(r.dirW(s * 0.38, 0.52, -0.05, _e));
       r.ik(side, _d, r.W(s * 0.7, sh.y - r.o.y - 0.05, -0.4, _e), w);
       r.hand(side, r.dirW(s * 0.5, 1, 0, _e).normalize(), r.dirW(0, 0, 1, _b), w * 0.7);
@@ -240,6 +242,9 @@ function poseHook(dt, r, PL) {
    Вызывается из animalPost (actions.js) после ног, головы и хвоста.
    ================================================================= */
 const _ap = V();
+const PM = [1, -1], LEGN = ['L', 'R'].map(s => ['FrontUpLeg' + s, 'FrontLowLeg' + s, 'BackUpLeg' + s, 'BackLowLeg' + s]);
+// кость из кэша animalPost (уже взята в этом кадре) или, если её там нет, — через bone()
+const boneOf = (an, bone, n) => { const B = an._b; return B && B[n] !== undefined ? B[n] : bone(an, n); };
 function nightNow() { return ENV ? (ENV.night || 0) : 0; }
 // Кости: animalPost уже «взял» шею, голову, плечи, хвост и ноги в этом кадре — повторный bone() испортил бы
 // их запомненное значение микшера (поворот копился бы). Их берём из кэша; Body — сами, ровно раз в кадр.
@@ -247,12 +252,11 @@ function animalHook(an, dt, walking, x, F, pitchAx, bone, rotBoneW) {
   const body = bone(an, 'Body'), g = an.a.g;
   if (body) body.updateMatrixWorld(true);   // bone() вернул значение микшера, а мировая матрица ещё прошлого кадра
   if (!T.on) { if (g.position.y) g.position.y = 0; return; }
-  const B = an._b || {}, get = n => (B[n] !== undefined ? B[n] : bone(an, n));
   const k = an.rec.k;
   const st = an._life || (an._life = { lie: 0, lieT: 0, want: 0, next: rand(...T.lie.dayEvery) * (0.5 + Math.random()), side: 1, hop: -1, hops: 0, hopNext: rand(8, 25), swat: -1, swatNext: rand(4, 12), swatK: 0, swatS: 1, root: 0, rootT: 0, legH: 0 });
   const P = C.player(), near = P && C.mode === 'play' ? Math.hypot(P.g.position.x - g.position.x, P.g.position.z - g.position.z) : 99;
   // высота плеча стоя — один раз
-  if (!st.legH) { const sh = get('FrontUpLegL') || get('Shoulders'); if (sh) { g.updateMatrixWorld(true); st.legH = Math.max(0.2, _ap.setFromMatrixPosition(sh.matrixWorld).y - g.position.y); } }
+  if (!st.legH) { const sh = boneOf(an, bone, 'FrontUpLegL') || boneOf(an, bone, 'Shoulders'); if (sh) { g.updateMatrixWorld(true); st.legH = Math.max(0.2, _ap.setFromMatrixPosition(sh.matrixWorld).y - g.position.y); } }
   const busy = (x.pet > 0) || (x.eat > 0) || (an.hold > 1);
   // --- лечь / встать ---
   if (k !== 'horse') {
@@ -293,15 +297,15 @@ function animalHook(an, dt, walking, x, F, pitchAx, bone, rotBoneW) {
   if (g.position.y !== dy) { g.position.y = dy; g.updateMatrixWorld(true); }
   // ноги лежащего: подогнуть
   if (u > 0.001) {
-    for (const side of ['L', 'R']) {
-      rotBoneW(get('FrontUpLeg' + side), pitchAx, LT.fu * Lf); rotBoneW(get('FrontLowLeg' + side), pitchAx, LT.fl * Lf);
-      rotBoneW(get('BackUpLeg' + side), pitchAx, LT.bu * Lb); rotBoneW(get('BackLowLeg' + side), pitchAx, LT.bl * Lb);
+    for (const L of LEGN) {
+      rotBoneW(boneOf(an, bone, L[0]), pitchAx, LT.fu * Lf); rotBoneW(boneOf(an, bone, L[1]), pitchAx, LT.fl * Lf);
+      rotBoneW(boneOf(an, bone, L[2]), pitchAx, LT.bu * Lb); rotBoneW(boneOf(an, bone, L[3]), pitchAx, LT.bl * Lb);
     }
-    const neck = get('Neck'); if (neck) rotBoneW(neck, pitchAx, -0.12 * Lb);
+    const neck = boneOf(an, bone, 'Neck'); if (neck) rotBoneW(neck, pitchAx, -0.12 * Lb);
   }
   // --- свинья роется пятачком, когда «пасётся» ---
   if (k === 'pig' && x.grazeW > 0.5 && u < 0.01) {
-    st.root += dt; const head = get('Head');
+    st.root += dt; const head = boneOf(an, bone, 'Head');
     if (head) { rotBoneW(head, pitchAx, Math.sin(st.root * 8.5) * 0.14 * x.grazeW); rotBoneW(head, UP, Math.sin(st.root * 4.3) * 0.16 * x.grazeW); }
     st.rootT -= dt;
     if (st.rootT <= 0 && head && near < 30) {
@@ -317,7 +321,7 @@ function animalHook(an, dt, walking, x, F, pitchAx, bone, rotBoneW) {
       st.swat = 0; st.swatK = Math.random() < (k === 'sheep' ? 0.7 : 0.45) ? 1 : 0; st.swatS = Math.random() < 0.5 ? -1 : 1; st.swatNext = rand(6, 16); x.flickA = 1;
     }
   } else {
-    st.swat += dt; const neck = get('Neck'), head = get('Head');
+    st.swat += dt; const neck = boneOf(an, bone, 'Neck'), head = boneOf(an, bone, 'Head');
     if (st.swatK) {   // встряхнуть головой
       const D = 0.75, e = Math.sin(clamp(st.swat / D, 0, 1) * Math.PI);
       if (head) rotBoneW(head, F, Math.sin(st.swat * 28) * 0.32 * e);
@@ -645,6 +649,7 @@ export function initAlive(ctx) {
   CH.onFootstep((foot, gait) => { if (prev) prev(foot, gait); footstep(foot, gait); });
   buildBirds(ctx.scene); buildPond(ctx.scene); buildWindows(ctx.scene); buildClouds(ctx.scene);
   if (typeof window !== 'undefined') window.__alive = { T, get birds() { return birds; }, get pond() { return pond; }, get wins() { return wins; }, HS, GS, PUSH, get wet() { return wet; }, set wet(v) { wet = v; }, footstep,
+    bench(n = 600) { const t0 = performance.now(); for (let i = 0; i < n; i++) update(1 / 60, ENV); return (performance.now() - t0) / n; },   // мс на кадр (птицы, рыба, окна, трава)
     flock() { if (birds) { birds.flock.next = 0; birds.flock.on = false; } }, jump() { if (pond) pond.next = 0; }, gest(k) { GS.next = 0; GS.last = ''; forceGest = k; }, lie(on = true) { for (const an of C.animals) if (an._life) { const s = an._life; s.want = on ? 1 : 0; s.lieT = on ? 60 : 0; s.side = s.side || 1; s.next = on ? 999 : rand(...T.lie.dayEvery); } } };
 }
 export function update(dt, env) {
