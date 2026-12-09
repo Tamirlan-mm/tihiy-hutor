@@ -190,11 +190,15 @@ export const layer = {
     if (cur && PL.mode === 'action') { cur.t += dt; cur.update(dt, r, cur.t); }
     else if (meal && PL.mode === 'sit') { meal.t += dt; meal.s.update(dt, r, meal.t); }
     else idleLook(dt, r, PL);
+    if (POSE_HOOK) POSE_HOOK(dt, r, PL);   // [gfx] позы ожидания и наклоны на ходу (alive.js)
     r.seal();
     FX.update(dt, G && G.camera);
     for (let i = loose.length - 1; i >= 0; i--) if (loose[i](dt) === false) loose.splice(i, 1);
   },
 };
+// [gfx] крючки живости (alive.js): движения героя и животных поверх готовых
+let POSE_HOOK = null, ANIMAL_HOOK = null;
+export function setLifeHooks(pose, animal) { POSE_HOOK = pose; ANIMAL_HOOK = animal; }
 // ужин за столом (meals.js): идёт, пока герой сидит
 let meal = null;
 export function startMeal(id, at, face, onEnd) { endMeal(); meal = { s: makeMeal(id, at, face, world), t: 0, onEnd }; }
@@ -584,6 +588,7 @@ export function animalPost(an, dt, walking) {
     h.scale.setScalar(Math.max(0.05, 1 - k * 0.92));
     if (k >= 1) { h.removeFromParent(); x.hay = null; }
   }
+  if (ANIMAL_HOOK) ANIMAL_HOOK(an, dt, walking, x, F, pitchAx, bone, rotBoneW);   // [gfx] лечь, подпрыгнуть, порыться, отогнать мух (alive.js)
   sealTouched();
 }
 
