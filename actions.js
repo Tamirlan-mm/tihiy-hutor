@@ -1221,3 +1221,7 @@ const fishScript = (act, opts, r) => ({
 });
 SCRIPTS.fish_wait = fishScript; SCRIPTS.fish_reel = fishScript; SCRIPTS.fish_cast = fishScript;
 
+/* ---------- внешние сценарии (critters.js: куры, утки, пчёлы) ----------
+   addScript(kind, (act, opts, r, H) => сценарий, can(opts)) — как SCRIPTS выше; H — помощники слоя */
+const HELP = { key, EASE, mixClip, clearMixes, world, after, FX, PR };
+export function addScript(kind, fn, can) { SCRIPTS[kind] = (act, opts, r) => fn(act, opts, r, HELP); if (can) CAN[kind] = can; }

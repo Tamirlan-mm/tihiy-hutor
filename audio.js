@@ -143,6 +143,7 @@ async function decodeAt(ab, rate, mono) {
 }
 function need(n) {
   if (BUF[n]) return Promise.resolve(BUF[n]);
+  if (SYNTH[n]) return Promise.resolve(BUF[n] = SYNTH[n]);   // синтезированный в коде (crittersfx.js)
   if (!actx || !FILES.has(n)) return Promise.resolve(null);
   return pending[n] || (pending[n] = fetch(DIR + n + '.mp3')
     .then(r => { if (!r.ok) throw new Error(r.status + ' ' + n); return r.arrayBuffer(); })
@@ -162,6 +163,10 @@ export async function loadAudio() {
   if (!actx) initAudio(); if (!actx) return;
   setTimeout(warm, 2500);
 }
+/* звуки, синтезированные в коде (crittersfx.js: куры, утки, пчёлы): буфер под «именем файла»,
+   дальше как обычный — sfx() по записи в BANK, setLoop() по имени */
+const SYNTH = {};
+export function addSynth(name, buf) { SYNTH[name] = buf; BUF[name] = buf; FILES.add(name); }
 /** Сколько PCM держим в памяти (байты) — для отладки */
 export function audioMemory() { let b = 0, n = 0; for (const k in BUF) { const x = BUF[k]; b += x.length * x.numberOfChannels * 4; n++; } return { buffers: n, pcmMB: +(b / 1e6).toFixed(1), music: 'stream' }; }
 

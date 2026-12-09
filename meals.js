@@ -123,6 +123,49 @@ const DISHES = {
     const drink = mesh(mug, new THREE.CircleGeometry(0.035, 16), new THREE.MeshStandardMaterial({ color: '#6e1730', roughness: 0.15 }), 0, 0.09, 0); drink.rotation.x = -Math.PI / 2; drink.castShadow = false;
     return { tool: 'mug', mug, bite(k) { drink.position.y = 0.09 - 0.08 * k; drink.scale.setScalar(1 - 0.06 * k); drink.visible = k < 0.98; }, scoop: V(-0.02, 0.07, 0.01) };
   },
+  /* ---- из яиц и мёда (critters.js) ---- */
+  // омлет — сложенный полукругом, вилкой по дольке, с зеленью
+  omelet(g) {
+    plate(g, '#e9e2d0', 0.12);
+    const parts = [];
+    for (let i = 0; i < 5; i++) parts.push(mesh(g, new THREE.CylinderGeometry(0.085, 0.085, 0.022, 3, 1, false, i / 5 * Math.PI, Math.PI / 5), M('#f2cf5a', { flat: false }), -0.01, 0.024, 0));
+    const herbs = [];
+    for (let i = 0; i < 7; i++) { const a = (i + 0.5) / 7 * Math.PI, d = 0.025 + rnd() * 0.045, m = mesh(g, new THREE.BoxGeometry(0.012, 0.003, 0.006), M('#4f8a3a'), -0.01 + Math.sin(a) * d, 0.036, Math.cos(a) * d); m.rotation.y = rnd() * 6; m.userData.a = a; herbs.push(m); }
+    return { tool: 'fork', fill: '#f2cf5a', scoop: V(0.03, 0.03, 0),
+      bite(k) { parts.forEach((m, i) => { m.visible = i / parts.length >= k; }); herbs.forEach(m => { m.visible = m.userData.a / Math.PI >= k; }); } };
+  },
+  // блины стопкой, сверху мёд; вилкой — блин за блином
+  bliny(g) {
+    plate(g, '#e9e2d0', 0.12);
+    const stack = [], H = 0.008;
+    for (let i = 0; i < 5; i++) stack.push(mesh(g, new THREE.CylinderGeometry(0.074 - i * 0.002, 0.077, H, 16), M(i % 2 ? '#e8b766' : '#dca456', { flat: false }), (rnd() - 0.5) * 0.01, 0.016 + i * H, (rnd() - 0.5) * 0.01));
+    const honey = mesh(g, new THREE.CylinderGeometry(0.045, 0.05, 0.004, 14), new THREE.MeshStandardMaterial({ color: '#e89a1c', roughness: 0.15 }), 0, 0.014 + 5 * H, 0); honey.castShadow = false;
+    for (let i = 0; i < 3; i++) { const a = i * 2.1, d = new THREE.Mesh(new THREE.SphereGeometry(0.007, 6, 4), honey.material); d.position.set(Math.cos(a) * 0.07, -0.004, Math.sin(a) * 0.07); d.scale.y = 1.8; stack[4].add(d); }   // капли мёда по краю верхнего блина
+    const sc = V(0, 0.016 + 5 * H, 0);
+    return { tool: 'fork', fill: '#e0ad5c', scoop: sc,
+      bite(k) { const n = Math.max(0, Math.ceil(stack.length * (1 - k) - 1e-6)); stack.forEach((m, i) => { m.visible = i < n; }); honey.visible = n > 0; honey.position.y = 0.012 + n * H; sc.y = 0.012 + n * H; } };
+  },
+  // медовик — кусок слоёного торта, руками
+  medovik(g) {
+    plate(g, '#e9e2d0', 0.11);
+    const sl = new THREE.Group(); sl.position.set(0, 0.012, -0.045); g.add(sl);
+    for (let i = 0; i < 7; i++) mesh(sl, new THREE.CylinderGeometry(0.1, 0.1, 0.011, 6, 1, false, -0.42, 0.84), M(i % 2 ? '#f3e3c0' : '#c98a3e', { flat: false }), 0, 0.006 + i * 0.011, 0);
+    mesh(sl, new THREE.CylinderGeometry(0.1, 0.1, 0.004, 6, 1, false, -0.42, 0.84), M('#a8652a'), 0, 0.08, 0);
+    return { tool: 'hand', crumbs: '#c98a3e',
+      piece: () => { const p = new THREE.Group(); for (let i = 0; i < 4; i++) mesh(p, new THREE.BoxGeometry(0.03, 0.011, 0.03), M(i % 2 ? '#f3e3c0' : '#c98a3e'), 0, 0.02 + i * 0.011, 0); return p; },
+      bite(k) { const s = 1 - 0.82 * k; sl.scale.set(s, 1, s); }, scoop: V(0, 0.06, 0.02) };
+  },
+  // сбитень — горячий медовый напиток в кружке, с корицей
+  sbiten(g) {
+    plate(g, '#e9e2d0', 0.1);
+    const cin = mesh(g, new THREE.CylinderGeometry(0.006, 0.006, 0.07, 5), M('#8a4a22'), 0.05, 0.018, -0.03); cin.rotation.set(0, 0.6, Math.PI / 2);
+    const mug = new THREE.Group(); g.add(mug); mug.position.set(-0.02, 0.012, 0.01);
+    mesh(mug, new THREE.CylinderGeometry(0.038, 0.034, 0.1, 16, 1, true), M('#5d7f9e', { side: THREE.DoubleSide, k: 'mug2' }), 0, 0.05, 0);
+    mesh(mug, new THREE.CylinderGeometry(0.034, 0.034, 0.006, 16), M('#5d7f9e'), 0, 0.003, 0);
+    const h = mesh(mug, new THREE.TorusGeometry(0.022, 0.006, 6, 12, Math.PI), M('#4c6c8a'), 0.04, 0.055, 0); h.rotation.z = -Math.PI / 2;
+    const drink = mesh(mug, new THREE.CircleGeometry(0.035, 16), new THREE.MeshStandardMaterial({ color: '#7a3f16', roughness: 0.15 }), 0, 0.09, 0); drink.rotation.x = -Math.PI / 2; drink.castShadow = false;
+    return { tool: 'mug', mug, steam: true, bite(k) { drink.position.y = 0.09 - 0.08 * k; drink.visible = k < 0.98; }, scoop: V(-0.02, 0.07, 0.01) };
+  },
 };
 
 /* ---------- сценарий еды ---------- */
