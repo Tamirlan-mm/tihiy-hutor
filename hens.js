@@ -58,9 +58,11 @@ function buildCoop() {
   for (let i = 0; i < 6; i++) { const t = (i + 0.5) / 6; L.push(box(0.3, 0.025, 0.03, C.dark, [0.45, 0.54 - 0.52 * t + 0.03, 0.7 + 1.0 * t], [ra, 0, 0])); }
   // гнездо сбоку: ящик из досок, перегородка, солома
   const nx = 1.16;
-  L.push(box(0.46, 0.04, 0.96, C.wood2, [nx, 0.76, 0]), box(0.04, 0.42, 0.96, C.wood, [nx + 0.21, 0.95, 0]));
-  for (const z of [-0.46, 0.46]) L.push(box(0.46, 0.42, 0.04, C.wood, [nx, 0.95, z]));
-  L.push(box(0.42, 0.3, 0.03, C.wood2, [nx, 0.9, 0]));
+  // передняя стенка низкая, боковые — скосом от стены курятника: сверху видно солому и яйца
+  L.push(box(0.46, 0.04, 0.96, C.wood2, [nx, 0.76, 0]), box(0.04, 0.24, 0.96, C.wood, [nx + 0.21, 0.86, 0]));
+  const side = (y1, d) => { const sh = new THREE.Shape(); sh.moveTo(0.93, 0.74); sh.lineTo(1.39, 0.74); sh.lineTo(1.39, 0.98); sh.lineTo(0.93, y1); sh.lineTo(0.93, 0.74); return new THREE.ExtrudeGeometry(sh, { depth: d, bevelEnabled: false }); };
+  for (const z of [-0.48, 0.44]) L.push(piece(side(1.18, 0.04), C.wood, { p: [0, 0, z] }));
+  L.push(piece(side(1.02, 0.03), C.wood2, { p: [0, -0.05, -0.015] }));
   for (const z of [-0.23, 0.23]) { L.push(box(0.36, 0.06, 0.38, C.straw, [nx, 0.8, z])); for (let k = 0; k < 6; k++) L.push(box(0.012, 0.012, rand(0.1, 0.16), C.straw, [nx + rand(-0.15, 0.15), 0.84, z + rand(-0.15, 0.15)], [0, rand(0, 3), rand(-0.3, 0.3)], { shade: () => rand(0.85, 1.1) })); }
   for (const z of [-0.36, 0.36]) L.push(box(0.05, 0.05, 0.42, C.dark, [nx + 0.06, 0.6, z], [0, 0, -0.75]));
   // кормушка-корытце
@@ -75,7 +77,7 @@ function buildCoop() {
   // крышка гнезда — отдельно: откидывается, когда собираем яйца
   lid = new THREE.Group(); lid.position.set(0.935, 1.18, 0); g.add(lid);
   const lm = new THREE.Mesh(merged([box(0.52, 0.04, 1.02, C.roof, [0.25, 0, 0]), box(0.04, 0.06, 0.2, C.dark, [0.47, -0.02, 0])]), MAT); lm.castShadow = true; lid.add(lm);
-  lid.rotation.z = -0.22;
+  lid.rotation.z = -0.41;
   // яйца в гнезде
   const eg = new THREE.SphereGeometry(0.03, 8, 6); eg.scale(1, 1.3, 1);
   eggsIM = new THREE.InstancedMesh(eg, new THREE.MeshStandardMaterial({ color: '#f3e6d0', roughness: 0.55 }), 12); eggsIM.count = 0; eggsIM.castShadow = false; eggsIM.frustumCulled = false; g.add(eggsIM);   // число яиц меняется — рамку не пересчитываем
@@ -104,10 +106,11 @@ function buildCoop() {
   const col0 = [[-0.45, 0, 0.78], [0.45, 0, 0.78], [1.2, 0, 0.45], [-0.55, 1.5, 0.45], [1.18, 1.32, 0.24]];
   for (const [x, z, r] of col0) { const p = cw(x, z); G.colliders.push({ x: p.x, z: p.z, r }); HCOL.push({ x: p.x, z: p.z, r: r + 0.1 }); }
   const rp = cw(0.45, 1.2); G.colliders.push({ x: rp.x, z: rp.z, r: 0.3 });   // на лесенку герой не заходит
+  for (const [x, z, r] of [[0.45, 1.05, 0.22], [0.45, 1.45, 0.2]]) { const q = cw(x, z); HCOL.push({ x: q.x, z: q.z, r }); }   // куры поднимаются по ней, а не проходят сквозь
 }
 const HCOL = [];   // от чего куры отходят (курятник и вещи у него; ближние коллайдеры мира — в build)
 
-export function setLid(a) { if (lid) lid.rotation.z = -0.22 + a * 1.85; }   // 0 — закрыта (скат наружу), 1 — откинута к стене
+export function setLid(a) { if (lid) lid.rotation.z = -0.41 + a * 2.0; }   // 0 — закрыта (скат наружу), 1 — откинута к стене
 export const lidObj = () => lid;
 export function showEggs(n) { if (eggsIM) eggsIM.count = clamp(n, 0, 12); }
 export function refreshNest() {
