@@ -25,7 +25,8 @@ import * as THREE from 'three';
      (рассеянный закатный свет) — LightShadow.intensity, есть в three r170.
 
    initSunlight({ sun, shadowCache, getQuality, fpsCap }) → {
-     update(ang, elev, center, moonDir) → { k, moon, dir }   (k — множитель яркости прямого света)
+     update(ang, elev, center, moonDir, place) → { k, moon, dir }   (k — множитель яркости прямого света)
+     place(dir, center, dist) — поставить свет по своему направлению (дом изнутри), с теми же ступеньками
      skyDir(ang, elev, out)  — где рисовать диск солнца на небе (настоящее положение)
      stats }
    ================================================================= */
@@ -52,36 +53,45 @@ export function initSunlight({ sun, shadowCache, getQuality, fpsCap = () => 60 }
   // смещение кончика тени предмета высотой HREF при смене направления света a → b, м
   const tipShift = (a, b) => HREF * Math.hypot(a.x / a.y - b.x / b.y, a.z / a.y - b.z / b.y);
 
-  function update(ang, elev, center, moonDir) {
-    frame++;
-    const moon = elev <= SUN_OFF;
-    if (moon) want.copy(moonDir).normalize();
-    else want.set(Math.cos(ang) * 0.9, smax(elev, EMIN, EK), 0.45).normalize();
-    res.k = moon ? moonFade(elev) : sunFade(elev); res.moon = moon;
-
+  // свет к направлению want: перезапекаем, когда кончик тени ушёл на ~точку карты (или герой отошёл на 4 м)
+  function stepTo(w, center, k, moon, dist) {
     const sc = sun.shadow.camera, texel = (sc.right - sc.left) / sun.shadow.mapSize.x;
-    const shift = ref.ok ? tipShift(ref.d, want) : Infinity;
+    const shift = ref.ok ? tipShift(ref.d, w) : Infinity;
     const far = !ref.ok || Math.hypot(center.x - ref.c.x, center.z - ref.c.z) > 4 || Math.abs(center.y - ref.c.y) > 0.5;
     // бюджет: тусклый свет — тень бледная, шаг можно крупнее; кадров между запеканиями — по уровню графики
-    const q = getQuality(), thr = texel * STEP_TEXELS / Math.max(0.25, res.k);
+    const q = getQuality(), thr = texel * STEP_TEXELS / Math.max(0.25, k);
     const minFrames = Math.max(1, Math.round(fpsCap() / (BAKES_PER_SEC[q.level] || 15)), q.live ? q.live.shadowEvery : 1);
     const due = shift > thr && frame - ref.frame >= minFrames;
     if (far || moon !== ref.moon || due) {
       if (far) stats.recenters++;
       stats.lastShift = shift; stats.bakes++;
-      ref.d.copy(want); ref.moon = moon; ref.ok = true; ref.frame = frame;
+      ref.d.copy(w); ref.moon = moon; ref.ok = true; ref.frame = frame;
       // центр — к сетке точек карты теней: при переносе края теней не «переливаются»
-      sx.crossVectors(UP, want).normalize(); sy.crossVectors(want, sx);
+      sx.crossVectors(UP, w).normalize(); sy.crossVectors(w, sx);
       const cx = center.dot(sx), cy = center.dot(sy);
       ref.c.copy(center).addScaledVector(sx, Math.round(cx / texel) * texel - cx).addScaledVector(sy, Math.round(cy / texel) * texel - cy);
       shadowCache.invalidate();
     }
-    sun.position.copy(ref.c).addScaledVector(ref.d, 50); sun.target.position.copy(ref.c);
+    sun.position.copy(ref.c).addScaledVector(ref.d, dist); sun.target.position.copy(ref.c);
+  }
+
+  // place = false — светом сейчас распоряжается дом изнутри (см. place ниже), считаем только направление и яркость
+  function update(ang, elev, center, moonDir, place = true) {
+    frame++;
+    const moon = elev <= SUN_OFF;
+    if (moon) want.copy(moonDir).normalize();
+    else want.set(Math.cos(ang) * 0.9, smax(elev, EMIN, EK), 0.45).normalize();
+    res.k = moon ? moonFade(elev) : sunFade(elev); res.moon = moon;
+    if (!place) return res;
+    stepTo(want, center, res.k, moon, 50);
     // у самого низкого солнца свет рассеянный — тень чуть прозрачнее; лунная — тоже мягче
     sun.shadow.intensity = moon ? 0.85 : 0.82 + 0.18 * smooth(0.04, 0.3, elev);
     return res;
   }
+  // свет в окна дома изнутри (interior.js): те же ступеньки, иначе запечённую тень пришлось бы обновлять каждый кадр
+  const want2 = new THREE.Vector3();
+  function place(dir, center, dist = 30) { stepTo(want2.copy(dir).normalize(), center, 1, false, dist); sun.shadow.intensity = 1; }
   // настоящее положение солнца — для неба (диск садится за горизонт, а не «висит» на нижнем пределе света)
   function skyDir(ang, elev, out) { return out.set(Math.cos(ang) * 0.9, elev, 0.45).normalize(); }
-  return { update, skyDir, stats, get ref() { return ref; } };
+  return { update, place, skyDir, stats, get ref() { return ref; } };
 }

@@ -11,6 +11,7 @@ import * as THREE from 'three';
         телефон и слабое → «средняя», совсем слабое → «низкая», ПК → «высокая».
    2) Частота кадров: 30 или 60 (пауза → «Кадры»), запоминается.
       По умолчанию на телефоне и планшете — 30 (меньше греется), на ПК — 60.
+      Окно без фокуса или полторы минуты без касаний/клавиш/мыши — не чаще 30.
       ?fps=N в адресе — принудительно (для отладки, 0 — без ограничения).
       frameGate(now) — рисовать ли этот вызов requestAnimationFrame: рисуем
       каждый k-й, k = частота экрана / цель (на 120 Гц и цели 30 — каждый 4-й).
@@ -81,15 +82,25 @@ const gate = { div: 1, n: 0, last: 0, est: [], hz: 60 };
 // окно игры не в фокусе (игрок в другой программе, а хутор виден рядом) — хватит и 30 кадров
 let focused = typeof document === 'undefined' || document.hasFocus();
 if (typeof addEventListener === 'function') {
-  const onFocus = v => { if (focused === v) return; focused = v; gate.div = divFor(gate.hz); fpsSubs.forEach(f => { try { f(capNow()); } catch (e) {} }); };
+  const onFocus = v => { if (focused === v) return; focused = v; notify(); };
   addEventListener('focus', () => onFocus(true));
   addEventListener('blur', () => onFocus(false));
 }
-/** цель кадров сейчас (с учётом фокуса окна) */
-export const capNow = () => { const f = getFps(); return f > 0 && !focused ? Math.min(f, 30) : f; };
+// игрок ничего не трогает полторы минуты (засмотрелся на закат или отошёл, а ноутбук остался открытым) —
+// тоже 30; любое касание, клавиша или движение мыши сразу возвращают выбранную частоту
+const IDLE_MS = 90000;
+let lastInput = typeof performance !== 'undefined' ? performance.now() : 0, idle = false;
+const notify = () => { gate.div = divFor(gate.hz); fpsSubs.forEach(f => { try { f(capNow()); } catch (e) {} }); };
+if (typeof addEventListener === 'function') {
+  const poke = () => { lastInput = performance.now(); if (idle) { idle = false; notify(); } };
+  for (const ev of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart']) addEventListener(ev, poke, { passive: true, capture: true });
+}
+/** цель кадров сейчас: выбранная, но не больше 30, если окно не в фокусе или игрок давно ничего не трогал */
+export const capNow = () => { const f = getFps(); return f > 0 && (!focused || idle) ? Math.min(f, 30) : f; };
 function divFor(hz) { const cap = capNow(); return cap > 0 && hz >= cap * 1.6 ? Math.round(hz / cap) : 1; }
 export function frameGate(now) {
   if (getFps() <= 0) return true;
+  if (!idle && now - lastInput > IDLE_MS) { idle = true; notify(); }
   const d = now - gate.last; gate.last = now;
   if (d > 2 && d < 50) {
     gate.est.push(d);
@@ -97,7 +108,7 @@ export function frameGate(now) {
   }
   return ++gate.n % gate.div === 0;
 }
-export const gateInfo = () => ({ hz: Math.round(gate.hz), div: gate.div, fps: getFps(), focused });
+export const gateInfo = () => ({ hz: Math.round(gate.hz), div: gate.div, fps: getFps(), cap: capNow(), focused, idle });
 if (typeof window !== 'undefined') window.__hutorPerf = { DEVICE, gateInfo, getFps, setFps, autoLevel };
 
 /* ---------------- общая геометрия у InstancedMesh ---------------- */

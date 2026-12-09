@@ -674,7 +674,8 @@ export function initInterior(G) {
     const t = clamp((h - 5.5) / 15, 0, 1), az = Math.PI * t;
     sunDir.set(Math.cos(az), 0.42 + Math.sin(az) * 0.35, -Math.sin(az) * 0.9).normalize();
     center.set(ROOM.x, 0, ROOM.z);
-    G.sun.position.copy(center).addScaledVector(sunDir, 30); G.sun.target.position.copy(center);
+    if (G.placeSun) G.placeSun(sunDir, center, 30);   // [perf] ступеньками: запечённая тень комнаты не обновляется каждый кадр
+    else { G.sun.position.copy(center).addScaledVector(sunDir, 30); G.sun.target.position.copy(center); }
     G.sun.intensity = day * 2.6 * (1 - rainK * 0.6) + (1 - day) * 0.25;
     G.hemi.color.set('#ffe0b8'); G.hemi.groundColor.set('#4a3020');
     G.hemi.intensity = 0.36 + day * (0.95 - rainK * 0.3);

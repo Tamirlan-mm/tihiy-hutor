@@ -1045,7 +1045,7 @@ function updateLight(hOverride) {
   scene.fog.color.copy(hor); scene.fog.near = rainK ? 14 : 35; scene.fog.far = rainK ? 170 : 470;
   ENV.hor.copy(hor); ENV.sun.copy(sc); ENV.dayF = dayF; ENV.rain = rainK > 0;
   // [perf] направление света, плавная смена солнце→луна, перезапекание тени без рывков — sunlight.js
-  const lit = sunlight.update(ang, elev, P ? P.g.position : MENU_FOCUS, skyU.moonDir.value), sd = lit.dir;
+  const lit = sunlight.update(ang, elev, P ? P.g.position : MENU_FOCUS, skyU.moonDir.value, !IN.inside), sd = lit.dir;   // в доме свет ставит interior.js (placeSun)
   sunlight.skyDir(ang, elev, skyU.sunDir.value);
   sun.color.copy(sc); sun.intensity = pal('sunI') * (1 - rainK * 0.6) * lit.k;
   hemi.color.copy(pal('hemiS')); hemi.groundColor.copy(pal('hemiG')); hemi.intensity = pal('hemiI') * (1 - rainK * 0.15);
@@ -1648,6 +1648,7 @@ X.init({
 const IN = initInterior({
   scene, camera, T, make, loadPack, inter, CROPS, PRODUCTS, SND, coinsW, plural, clockStr, $, fade: $('fade'),
   get S() { return S; }, get P() { return P; }, get dayF() { return dayF; }, get rain() { return rain; }, sky, stars, sun, hemi, camPos, camLook,
+  placeSun: (dir, c, dist) => sunlight.place(dir, c, dist),   // [perf] свет в окна — ступеньками, как снаружи (sunlight.js)
   cam: { get yaw() { return camYaw; }, set yaw(v) { camYaw = v; }, get pitch() { return camPitch; }, set pitch(v) { camPitch = v; }, get dist() { return camDist; }, set dist(v) { camDist = v; } },
   sfx, toast, info, popAt, updateBar, updateHud, progress, save, sleep, actAnim, sitAt, startMeal: (id, at, face, onEnd) => AC.startMeal(id, at, face, onEnd), lock: s => { busy = s; busyFn = null; },
   lieDown: b => CH.lieDown(b), getUp: () => CH.getUp(),
