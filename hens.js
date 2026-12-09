@@ -245,11 +245,11 @@ function seekGrain(h) {
   if (i < 0) return false;
   h.grain = i; const p = K.grains.pos(i); h.tx = p.x; h.tz = p.z; setState(h, 'eat', 12); return true;
 }
-export function onScatter() { for (const h of hens) if (!h.inside && h.st !== 'toCoop' && h.st !== 'out') { h.st = 'idle'; h.t = rand(0.1, 0.9); h.rush = true; } }
+export function onScatter() { let n = 0; for (const h of hens) if (!h.inside && h.st !== 'toCoop' && h.st !== 'out') { h.st = 'idle'; h.t = rand(0.1, 0.9); h.rush = true; if (!n++) K.say('hen', h.x, h.z, 0.9); } }   // первая сбегается с радостным «ко-ко»
 
 let alarmT = 0, songQ = [];
 export function update(dt, gdt, P, vis, hear = vis) {
-  const play = G.mode === 'play', night = nightNow();
+  const play = G.mode === 'play', night = nightNow() || (play && G.S.rain > 0);   // в дождь куры тоже прячутся в курятник
   alarmT -= dt;
   const pv = P ? (P.vel || 0) : 0;
   for (const h of hens) {

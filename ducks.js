@@ -138,22 +138,27 @@ function seekFood(d) {
   if (i < 0) return false;
   d.grain = i; const p = K.grains.pos(i); d.tx = p.x; d.tz = p.z; setState(d, 'feed', 14); return true;
 }
-export function onScatter() { for (const d of ducks) if (d.land < 0.5 && d.st !== 'dive') { d.st = 'float'; d.t = rand(0.2, 1.2); d.rush = true; } else if (d.land >= 0.5) { d.st = 'toWater'; d.t = 10; } }
+export function onScatter() { if (ducks.length) K.say('duck', POND.x, POND.z - 2, 0.85); for (const d of ducks) if (d.land < 0.5 && d.st !== 'dive') { d.st = 'float'; d.t = rand(0.2, 1.2); d.rush = true; } else if (d.land >= 0.5) { d.st = 'toWater'; d.t = 10; } }
 
 export function update(dt, P, vis, hear = vis) {
+  const h = G.mode === 'play' ? (G.S.min / 60) % 24 : 18.75;
+  night = h >= 21.3 || h < 5.3;
   for (const d of ducks) {
     d.t -= dt;
     think(d, dt, P);
     move(d, dt, P);
-    if (G.mode === 'play' && hear && (d.quack -= dt) <= 0) {
+    if (G.mode === 'play' && hear && !night && (d.quack -= dt) <= 0) {
       d.quack = rand(10, 32);
       if (d.st !== 'dive' && d.st !== 'dabble') { K.say(d.rec.c === 'drake' ? 'drake' : 'duck', d.x, d.z, rand(0.55, 0.9)); d.quacking = 0.5; }
     }
   }
   if (vis) pose(dt);
 }
+let night = false;
 function think(d, dt, P) {
   const water = d.land < 0.5;
+  // ночью утки спят на воде, спрятав клюв под крыло
+  if (night && d.st !== 'rest' && d.st !== 'dive') { if (water) setState(d, 'rest', rand(30, 90)); else if (d.st !== 'toWater') setState(d, 'toWater', 15); }
   // герой рядом на берегу — утка уходит в воду
   if (!water && P && d.st !== 'toWater' && Math.hypot(P.g.position.x - d.x, P.g.position.z - d.z) < 1.5 && (P.vel || 0) > 0.5) { setState(d, 'toWater', 10); K.say('flutter', d.x, d.z, 0.4); d.flapT = 0.6; }
   switch (d.st) {
@@ -188,7 +193,7 @@ function think(d, dt, P) {
       if (d.t < 1 && !d.dropped && K.featherReady()) { d.dropped = true; K.dropFeather(d.x + Math.cos(d.yaw) * 0.15, d.z - Math.sin(d.yaw) * 0.15, d.rec.c); }
       if (d.t <= 0) { d.dropped = false; setState(d, 'stand', rand(1, 3)); }
     } break;
-    case 'rest': if (d.t <= 0) setState(d, 'stand', rand(1, 2)); break;
+    case 'rest': if (d.t <= 0) setState(d, d.land < 0.5 ? 'float' : 'stand', rand(1, 2)); break;
     case 'toWater': {
       const a = Math.atan2(d.z - POND.z, d.x - POND.x), p = polar(a, pondR(a) - 0.9); d.tx = p.x; d.tz = p.z;
       if (inWater(d.x, d.z, 0.5)) { setState(d, 'float', rand(1, 3)); K.ripple(d.x, d.z, 0.5); }
