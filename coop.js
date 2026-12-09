@@ -699,6 +699,7 @@ export function update(dt) {
   if (C.pendingHost && G.mode === 'play' && !C.role) { C.pendingHost = false; openRoom(); }
   if (!C.role) return;
   if (C.role === 'guest' && G.S.min >= 26 * 60) G.S.min = 26 * 60 - 1;   // ночь наступит у хозяина
+  if (!C.remotes.size) return;   // хозяин ждёт гостей — считать нечего
   if (C.role === 'host') holdAnimals();
   updateRemotes(dt);
 }
