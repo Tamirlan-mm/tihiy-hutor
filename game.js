@@ -1034,14 +1034,14 @@ function updateLight(hOverride) {
   const ang = Math.PI * (h - 5) / 15, elev = Math.sin(ang);
   dayF = smooth(-0.05, 0.3, elev);
   palK = [smooth(-0.26, -0.02, elev), smooth(-0.04, 0.12, elev), smooth(0.14, 0.55, elev)];
-  const rainK = S.rain > 0 ? 0.55 : 0;
+  const rainK = SEA.rainK(S);   // 0…0,55 плавно: небо сереет до дождя и проясняется после (seasons.js)
   const top = pal('top'), hor = pal('hor'), sc = pal('sun');
   if (rainK) { const grey = new THREE.Color('#8e979e').multiplyScalar(0.35 + 0.65 * dayF); top.lerp(grey, rainK); hor.lerp(grey, rainK); }
   const golden = (1 - smooth(0.08, 0.5, elev)) * smooth(-0.12, 0.02, elev);
   skyU.top.value.copy(top); skyU.hor.value.copy(hor); skyU.sunCol.value.copy(sc).multiplyScalar(smooth(-0.06, 0.04, elev) * Math.max(0, 1 - rainK * 1.5));
   skyU.uGold.value = golden * (1 - rainK); skyU.uMoon.value = (1 - smooth(-0.2, 0.05, elev)) * (1 - rainK);
-  scene.fog.color.copy(hor); scene.fog.near = rainK ? 14 : 35; scene.fog.far = rainK ? 170 : 470;
-  ENV.hor.copy(hor); ENV.sun.copy(sc); ENV.dayF = dayF; ENV.rain = rainK > 0;
+  scene.fog.color.copy(hor); scene.fog.near = lerp(35, 14, rainK / 0.55); scene.fog.far = lerp(470, 170, rainK / 0.55);   // плавно (seasons.js)
+  ENV.hor.copy(hor); ENV.sun.copy(sc); ENV.dayF = dayF; ENV.rain = S.rain > 0;
   const sd = elev > -0.05 ? new THREE.Vector3(Math.cos(ang) * 0.9, Math.max(elev, 0.12), 0.45) : skyU.moonDir.value.clone();
   sd.normalize(); skyU.sunDir.value.copy(elev > -0.05 ? sd : new THREE.Vector3(Math.cos(ang) * 0.9, elev, 0.45).normalize());
   // свет стоит ступеньками: центр — пока герой не отошёл на 4 м, направление — пока солнце не сдвинулось на ~0,6°,
@@ -1067,7 +1067,8 @@ function updateLight(hOverride) {
   flies.material.opacity = smooth(0.4, 0.9, night) * (1 - rainK) * 0.95;
   ENV.golden = golden; ENV.night = 1 - smooth(-0.22, 0.04, elev); ENV.elev = elev; ENV.sunDir = sd; ENV.hour = h; ENV.rainK = rainK;
   ENV.inside = IN.inside; ENV.focus = P && mode !== 'menu' ? P.g.position : MENU_FOCUS; ENV.hearth = !!(S.house && S.house.fire);
-  post.setEnv({ golden: golden * (1 - rainK), night: ENV.night, rain: rainK > 0, inside: IN.inside, menu: mode === 'menu' });
+  const oc = ENV.ocK || 0;   // пасмурность: туман, снегопад, гроза (seasons.js, прошлый кадр); rain — вес 0…1, а не да/нет
+  post.setEnv({ golden: golden * (1 - rainK) * (1 - oc), night: ENV.night, rain: Math.max(rainK / 0.55, oc), inside: IN.inside, menu: mode === 'menu' });
 }
 function clockStr() { const m = Math.floor(S.min) % (24 * 60); return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(Math.floor(m % 60 / 10) * 10).padStart(2, '0'); }
 
@@ -1426,7 +1427,7 @@ function frameInner() {
     flies.geometry.attributes.position.needsUpdate = true;
   }
   // дождь
-  rain.material.opacity = S.rain > 0 ? 0.45 : Math.max(0, rain.material.opacity - dt);
+  rain.material.opacity = S.rain > 0 ? Math.min(0.45, rain.material.opacity + dt * 0.3) : Math.max(0, rain.material.opacity - dt);   // струи появляются за полторы секунды
   if (rain.material.opacity > 0) {
     rain.position.set(pp.x, 0, pp.z); const p = rain.geometry.attributes.position.array;
     for (let i = 0; i < p.length; i += 6) { p[i + 1] -= dt * 16; p[i + 4] -= dt * 16; if (p[i + 4] < 0) { p[i + 1] += 22; p[i + 4] += 22; } }

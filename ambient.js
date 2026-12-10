@@ -312,7 +312,7 @@ export function initAmbient(ctx) {
   function update(dt, env) {
     if (!built) return;
     U.uTime.value += dt; U.uScale.value = pointsScale();
-    const B = built, h = ((env.hour ?? 12) % 24 + 24) % 24, day = env.dayF ?? 1, rain = env.rainK || 0, dry = rain > 0 ? 0 : 1;
+    const B = built, h = ((env.hour ?? 12) % 24 + 24) % 24, day = env.dayF ?? 1, rain = env.rainK || 0, dry = 1 - Math.min(1, rain / 0.55);   // rainK плавный (seasons.js)
     const inside = !!env.inside; root.visible = !inside;
     if (inside) return;
     const focus = env.focus || camera.position, wind = 0.35 + Math.sin(U.uTime.value * 0.11) * 0.2;

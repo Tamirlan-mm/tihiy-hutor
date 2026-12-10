@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { heightAt, pathMaterial } from './world.js';
 import { GROUND_FOG } from './style.js';
 import { getCtx, playBuffer, setLoop } from './audio.js';
-import { PLOTS } from './orchard.js';
+import { PLOTS, TREES } from './orchard.js';
 import { POND, pondR } from './pond.js';
 import { eyePosition } from './character.js';
 
@@ -89,11 +89,12 @@ vec3 seaAutumn( vec3 w ) {   // у каждого дерева свой отте
 // цвета — в линейном пространстве (как diffuseColor в шейдере)
 const LITE = typeof matchMedia === 'function' && matchMedia('(pointer:coarse)').matches;   // телефон: снег дешевле
 const FRAG_STD = (LITE ? '#define SEA_LITE\n' : '') + `
-#if ! defined( NO_SNOW ) && ! defined( USE_SKINNING )
+#ifndef NO_SNOW   // NO_SNOW: вода, лёд, грядки, а ещё герои и животные (USE_SKINNING во фрагментном шейдере нет — см. SkinnedMesh ниже)
 {
 	vec3 seaW = seaWorld();
 #ifdef SEA_THIN
-	if ( uSeaLeaf.y > .001 && seaN( seaW.xz * 1.3 + seaW.y * vec2( .9, -.6 ) ) * .8 + seaH( floor( seaW.xz * 6. + seaW.y * 5. ) ) * .2 < uSeaLeaf.y ) discard;
+	// пятна мелкие (~30 см): крона и куст редеют дырами, а силуэт остаётся (тень от склеенных прокси — полная)
+	if ( uSeaLeaf.y > .001 && seaN( seaW.xz * 3.2 + seaW.y * vec2( 2.2, -1.5 ) ) * .8 + seaH( floor( seaW.xz * 9. + seaW.y * 7. ) ) * .2 < uSeaLeaf.y ) discard;
 #endif
 #ifdef SEA_LEAF
 	if ( uSeaLeaf.x > .001 ) {
@@ -102,9 +103,25 @@ const FRAG_STD = (LITE ? '#define SEA_LITE\n' : '') + `
 		diffuseColor.rgb = mix( diffuseColor.rgb, seaRecolor( diffuseColor.rgb, au, 1.3 ), ak );
 	}
 	diffuseColor.rgb *= mix( vec3( 1. ), vec3( 1.04, 1.16, .74 ), uSeaLeaf.w );
-	if ( uSeaLeaf.z > .001 ) {   // цветение: яблони белые, вишни розовые
+#endif
+#ifdef SEA_BLOOM
+	if ( uSeaLeaf.z > .001 ) {   // цветение
+	#if SEA_BLOOM == 1
+		// лесные деревья: одни цветут розовым, другие белым (по шуму координат — соседние деревья по-разному)
 		float bl = smoothstep( .5, .68, seaN( seaW.xz * 2.6 + seaW.y * 2.1 ) ) * step( .3, seaH( floor( seaW.xz * 9. + seaW.y * 7. ) ) );
 		vec3 pc = mix( vec3( .93, .50, .60 ), vec3( .96, .92, .88 ), step( .5, seaN( seaW.xz * .17 + 11. ) ) );
+	#else
+		// сад (orchard.js): крона маленькая — цветы точками (шарики в ячейках 3D-сетки ~14 см, где грань крону
+		// пересекает — там цветок) и лёгкий светлый налёт, чтобы издали крона светлела; яблоня бело-розовая, апельсин белый
+		vec3 q = seaW * 7., qi = floor( q ), qf = fract( q ) - .5;
+		vec3 qo = vec3( seaH( qi.xz + qi.y * vec2( 7.1, 3.7 ) ), seaH( qi.zx + qi.y * vec2( 2.9, 8.3 ) ), seaH( qi.xy + qi.z * vec2( 5.3, 1.9 ) ) ) - .5;
+		float bl = max( ( 1. - smoothstep( .27, .34, length( qf - qo * .3 ) ) ) * step( .28, seaH( qi.xz * 1.7 + qi.y * vec2( 3.1, 11.7 ) ) ), .16 );
+		#if SEA_BLOOM == 2
+		vec3 pc = vec3( .98, .72, .78 );
+		#else
+		vec3 pc = vec3( .98, .96, .9 );
+		#endif
+	#endif
 		diffuseColor.rgb = mix( diffuseColor.rgb, pc * .85, bl * uSeaLeaf.z );
 	}
 #endif
@@ -194,8 +211,9 @@ const thunder = { near: [], far: [] };
 
 /* ---------- календарь ---------- */
 // s — сезон (0 весна … 3 зима), d — день сезона (0…6), t — d + доля дня (06:00 → 0, 02:00 → 1)
+const d0 = S => typeof S.seaD0 === 'number' ? S.seaD0 : 1;   // 0 — законное смещение (старое сохранение на 7-м дне)
 function yearPos(S, add = 0) {
-  const yd = ((((S.day + add - (S.seaD0 || 1)) % YEAR) + YEAR) % YEAR) | 0, s = Math.floor(yd / SEASON_LEN), d = yd % SEASON_LEN;
+  const yd = ((((S.day + add - d0(S)) % YEAR) + YEAR) % YEAR) | 0, s = Math.floor(yd / SEASON_LEN), d = yd % SEASON_LEN;
   const frac = add ? 0 : clamp((S.min - G.DAY_START) / (20 * 60), 0, 1);
   return { s, d, t: d + frac, frac };
 }
@@ -214,6 +232,18 @@ function roll(y) {
   return { k: 'clear', s, at: 0, len: 0, i: 0 };
 }
 const endMin = w => w.at + w.len * G.MIN_PER_SEC;   // len — в секундах игрового времени (как S.rain)
+// сила дождя для неба, тумана и цвета кадра (game.js, updateLight) — плавно, а не ступенькой 0 → 0,55:
+// за 25 игровых минут до дневного дождя небо сереет заранее, после дождя 25 минут проясняется
+const RAIN_K = 0.55;
+export function rainK(S) {
+  if (!S) return 0;
+  if (S.rain > 0) return RAIN_K;
+  const w = S.wx;
+  if (!G || !w || (w.k !== 'rain' && w.k !== 'storm')) return 0;
+  if (w.st === 0) return RAIN_K * sm(w.at - 25, w.at, S.min);
+  const e = stormEnd > -1e8 ? stormEnd : endMin(w);
+  return RAIN_K * (1 - sm(e, e + 25, S.min));
+}
 const hh = m => String(Math.round(m / 60) % 24).padStart(2, '0') + ':00';
 function wxText(w, s) {
   if (w.k === 'rain') return w.at <= G.DAY_START ? 'с утра дождь — он сам польёт грядки' : `дождь около ${hh(w.at)} — он сам польёт грядки`;
@@ -258,22 +288,22 @@ export function morningNote() {
 /* ---------- игровой смысл ---------- */
 // рост грядки днём: весной быстрее, зимой без парника (ур. 4) вдвое медленнее
 export function growMul(b) {
-  if (!G || !G.S || !G.S.seaD0) return 1;
-  const s = yearPos(G.S).s;
+  if (!G || !G.S || typeof G.S.seaD0 !== 'number') return 1;
+  const s = P.s;   // считается раз в 0,25 с (computeParams); growMul зовут каждый кадр для каждой грядки
   if (s === 3) return (b && b.lv >= 4) ? 1 : 0.5;
   return s === 0 ? 1.15 : 1;
 }
 // цена в лавке: осенью урожай с грядок +25 %, зимой шерсть и молоко +20 %
 export function sell(id, base) {
-  if (!G || !G.S || !G.S.seaD0) return base;
-  const s = yearPos(G.S).s;
+  if (!G || !G.S || typeof G.S.seaD0 !== 'number') return base;
+  const s = P.s;
   if (s === 2 && G.CROPS[id]) return Math.round(base * 1.25);
   if (s === 3 && (id === 'wool' || id === 'milk')) return Math.round(base * 1.2);
   return base;
 }
 export function shopRows(tab, rows) {
-  if (!G || !G.S || !G.S.seaD0) return;
-  const s = yearPos(G.S).s;
+  if (!G || !G.S || typeof G.S.seaD0 !== 'number') return;
+  const s = P.s;
   if (tab === 'sell' && s === 2) rows.unshift({ html: '<p class="sea-note">Осенняя ярмарка: урожай с грядок дороже на четверть.</p>' });
   if (tab === 'sell' && s === 3) rows.unshift({ html: '<p class="sea-note">Зима: шерсть и молоко дороже на пятую часть.</p>' });
   if (tab === 'seeds' && s === 3) rows.unshift({ html: '<p class="sea-note">Зимой обычные грядки растут вдвое медленнее. В парнике (улучшение ур. 4) — как летом.</p>' });
@@ -284,11 +314,11 @@ export function shopRows(tab, rows) {
 function computeParams(S) {
   const y = yearPos(S), f = y.frac, w = S.wx || { k: 'clear' };
   // самая первая весна новой игры: зимы до неё не было — начинаем сразу с цветущих садов
-  const first = y.s === 0 && S.day - (S.seaD0 || 1) < YEAR, t = first ? Math.max(y.t, 1.6) : y.t;
+  const first = y.s === 0 && S.day - d0(S) < YEAR, t = first ? Math.max(y.t, 1.6) : y.t;
   Object.assign(P, { snow: 0, gLeaf: 0, gFlow: 0, lAut: 0, lThin: 0, lBloom: 0, lFresh: 0, gDry: 0, gThin: 0, gFresh: 0, flowers: true, s: y.s, t });
   if (y.s === 0) {          // весна: снег сходит в первый день, сады цветут, трава зеленеет
     if (y.d === 0 && !first) P.snow = 0.82 * (1 - sm(0, 0.5, f));
-    P.lThin = 0.3 * (1 - sm(0, 1.5, t)); P.lAut = 0.5 * (1 - sm(0, 0.8, t));
+    P.lThin = 0.4 * (1 - sm(0, 1.5, t)); P.lAut = 0.5 * (1 - sm(0, 0.8, t));
     P.lBloom = sm(-0.6, 0.9, t) * (1 - sm(4.6, 6.9, t)); P.lFresh = sm(0, 1.2, t);
     P.gDry = 0.65 * (1 - sm(0, 1.3, t)); P.gThin = 0.4 * (1 - sm(0, 1.2, t)); P.gFresh = sm(0.6, 2, t);
     P.gFlow = sm(0.8, 2.2, t); P.gLeaf = first ? 0 : 0.35 * sm(0.05, 0.5, t) * (1 - sm(0.6, 1.2, t)); P.flowers = t > 1.1;   // из-под снега — прошлогодние листья
@@ -296,11 +326,12 @@ function computeParams(S) {
     P.lFresh = 1 - sm(0, 2, t); P.gFresh = 1 - sm(0, 2.5, t); P.gFlow = 1 - sm(0, 3, t);
     P.lAut = 0.14 * sm(5.3, 7, t); P.gDry = 0.22 * sm(3.5, 7, t);
   } else if (y.s === 2) {   // осень: листва желтеет, к концу редеет, листья на земле, иней в последнее утро
-    P.lAut = 0.15 + 0.85 * sm(0, 2.6, t); P.lThin = 0.55 * sm(3.4, 7, t);
+    P.lAut = 0.15 + 0.85 * sm(0, 2.6, t); P.lThin = 0.4 * sm(3.4, 7, t);
     P.gDry = 0.25 + 0.5 * sm(0, 4, t); P.gThin = 0.15 * sm(4.5, 7, t); P.gLeaf = sm(0.4, 3.6, t); P.flowers = t < 3;
     if (y.d === 6) P.snow = 0.2 * (1 - sm(0.03, 0.2, f));
   } else {                  // зима: снег, голые деревья, сухая трава под снегом
-    P.lAut = 1; P.lThin = 0.55 + 0.27 * sm(0, 1.4, t); P.gDry = 1; P.gThin = 0.6; P.gLeaf = y.d === 0 ? 0.4 * (1 - sm(0, 0.6, f)) : 0; P.flowers = false;   // листья на земле скрываются под снегом
+    P.lAut = 1; P.lThin = 0.4 + 0.12 * sm(0, 1.4, t);   // не больше ~половины: силуэт куста и дерева остаётся под своей тенью (тени — от склеенных прокси)
+    P.gDry = 1; P.gThin = 0.6; P.gLeaf = y.d === 0 ? 0.4 * (1 - sm(0, 0.6, f)) : 0; P.flowers = false;   // листья на земле скрываются под снегом
     let cover = 0.84;
     if (y.d === 0) cover = w.k === 'snow' ? 0.84 * sm(w.at, w.at + 140, S.min) : 0.84 * sm(0, 0.3, f);
     if (w.k === 'snow' && S.min > w.at) cover += 0.14 * w.i * sm(w.at, w.at + 90, S.min);   // свежий снег сверху
@@ -320,6 +351,33 @@ export function init(ctx) { G = ctx; window.__hutorSeasons = DBG; }
 
 // разметка материалов define'ами — один раз, до первой компиляции шейдеров
 function def(m, key, val = '') { if (m.defines && m.defines[key] === val) return; m.defines = Object.assign({}, m.defines, { [key]: val }); m.needsUpdate = true; }
+/* ---------- что снег не трогает ----------
+   Подвижное (userData.dyn — поплавок, удочка, пойманная рыба), плавающее (userData.noSnow — кувшинки),
+   герои и животные со всем, что у них в руках: снег лежит по мировым координатам и «съезжал» бы с них,
+   а волосы и шляпа белели. Во фрагментном шейдере three.js нет USE_SKINNING, поэтому такие материалы
+   метятся define'ом NO_SNOW: при постройке, при добавлении (событие childadded) и у персонажа — прямо
+   перед первой отрисовкой (до выбора программы). Так подхватываются и те, кто появится позже:
+   createCharacter клонирует материалы, spawnAnimal, реквизит в руке, гости. */
+const markNS = m => { if (m && m.isMeshStandardMaterial) def(m, 'NO_SNOW'); };
+const onQuietAdd = e => quietMats(e.child, markNS, true);
+const quietRoots = new WeakSet();
+function quietRoot(o) { if (quietRoots.has(o)) return; quietRoots.add(o); o.addEventListener('childadded', onQuietAdd); }
+function quietMats(o, fn, on = false) {
+  const own = !!(o.userData.dyn || o.userData.noSnow);
+  if (own) quietRoot(o);   // то, что добавят в него позже (удочка пересобирается при покупке новой)
+  on = on || own || !!o.isSkinnedMesh;
+  if (on && o.isMesh) { if (Array.isArray(o.material)) o.material.forEach(fn); else fn(o.material); }
+  for (const c of o.children) quietMats(c, fn, on);
+}
+// персонаж: при первой отрисовке — его материалы, всё, что на нём уже висит, и слушатели на кости и корень
+THREE.SkinnedMesh.prototype.onBeforeRender = function (r, sc, cam, geo, m) {
+  if (m && m.isMeshStandardMaterial && !(m.defines && m.defines.NO_SNOW === '')) def(m, 'NO_SNOW');   // одно сравнение на вызов
+  if (quietRoots.has(this)) return;
+  quietRoots.add(this);
+  let top = this; while (top.parent && !top.parent.isScene) top = top.parent;
+  quietMats(top, markNS, true); quietRoot(top);
+  if (this.skeleton) for (const b of this.skeleton.bones) quietRoot(b);   // реквизит ставится в кулак
+};
 export function build() {
   if (!G || built) return;
   const { scene } = G, seen = new Set();
@@ -327,6 +385,8 @@ export function build() {
   scene.traverse(o => { if (o.isInstancedMesh && o.geometry.attributes.aImp) { const a = o.geometry.attributes.aImp.array; for (let i = 0; i < a.length; i += 3) tiles = Math.max(tiles, a[i] + 1); } });
   const path = pathMaterial();
   const noSnow = new Set(G.soilMat || []);
+  quietMats(scene, m => noSnow.add(m));
+  scene.addEventListener('childadded', e => { const o = e.child; if (o.userData.dyn || o.userData.noSnow) quietMats(o, markNS); });   // рыба из пруда и прочее подвижное
   // грядки сада (холмики земли) и урожай на грядках — без снега: видно, полито ли
   scene.traverse(o => { if (o.isMesh && PLOTS.some(([x, z]) => Math.abs(o.position.x - x) < 0.01 && Math.abs(o.position.z - z) < 0.01)) [].concat(o.material).forEach(m => noSnow.add(m)); });
   for (const id in G.CROPS) for (const suf of ['_1', '_2', '_3', '_4', '_Crop']) { const t = G.T[G.CROPS[id].model + suf]; if (t) t.obj.traverse(o => { if (o.isMesh) [].concat(o.material).forEach(m => noSnow.add(m)); }); }
@@ -339,8 +399,8 @@ export function build() {
       if (!m.isMeshStandardMaterial) continue;
       if (noSnow.has(m) || /water|pond|ice|glass/i.test(n)) { def(m, 'NO_SNOW'); continue; }
       if (/^Leaves_Pine/.test(n)) def(m, 'SEA_PINE');
-      else if (/^Leaves/.test(n)) { def(m, 'SEA_LEAF'); if (m.alphaTest > 0) def(m, 'SEA_THIN'); }
-      else if (/^Green_Bush$/.test(n)) def(m, 'SEA_LEAF');
+      else if (/^Leaves/.test(n)) { def(m, 'SEA_LEAF'); def(m, 'SEA_BLOOM', '1'); if (m.alphaTest > 0) def(m, 'SEA_THIN'); }
+      else if (/^Green_Bush$/.test(n)) def(m, 'SEA_LEAF');   // папоротник: желтеет, но не цветёт
       else if (/^(Grass|Green_Grass)$/.test(n) && m.alphaTest > 0) def(m, 'SEA_GRASS');   // редеет через discard — только у травы с вырезом по альфе
       else if (/^Flowers$/.test(n)) flowerMats.push(m);
       if (o.name === 'ground' || o.name === 'groundFar') def(m, 'SEA_GROUND');
@@ -349,6 +409,11 @@ export function build() {
   });
   // урожай (шаблоны ещё не в сцене)
   for (const m of noSnow) if (m.isMeshStandardMaterial) def(m, 'NO_SNOW');
+  // деревья сада (шаблоны orchard.js; make() делит с ними материалы): листва цветёт весной, желтеет осенью
+  for (const k in TREES) for (const suf of ['_2', '_3', '_4', '_Harvested']) {
+    const t = G.T[TREES[k].model + suf]; if (!t) continue;
+    t.obj.traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) if (m && m.isMeshStandardMaterial && /Green/.test(m.name) && !noSnow.has(m)) { def(m, 'SEA_LEAF'); def(m, 'SEA_BLOOM', k === 'apple' ? '2' : '3'); } });
+  }
   clouds = scene.children.find(o => o.isGroup && o.renderOrder === -0.5 && o.children.length && o.children[0].material) || null;
   root = new THREE.Group(); root.name = 'seasons'; scene.add(root);
   bolt = buildBolt(); root.add(bolt);
@@ -439,6 +504,7 @@ function buildButterflies(n) {
   for (let i = 0; i < n; i++) { const a = Math.random() * 6.28, r = rand(3, 26); B.push({ x: Math.cos(a) * r, z: Math.sin(a) * r, h: Math.random() * 6.28, sp: rand(0.7, 1.3), t: Math.random() * 10 }); im.setColorAt(i, cols[i % cols.length]); }
   root.add(im);
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(), S = new THREE.Vector3(), Pp = new THREE.Vector3();
+  M.makeScale(1e-4, 1e-4, 1e-4); for (let i = 0; i < n; i++) im.setMatrixAt(i, M);   // до первого полёта не видны (кадр прогрева шейдеров)
   function update(dt, on) {
     im.visible = on > 0.02; if (!im.visible) return;
     for (let i = 0; i < n; i++) {
@@ -664,8 +730,27 @@ const C = {
 const tmp = new THREE.Color(), tmp2 = new THREE.Color(), GAIN = new THREE.Vector3();
 // оттенок кадра по сезону: [насыщенность, усиление R, G, B]
 const GRADE = [[1.04, 1.0, 1.01, 0.985], [1, 1, 1, 1], [1.06, 1.04, 0.995, 0.93], [0.9, 0.97, 1.0, 1.05]];
+const LEAF_K = [0.35, 0.6, 1, 0];   // листья с деревьев (ambient.js) по сезону
+const RAIN_GREY = new THREE.Color(0.55, 0.58, 0.6);   // как серые облака в дождь (world.js)
+// Первый кадр: всё сезонное (снег, лепестки, листопад, бабочки, пар, лёд, молния, радуга) рисуется
+// невидимым, чтобы шейдеры собрались сразу при загрузке, а не подвисанием при первом снеге или молнии
+let warm = 0;
+function warmUp(on) {
+  const list = [bolt, rainbow.m, breath.m, ice];
+  for (const k in fx) if (fx[k]) list.push(fx[k].m);
+  if (on) {
+    root.visible = true; for (const o of list) if (o) o.visible = true;
+    ice.material.opacity = 0; bolt.material.opacity = 0; rainbow.m.material.uniforms.uOp.value = 0;
+    for (const k in fx) if (fx[k] && fx[k].u) fx[k].u.uOp.value = 0;
+  } else ice.material.opacity = 0.92;
+}
 export function frame(dt, env, menu) {
   if (!built || !G.S) return;
+  if (warm === 1) { warm = 2; warmUp(false); }
+  frameBody(dt, env, menu);
+  if (warm === 0) { warm = 1; warmUp(true); }
+}
+function frameBody(dt, env, menu) {
   const S = G.S; if (!S.wx || S.seaD0 == null) apply(S);
   timeAcc += dt; PU.uTime.value += dt; PU.uScale.value = G.renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(G.camera.fov) / 2));
   const play = !menu && G.mode === 'play', inside = !!env.inside, day = env.dayF ?? 1;
@@ -675,13 +760,15 @@ export function frame(dt, env, menu) {
   if (play) weatherK(S); else { W.storm = 0; W.fog = 0; W.snow = P.s === 3 ? 0.35 : 0; }
   pushUniforms(inside);
   root.visible = !inside;
-  const rainK = env.rainK || 0, dry = rainK > 0 ? 0 : 1;
+  const rainK = env.rainK || 0, dry = 1 - Math.min(1, rainK / RAIN_K);
   // ambient.js: светлячки, бабочки, пылинки, листья — по сезону и погоде (читает в следующем кадре)
   const s = P.s, t = P.t;
   env.season = s; env.snow = P.snow;
-  env.leafK = [0.35, 0.6, 1, 0][s];
-  env.bugK = s === 3 || (s === 2 && t > 3.5) ? 0 : 1;
+  env.leafK = LEAF_K[s];
+  env.bugK = s === 3 ? 0 : s === 2 ? 1 - sm(3.2, 3.8, t) : 1;   // осенью бабочки и светлячки пропадают за несколько часов, не разом
   env.dustK = 1 - Math.max(W.snow, W.fog, W.storm);
+  const oc = Math.max(W.storm * 0.9, W.snow, W.fog);   // пасмурно: солнце, луна, звёзды прячутся
+  env.ocK = oc;   // game.js в следующем кадре плавно смешивает цвет кадра с «пасмурным» (post.setEnv, вес rain)
   if (inside) { if (windLoop) { setLoop('seaWind', null); windLoop = false; } return; }
 
   /* небо, туман, свет: погода и сезон поверх updateLight */
@@ -692,7 +779,6 @@ export function frame(dt, env, menu) {
   if (W.storm > 0) { tmp.copy(C.storm).multiplyScalar(k1); top.lerp(tmp, W.storm * 0.6); hor.lerp(tmp, W.storm * 0.55); }
   if (W.snow > 0) { tmp.copy(C.snowSky).multiplyScalar(k1); top.lerp(tmp, W.snow * 0.75); hor.lerp(tmp, W.snow * 0.7); }
   if (W.fog > 0) { tmp.copy(C.fogSky).multiplyScalar(0.25 + 0.75 * day); top.lerp(tmp, W.fog * 0.85); hor.lerp(tmp, W.fog * 0.9); }
-  const oc = Math.max(W.storm * 0.9, W.snow, W.fog);   // пасмурно: солнце, луна, звёзды прячутся
   // молния
   for (let i = pulses.length - 1; i >= 0; i--) { pulses[i].t -= dt; if (pulses[i].t <= 0) { flash = Math.max(flash, pulses[i].a); pulses.splice(i, 1); } }
   flash *= Math.exp(-dt * 13);
@@ -717,12 +803,12 @@ export function frame(dt, env, menu) {
   // облака: в грозу тёмные, в снег и туман почти не видны
   if (clouds) {
     const cm = clouds.children[0].material;
+    if (!env.rain && rainK > 0) { tmp.copy(RAIN_GREY).multiplyScalar(0.4 + 0.6 * day); cm.color.lerp(tmp, 0.7 * rainK / RAIN_K); }   // до и после дождя облака сереют плавно
     if (W.storm > 0) { tmp.copy(C.cloudGrey).multiplyScalar(0.35 + 0.5 * day); cm.color.lerp(tmp, W.storm * 0.8); }
     cm.opacity *= 1 - Math.max(W.snow, W.fog) * 0.85;
     if (flash > 0.01) cm.color.lerp(C.flash, flash * 0.5);
   }
-  // кадр в целом: пасмурные дни — серее (как дождь), сезонный оттенок
-  if (oc > 0.25 && !env.rain) G.post.setEnv({ golden: (env.golden || 0) * (1 - oc), night: env.night, rain: true, inside: false, menu: !!menu });
+  // кадр в целом: пасмурные дни серее (вес env.ocK — в post.setEnv из game.js), сезонный оттенок
   const FU = G.post.tune && G.post.tune.FU;
   if (FU) {
     const gr = GRADE[s], pg = GRADE[(s + 3) % 4], k = sm(0, 1, t);   // новый сезон проявляется за первый день

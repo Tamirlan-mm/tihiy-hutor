@@ -236,7 +236,7 @@ function buildPads() {
     const R = pondR(a) * f, x = POND.x + Math.cos(a) * R, z = POND.z + Math.sin(a) * R;
     const m = new THREE.Group(); m.add(new THREE.Mesh(g, mats[i % 2])); m.position.set(x, WATER_Y + 0.01, z); m.rotation.y = Math.random() * 6.28; m.scale.setScalar(G.rand(0.8, 1.25));
     if (i % 3 === 0) { const fl = new THREE.Group(); for (let k = 0; k < 7; k++) { const p = new THREE.Mesh(petal, pm); p.rotation.set(-0.5, k / 7 * Math.PI * 2, 0); fl.add(p); } const c = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), pc); c.position.y = 0.04; fl.add(c); fl.position.set(0.05, 0, 0.04); m.add(fl); }
-    m.traverse(o => { if (o.isMesh) o.receiveShadow = true; });
+    m.traverse(o => { if (o.isMesh) o.receiveShadow = true; }); m.userData.noSnow = true;   // зимой без снега (seasons.js)
     G.scene.add(m); pads.push({ m, x, z, p: Math.random() * 6 });
   });
 }

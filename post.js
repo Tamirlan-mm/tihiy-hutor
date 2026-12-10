@@ -193,7 +193,7 @@ export function initPost({ renderer, scene, camera, isTouch }) {
   function setEnv(env) {
     let g = blend(G.day, G.golden, env.golden || 0);
     g = blend(g, G.night, env.night || 0);
-    if (env.rain) g = blend(g, G.rain, 0.75 * (1 - (env.night || 0) * 0.5));
+    if (env.rain) g = blend(g, G.rain, 0.75 * (1 - (env.night || 0) * 0.5) * Math.min(1, +env.rain));   // rain: да/нет или вес 0…1 (seasons.js)
     if (env.inside) g = G.inside;
     Object.assign(cur, g);
     FU.uSat.value = g.sat; FU.uContrast.value = g.con; FU.uLift.value.fromArray(g.lift); FU.uGain.value.fromArray(g.gain);
