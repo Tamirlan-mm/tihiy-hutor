@@ -32,12 +32,16 @@ export function initNPC(ctx) {
 
 // шаблон: если герой игрока такой же — запасной
 function templateFor(def) { const own = G.playerTemplate && G.playerTemplate(); return def.t.find(t => t !== own) || def.t[0]; }
-export const preload = def => CH.loadTemplate(templateFor(def)).catch(() => null);
+// [fix4:perfui] клипы человека переносятся на скелет заранее, в паузах между кадрами (CH.warmClips):
+// preload зовут за 40–160 игровых минут до прихода. EXTRA — свои клипы людей (events.js: CAST base, жест коробейника)
+const EXTRA = { marya: ['dance'], stepan: ['dance'], mikhey: ['idle_fold'], yakov: ['pickup_table'] }, clipsOf = def => ['idle', ...WARM, ...(EXTRA[def.id] || [])];
+export const preload = def => CH.loadTemplate(templateFor(def)).then(p => (CH.warmClips(p, clipsOf(def)), p)).catch(() => null);
 
 /* ---------- появиться ---------- */
 export async function spawn(def, x, z, rot = 0) {
   const tid = templateFor(def);
   const proto = await CH.loadTemplate(tid);
+  await CH.warmClips(proto, clipsOf(def), true);   // [fix4:perfui] обычно уже готово; при скачке времени — подождать пару секунд, но без рывков
   const inst = CH.createCharacter(proto, { t: tid, skin: 0, hair: null, top: null, bottom: null, ...def.look });
   bakeColors(inst, def.id + ':' + tid);
   const k = def.k || 1;
