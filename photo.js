@@ -102,13 +102,17 @@ export function camera(dt) {
 
 /* ---------------- снимок ---------------- */
 function snap() {
+  // [fix4:perfui] снимок — в повышенном разрешении (pixelRatio до 2): на телефоне адаптация держит экран ниже, снимок был 390×844; потом — как было
+  const R = G.renderer, pr0 = R.getPixelRatio(), pr = Math.max(pr0, Math.min(window.devicePixelRatio || 1, 2));
   try {
+    if (pr !== pr0) R.setPixelRatio(pr);
     G.post.render(0);
     const url = G.renderer.domElement.toDataURL('image/png');
     const m = Math.floor(photoMin) % 1440, hh = String(Math.floor(m / 60)).padStart(2, '0'), mm = String(m % 60).padStart(2, '0');
     const a = document.createElement('a'); a.href = url; a.download = `Тихий-хутор-день-${G.S.day}-${hh}-${mm}.png`;
     document.body.appendChild(a); a.click(); a.remove();
   } catch (e) { console.warn(e); notice('Не получилось сохранить снимок'); return; }
+  finally { if (R.getPixelRatio() !== pr0) R.setPixelRatio(pr0); }   // [fix4:perfui]
   flash.classList.remove('go'); void flash.offsetWidth; flash.classList.add('go');
   shutter(); notice('Снимок сохранён в «Загрузки»');
   const c = G.S.craft; if (c && c.made) c.made.photo = (c.made.photo || 0) + 1;

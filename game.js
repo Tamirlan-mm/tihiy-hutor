@@ -1130,7 +1130,7 @@ function renderTasks() {
   $('taskList').innerHTML = S.tasks.map(t => `<li class="${t.c >= t.n ? 'ok' : ''}"><i></i><span>${t.text}${t.n > 1 && t.c < t.n ? ` · ${t.c}/${t.n}` : ''}</span></li>`).join('');
 }
 // дела свёрнуты в одну строку «Дела на сегодня 1/4»; раскрыть — клик или Tab (выбор запоминается)
-const setTasksMin = v => { $('tasks').classList.toggle('min', v); try { localStorage.setItem('tihiy-hutor-tasks', v ? 'min' : 'open'); } catch (e) {} };
+const setTasksMin = v => { $('tasks').classList.toggle('min', v); try { localStorage.setItem('tihiy-hutor-tasks', v ? 'min' : 'open'); } catch (e) {} placeToasts(); /* [fix4:perfui] */ };
 $('tasks').classList.toggle('min', (() => { try { return localStorage.getItem('tihiy-hutor-tasks') !== 'open'; } catch (e) { return true; } })());
 $('tasksH').onclick = () => setTasksMin(!$('tasks').classList.contains('min'));
 $('tasksH').title = 'Tab — показать или свернуть';
@@ -1275,7 +1275,10 @@ $('barRow').addEventListener('scroll', barEdges, { passive: true });
 addEventListener('resize', barEdges);
 for (const [id, k] of [['barL', -1], ['barR', 1]]) $(id).addEventListener('click', () => { const r = $('barRow'); r.scrollBy({ left: k * Math.max(120, r.clientWidth * 0.6), behavior: 'smooth' }); });
 addEventListener('pointerdown', e => { if (barPop && !e.target.closest('#bar')) { barPop = null; updateBar(); } }, true);
+// [fix4:perfui] на телефоне сообщения — слева под часами и «Делами» (свёрнутыми или раскрытыми), а не поверх них (CSS: index.html)
+function placeToasts() { $('toasts').style.top = innerWidth <= 600 ? Math.round($('top').getBoundingClientRect().bottom + 8) + 'px' : ''; }
 function toast(t) {
+  placeToasts();   // [fix4:perfui]
   const el = document.createElement('div'); el.className = 'card toast'; el.textContent = t; $('toasts').appendChild(el);
   setTimeout(() => { el.style.transition = 'opacity .5s'; el.style.opacity = '0'; setTimeout(() => el.remove(), 500); }, 2600);
   while ($('toasts').children.length > 3) $('toasts').firstChild.remove();
@@ -1411,6 +1414,21 @@ const audioState = () => {
     lx: menu ? 1 : P.g.position.x, lz: menu ? -3 : P.g.position.z, yaw: menu ? menuAng : camYaw, animals };
 };
 function setOutdoorLights(on) { if (lantern.visible !== on) lantern.visible = fireLight.visible = on; }   // всегда парой: меньше вариантов шейдеров
+// [fix4:perfui] лампы — только когда их шейдеры собраны (WARM.lampsReady): до того без ламп, потом плавно зажигаем.
+// «Продолжить» ночью, пока не собраны, — затемнение до 4 с вместо замирания
+let lampK = 1, lampDark = false;
+const lampsLight = () => { if (lampDark) { lampDark = false; WARM.hurry(false); if (!sleeping) $('fade').style.opacity = '0'; } };
+function lampsGate(dt) {
+  const want = !IN.inside && (lantern.intensity > 0.01 || fireLight.intensity > 0.01), ok = WARM.lampsReady();
+  if (ok) lampsLight(); else if (want && (lantern.intensity > 2 || fireLight.intensity > 2)) WARM.hurry();   // лампы уже заметны — собирать быстрее
+  lampK = ok ? Math.min(1, lampK + dt / 1.2) : 0; lantern.intensity *= lampK; fireLight.intensity *= lampK;
+  return want && ok;
+}
+function lampsDark() {
+  if (WARM.lampsReady() || 1 - smooth(-0.05, 0.3, Math.sin(Math.PI * (S.min / 60 - 5) / 15)) < 0.3) return;   // как night в updateLight
+  const f = $('fade'); f.style.transition = 'none'; f.style.opacity = '1'; void f.offsetWidth; f.style.transition = '';
+  lampDark = true; setTimeout(lampsLight, 4000); WARM.hurry(true);
+}
 function frameInner() {
   hudFrame(stepDt ?? 0.016);
   if (treeLod) treeLod.update(CR.focus() || (P && mode !== 'menu' ? P.g.position : camera.position));   // CR.focus — фото-режим (crafts.js)
@@ -1471,7 +1489,7 @@ function frameInner() {
   fire.update(dt, S.fire, { dayF, camera, renderer });
   // уличные лампы (фонарь у дома и костёр) — только когда светят и мы снаружи: каждая лампа в сцене
   // считается в каждом пикселе всех материалов, даже с нулевой яркостью (замер: ~2,7 мс на 2560×1440)
-  setOutdoorLights(!IN.inside && (lantern.intensity > 0.01 || fireLight.intensity > 0.01));
+  setOutdoorLights(lampsGate(dt));   // [fix4:perfui] было !IN.inside && (lantern.intensity > 0.01 || fireLight.intensity > 0.01)
   // светлячки
   if (flies.material.opacity > 0.01) {
     const p = flies.geometry.attributes.position.array, base = flies.userData.base, t = windU.value;
@@ -1688,7 +1706,7 @@ async function startGame(n, d, isNew) {
   d.look = CH.normLook(d.look, d.who); await ensureProto(d.look.t);
   slot = n; applyState(d); mode = 'play'; save(); shadowProxies.rescan();
   if (preview) preview.g.visible = false; P.g.visible = true; menuView = 'main'; setFirstPerson(firstPerson);
-  $('menu').classList.add('hide'); $('ui').style.display = '';
+  $('menu').classList.add('hide'); $('ui').style.display = ''; lampsDark();   // [fix4:perfui]
   if (isNew || !S.help) { S.help = true; setTimeout(() => info('Как тут жить', HELP_HTML), 700); }
   else if (!CO.isGuest()) toast(`Ячейка ${n}: день ${S.day}`);
 }

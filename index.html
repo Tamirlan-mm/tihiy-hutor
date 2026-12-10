@@ -159,6 +159,7 @@ canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
 /* [perf] телефон и планшет: без размытия под панелями (фон и так почти непрозрачный, а размытие поверх живой картинки пересчитывается каждый кадр) */
 .eco .card{backdrop-filter:none;-webkit-backdrop-filter:none}
 #pGfx button{padding:7px 2px;font-size:13px}
+#pFpsHint{margin:-8px 0 2px 80px;font-size:12.5px;font-weight:600;color:var(--dim)}#pFpsHint .ph,.eco #pFpsHint .pc{display:none}.eco #pFpsHint .ph{display:inline}   /* [fix4:perfui] подсказка под «Кадры»: ПК / телефон (.eco, perf.js) */
 /* рыбалка: панель вываживания и подсказка «подсекай» */
 #fishUI{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(max(12px,env(safe-area-inset-bottom)) + 124px);width:min(300px,72vw);padding:10px 14px;display:none;font-size:14px;font-weight:700}
 #fishUI.show{display:block}
@@ -199,6 +200,8 @@ canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
 @media (max-width:420px){.dstats{grid-template-columns:repeat(2,1fr)}.tabs button{padding:8px 4px;font-size:14px}}
 #fade{position:fixed;inset:0;background:#0d120a;opacity:0;pointer-events:none;transition:opacity .8s;z-index:15}
 @media (max-width:600px){#clock .t{font-size:19px}#tasks{font-size:13px}.chip{font-size:13px;padding:4px 8px}#bar{max-width:calc(100vw - 120px);left:12px;transform:none}#btns{flex-direction:column;gap:6px}.ib{width:40px;height:40px}#top{width:min(250px,calc(100vw - 76px))}}
+/* [fix4:perfui] телефон: сообщения слева под часами и «Делами», не до колонки кнопок справа; точный top ставит game.js (placeToasts) */
+@media (max-width:600px){#toasts{top:calc(max(12px,env(safe-area-inset-top)) + 84px);left:12px;transform:none;align-items:flex-start;max-width:calc(100vw - 80px)}}
 </style>
 <script type="importmap">{"imports":{"three":"./lib/three.module.min.js"}}</script>
 <link rel="manifest" href="./manifest.json">
@@ -298,6 +301,7 @@ canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
   <div class="vol"><span>Звуки</span><input type="range" id="vSound" min="0" max="100"></div>
   <div class="vol"><span>Графика</span><div class="seg" id="pGfx"></div></div>
   <div class="vol"><span>Кадры</span><div class="seg" id="pFps"></div></div>
+  <p id="pFpsHint"><span class="pc">30 к/с — тише и холоднее ноутбук</span><span class="ph">30 к/с — меньше греется</span></p><!-- [fix4:perfui] -->
   <div class="mrow"><button class="btn ghost" id="pHelp">Как играть</button><button class="btn ghost" id="pMenu">В главное меню</button></div>
 </div></div>
 <div id="fade"></div>

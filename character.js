@@ -159,10 +159,13 @@ function decodeClip(name) {
 }
 
 // Переносит клип библиотеки на скелет шаблона. Кэшируется в proto.clips
-export function getClip(proto, name) {
+// [fix4:perfui] генератор: шаг — один кадр клипа (каждый кадр считается заново от позы покоя, поэтому между шагами
+// можно считать и другие клипы того же шаблона). Целиком — getClip, по частям в паузах — warmClips (ниже)
+function* clipGen(proto, name) {
   if (proto.clips[name]) return proto.clips[name];
   const d = decodeClip(name); if (!d) return null;
   const rig = prepRig(proto), al = alignFor(rig, d.src), nb = LIB.bones.length;
+  yield;   // [fix4:perfui]
   for (const [o, p, q] of rig.restLocal) { o.position.copy(p); o.quaternion.copy(q); }
   rig.root.updateMatrixWorld(true);
   const times = new Float32Array(d.n), tracks = {};
@@ -215,6 +218,7 @@ export function getClip(proto, name) {
       for (let i = 0; i < rig.vcount; i += 2) { rig.mesh.getVertexPosition(i, _v); _v.applyMatrix4(rig.mesh.matrixWorld); if (_v.y < a) a = _v.y; }
       allMin[f] = a; buttMin[f] = b;
     }
+    yield;   // [fix4:perfui]
   }
   // непрерывность кватернионов
   const tr = [];
@@ -240,6 +244,38 @@ export function getClip(proto, name) {
   proto.clips[name] = clip;
   for (const [o, p, q] of rig.restLocal) { o.position.copy(p); o.quaternion.copy(q); }
   return clip;
+}
+// [fix4:perfui] перенос, начатый в паузах, доделывается здесь же, а не заново
+const jobs = new Map();   // proto -> { имя клипа: генератор }
+const jobOf = (proto, name) => { let m = jobs.get(proto); if (!m) jobs.set(proto, m = {}); return m[name] || (m[name] = clipGen(proto, name)); };
+const jobEnd = (proto, name) => { const m = jobs.get(proto); if (m) delete m[name]; };
+export function getClip(proto, name) {
+  if (proto.clips[name]) return proto.clips[name];
+  const g = jobOf(proto, name); let r; try { while (!(r = g.next()).done); } finally { jobEnd(proto, name); }
+  return r.value;
+}
+// [fix4:perfui] Заранее, в паузах между кадрами: перенос клипа — 50–290 мс, разом в кадре это рывок
+// (соседи, ярмарка). Промис — когда все клипы готовы. urgent — человека ждут (скачок времени, загрузка): куски крупнее и чаще
+const wq = [], wWait = []; let wOn = false;
+const wUrgent = () => wWait.some(w => w.urgent);
+const wIdle = f => (window.requestIdleCallback ? requestIdleCallback(f, { timeout: wUrgent() ? 40 : 200 }) : setTimeout(f, 16));
+const wDone = (proto, names) => names.every(n => proto.clips[n] || !hasClip(n));
+function wPump(dl) {
+  const t0 = performance.now(), ms = wUrgent() ? 12 : Math.min(8, Math.max(3, dl && dl.timeRemaining ? dl.timeRemaining() - 1 : 4));
+  while (wq.length && performance.now() - t0 < ms) {
+    const [proto, name] = wq[0];
+    if (proto.clips[name] || !hasClip(name)) { wq.shift(); continue; }
+    let done = true; try { done = jobOf(proto, name).next().done; } catch (e) { console.error(e); }
+    if (done) { jobEnd(proto, name); wq.shift(); }
+  }
+  for (let i = wWait.length - 1; i >= 0; i--) if (wDone(wWait[i].proto, wWait[i].names)) { wWait[i].res(wWait[i].proto); wWait.splice(i, 1); }
+  if (wq.length) wIdle(wPump); else wOn = false;
+}
+export function warmClips(proto, names, urgent = false) {
+  if (!LIB || wDone(proto, names)) return Promise.resolve(proto);
+  for (const n of names) if (!proto.clips[n] && hasClip(n) && !wq.some(x => x[0] === proto && x[1] === n)) wq.push([proto, n]);
+  if (!wOn) { wOn = true; wIdle(wPump); }
+  return new Promise(res => wWait.push({ proto, names, res, urgent }));
 }
 export const hasClip = name => !!(LIB && LIB.clips[name]);
 

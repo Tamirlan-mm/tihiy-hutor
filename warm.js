@@ -168,12 +168,13 @@ export function warmInside() {
   if (!C) return;
   room = C.scene.children.find(o => o.isGroup && o.position.x === ROOM.x && o.position.z === ROOM.z && hasLight(o)) || null;
   if (!room) return;
-  idle(() => {
+  const go = () => (fast && !lampsReady() ? setTimeout(go, 250) : idle(() => {   // [fix4:perfui] под ночным затемнением сначала лампы, дом — потом
     const h = C.hero && C.hero(); warmIn(room); if (h && h.parent) warmIn(h);
     if (room.visible) return;
     const R = C.renderer, rt0 = R.getRenderTarget(), s = insideScene();
     R.setRenderTarget(target()); for (const o of seenFromInside()) R.compile(o, C.camera, s); R.setRenderTarget(rt0);
-  });
+  }));
+  go();
 }
 // всё, что добавляют прямо в сцену, — прогреть сразу после кадра (вещь могут достраивать после add)
 export function watch() {
@@ -190,20 +191,37 @@ export function ready(progs, maxMs = 30000) {
 // первое использование программы (getUniforms: проверка лога и адреса uniform'ов) — синхронные запросы к GPU,
 // ~2–3 мс на программу; вечером, когда разом нужны ~120 «ламповых» программ, это давало рывок ~0,4 с.
 // Делаем это заранее, понемногу в свободное между кадрами время
-const pend = [];
-const idle = f => (window.requestIdleCallback ? requestIdleCallback(f, { timeout: 250 }) : setTimeout(f, 30));
+const pend = [], pendW = [];   // [fix4:perfui] pendW — фоновая сборка (варианты с лампами): их «трогаем» первыми
+const idle = (f, t = 250) => (window.requestIdleCallback ? requestIdleCallback(f, { timeout: t }) : setTimeout(f, 30));   // [fix4:perfui] t
+let inflight = 0, compiling = 0, bgIssued = false, lampsOk = false, fast = false, dark = false;   // [fix4:perfui] фоновая сборка: ещё не «тронуто» / ещё собирается
+const head = q => q.length && (!q[0].program || q[0].isReady());
 function touchRun(d) {
   const t0 = performance.now();
-  while (pend.length && performance.now() - t0 < 5) {
-    const p = pend[0];
-    if (!p.program) { pend.shift(); continue; }
-    if (!p.isReady()) break;
-    pend.shift(); p.getUniforms(); p.getAttributes();
+  while (performance.now() - t0 < (dark && !lampsOk ? 14 : 5)) {   // [fix4:perfui] под затемнением — щедрее
+    const q = head(pendW) ? pendW : head(pend) ? pend : null;
+    if (!q) break;
+    const p = q.shift();
+    if (p.program) { p.getUniforms(); p.getAttributes(); }
+    if (p.__wl) { p.__wl = 0; inflight--; }   // [fix4:perfui]
   }
-  if (pend.length) idle(touchRun);
+  if (pend.length || pendW.length) idle(touchRun, fast && !lampsOk ? 50 : 250);   // [fix4:perfui] лампы уже нужны — чаще
 }
-export function touch(progs) { const was = pend.length; pend.push(...progs); if (!was && pend.length) idle(touchRun); }
-const later = progs => { if (progs.length) ready(progs).then(() => touch(progs)); };
+export function touch(progs) { const was = pend.length + pendW.length; for (const p of progs) (p.__wl ? pendW : pend).push(p); if (!was && pend.length + pendW.length) idle(touchRun); }
+const later = progs => { if (!progs.length) return; for (const p of progs) if (!p.__wl) { p.__wl = 1; inflight++; } compiling++; ready(progs).then(() => { compiling--; touch(progs); }); };   // [fix4:perfui] счёт inflight, compiling
+// [fix4:perfui] Уличные лампы можно включать, когда все их варианты шейдеров собраны и «тронуты».
+// Раньше первый кадр игры с горящим фонарём ждал всю фоновую очередь (7–9 с на холодном запуске).
+// game.js до этого держит лампы выключенными, потом плавно зажигает. Один раз true — дальше всегда true.
+// Под ночным затемнением (dark) «трогать» заранее не ждём: первый кадр с лампами сделает это сам, его не видно
+export const lampsReady = () => lampsOk || (lampsOk = bgIssued && (inflight === 0 || dark && compiling === 0));
+// [fix4:perfui] лампы нужны сейчас: «трогать» чаще; ночью под затемнением (d = true) — ещё и собирать крупными кусками, без пауз.
+// hurry(false) — затемнение снято: «трогать» снова заранее, чтобы включение ламп на виду не дёрнуло кадр
+export function hurry(d) { if (lampsOk) return; fast = true; if (d !== undefined) dark = !!d; }
+// [fix4:perfui] порядок фоновой сборки: герой, видимое — от места старта (у дома) к краям, скрытое и образцы событий — в конце
+function byStart(list) {
+  const h = C.hero && C.hero(), c = h ? h.position : null;
+  const score = r => r === h ? -1 : !r.visible || !inScene(r) ? 1e6 : !c || r.position.lengthSq() < 0.01 ? 0 : Math.hypot(r.position.x - c.x, r.position.z - c.z);
+  return list.map(r => [score(r), r]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
+}
 // загрузка: вся сцена и образцы. Не ждём: первый кадр меню дождётся только своих программ (они поставлены
 // в очередь первыми), остальные соберутся в фоне; «первое использование» — потом, в паузах между кадрами
 export function boot(extra = []) {
@@ -211,11 +229,14 @@ export function boot(extra = []) {
   ready(progs).then(() => touch(progs));
   watch();
   // вариант «с лампами» — после меню, по частям в паузах между кадрами (через сцену-двойник, без пересборки остального)
-  const roots = [...C.scene.children, ...extra.filter(r => !inScene(r))], made = [];
+  let roots = [...C.scene.children, ...extra.filter(r => !inScene(r))], sorted = false;
   const step = () => {
-    const t0 = performance.now();
-    while (roots.length && performance.now() - t0 < 6) made.push(...warm(roots.shift()));
-    if (roots.length) idle(step); else later(made);
+    if (!roots.length) return;
+    if (!sorted) { roots = byStart(roots); sorted = true; }   // [fix4:perfui]
+    const t0 = performance.now(), ms = dark ? 30 : 6, batch = [];
+    while (roots.length && performance.now() - t0 < ms) batch.push(...warm(roots.shift()));
+    later(batch);   // [fix4:perfui] по кускам: «трогать» можно раньше, чем соберётся вся очередь
+    if (!roots.length) bgIssued = true; else if (dark) setTimeout(step, 0); else idle(step);
   };
   idle(step);
   return progs.length;
