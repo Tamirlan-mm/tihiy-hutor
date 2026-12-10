@@ -276,6 +276,8 @@ export function bedDeco(i) {
 }
 const flashes = [];
 function bedFlash(i) { const p = G.bedPos(i); G.popAt(p.x, 1.1, p.z, `Ур.${lv(G.S.bed[i])}`); flashes.push({ i, t: 0 }); }
+// coop: улучшение купил другой игрок — показать дождеватель и кормушку (coop.js)
+export const refreshUpgradesView = () => refreshUpgrades();
 function refreshUpgrades() {
   if (!sprinkler) return;
   const S = G.S;
