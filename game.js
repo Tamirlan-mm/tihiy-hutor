@@ -1130,7 +1130,7 @@ function renderTasks() {
   $('taskList').innerHTML = S.tasks.map(t => `<li class="${t.c >= t.n ? 'ok' : ''}"><i></i><span>${t.text}${t.n > 1 && t.c < t.n ? ` · ${t.c}/${t.n}` : ''}</span></li>`).join('');
 }
 // дела свёрнуты в одну строку «Дела на сегодня 1/4»; раскрыть — клик или Tab (выбор запоминается)
-const setTasksMin = v => { $('tasks').classList.toggle('min', v); try { localStorage.setItem('tihiy-hutor-tasks', v ? 'min' : 'open'); } catch (e) {} };
+const setTasksMin = v => { $('tasks').classList.toggle('min', v); try { localStorage.setItem('tihiy-hutor-tasks', v ? 'min' : 'open'); } catch (e) {} placeToasts(); /* [fix4:perfui] */ };
 $('tasks').classList.toggle('min', (() => { try { return localStorage.getItem('tihiy-hutor-tasks') !== 'open'; } catch (e) { return true; } })());
 $('tasksH').onclick = () => setTasksMin(!$('tasks').classList.contains('min'));
 $('tasksH').title = 'Tab — показать или свернуть';
@@ -1275,7 +1275,10 @@ $('barRow').addEventListener('scroll', barEdges, { passive: true });
 addEventListener('resize', barEdges);
 for (const [id, k] of [['barL', -1], ['barR', 1]]) $(id).addEventListener('click', () => { const r = $('barRow'); r.scrollBy({ left: k * Math.max(120, r.clientWidth * 0.6), behavior: 'smooth' }); });
 addEventListener('pointerdown', e => { if (barPop && !e.target.closest('#bar')) { barPop = null; updateBar(); } }, true);
+// [fix4:perfui] на телефоне сообщения — слева под часами и «Делами» (свёрнутыми или раскрытыми), а не поверх них (CSS: index.html)
+function placeToasts() { $('toasts').style.top = innerWidth <= 600 ? Math.round($('top').getBoundingClientRect().bottom + 8) + 'px' : ''; }
 function toast(t) {
+  placeToasts();   // [fix4:perfui]
   const el = document.createElement('div'); el.className = 'card toast'; el.textContent = t; $('toasts').appendChild(el);
   setTimeout(() => { el.style.transition = 'opacity .5s'; el.style.opacity = '0'; setTimeout(() => el.remove(), 500); }, 2600);
   while ($('toasts').children.length > 3) $('toasts').firstChild.remove();
