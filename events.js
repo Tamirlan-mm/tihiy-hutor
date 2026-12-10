@@ -6,6 +6,7 @@ import * as AU from './audio.js';
 import * as NPC from './npc.js';
 import * as PR from './eventprops.js';
 import * as SND from './eventsound.js';
+import { DISHES } from './meals.js';
 
 /* =================================================================
    Гости и события — чтобы дни отличались.
@@ -102,7 +103,7 @@ export const RARE = {
   goldpumpkin: { name: 'Золотая тыква', base: 'Pumpkin', model: 'EvGoldPumpkin', seed: 60, sell: 200, grow: 70, color: '#e3b341', tint: { Orange: '#f0c23c' },
     f: ['семечко золотой тыквы', 'семечка золотой тыквы', 'семечек золотой тыквы'], hint: 'блестит, как самовар' },
   moonmelon:   { name: 'Лунный арбуз', base: 'Watermelon', model: 'EvMoonMelon', seed: 85, sell: 250, grow: 84, color: '#2f4f2f', tint: { DarkGreen2: '#e0c35a', Green: '#2c5a30' },
-    f: ['семечко лунного арбуза', 'семечка лунного арбуза', 'семечек лунного арбуза'], hint: 'тёмный, в жёлтых звёздочках' },
+    f: ['семечко лунного арбуза', 'семечка лунного арбуза', 'семечек лунного арбуза'], hint: 'тёмный, в золотую полоску' },
 };
 
 /* ---------------- места ---------------- */
@@ -174,6 +175,7 @@ export function init(ctx) {
   RESERVED.push({ x: MERCH.x - 0.3, z: MERCH.z + 0.2, r: 1.8 }, { x: MAIL.x, z: MAIL.z, r: 0.9 });
   for (const [x, z] of densify([[3, 3], ...HOME], 2)) RESERVED.push({ x, z, r: 0.9 });
   for (const [x, z] of densify(ROAD, 0.8)) if (Math.hypot(x, z) < 31) G.avoid.push({ x, z, r: 1.05 });   // и трава
+  Object.assign(DISHES, PR.eventDishes());   // ужин за столом: блины, пирожки, лепёшки, компот — своя подача
   NPC.initNPC({ scene: G.scene, colliders: G.colliders, ui: document.getElementById('ui'), camera: G.camera, P: () => G.P, inside: () => !!(G.IN && G.IN.inside), mode: () => G.mode, playerTemplate: () => G.S && G.S.look && G.S.look.t });
   buildUI();
   window.__hutorEV = DBG;
@@ -260,18 +262,21 @@ function decorBuild(id) {
   } else if (id === 'weathervane') {
     const house = G.scene.children.find(c => c.isGroup && c.children[0] && c.children[0].name === 'House_1');
     let top = new THREE.Vector3(HS.x, 10.5, HS.z);
-    if (house) { // самая высокая точка кровли
+    if (house) { // самая высокая точка кровли (по вершинам черепицы)
       house.updateMatrixWorld(true); const v = new THREE.Vector3(); let best = -1e9, sx = 0, sz = 0, n = 0;
-      house.traverse(m => { if (!m.isMesh) return; const mats = [].concat(m.material), p = m.geometry.attributes.position, gr = m.geometry.groups;
-        const isRoof = i => { if (!gr.length) return /^RoofTiles/.test(mats[0].name); const idx = m.geometry.index; for (const q of gr) { const mt = mats[q.materialIndex]; if (!mt || !/^RoofTiles/.test(mt.name)) continue; for (let k = q.start; k < q.start + q.count; k++) if ((idx ? idx.getX(k) : k) === i) return true; } return false; };
-        if (!mats.some(mt => /^RoofTiles/.test(mt.name))) return;
-        for (let i = 0; i < p.count; i += 1) { v.fromBufferAttribute(p, i).applyMatrix4(m.matrixWorld); if (v.y > best + 0.05) { if (!isRoof(i)) continue; best = v.y; sx = v.x; sz = v.z; n = 1; } else if (v.y > best - 0.05 && isRoof(i)) { sx += v.x; sz += v.z; n++; } } });
+      house.traverse(m => {
+        if (!m.isMesh) return; const mats = [].concat(m.material), geo = m.geometry, p = geo.attributes.position, idx = geo.index;
+        const roof = new Set();
+        if (!geo.groups.length) { if (/^RoofTiles/.test(mats[0].name)) for (let i = 0; i < p.count; i++) roof.add(i); }
+        else for (const q of geo.groups) { const mt = mats[q.materialIndex]; if (mt && /^RoofTiles/.test(mt.name)) for (let k = q.start; k < Math.min(q.start + q.count, idx ? idx.count : p.count); k++) roof.add(idx ? idx.getX(k) : k); }
+        for (const i of roof) { v.fromBufferAttribute(p, i).applyMatrix4(m.matrixWorld); if (v.y > best + 0.05) { best = v.y; sx = v.x; sz = v.z; n = 1; } else if (v.y > best - 0.05) { sx += v.x; sz += v.z; n++; } }
+      });
       if (n) top.set(sx / n, best, sz / n);
     }
     o = { g: PR.buildWeathervane() }; o.g.position.copy(top).add(new THREE.Vector3(0, -0.05, 0)); o.g.scale.setScalar(1.25);
   }
   if (!o) return null;
-  o.g.traverse(m => { if (m.isMesh) { if (m.castShadow === undefined) m.castShadow = true; } });
+  if (!o.g.userData.baked) PR.bakeStatic(o.g);   // детали украшения — в один-два меша
   root.add(o.g); decorObj[id] = o;
   if (o.col) G.colliders.push(o.col);
   return o;
@@ -308,6 +313,7 @@ function fairBuild() {
   // скамья гармониста
   const bench = G.make('Bench_1', { s: G.K, x: F.bench.x, z: F.bench.z, r: F.bench.r, noAdd: true }); f.g.add(bench); f.g.updateMatrixWorld(true);
   f.seat = seatOf(bench, -Math.PI / 2) || { x: F.bench.x, z: F.bench.z, y: 0.5, rot: -Math.PI / 2 };
+  f.baked = PR.bakeStatic(f.g);   // ~80 деталей → полтора десятка мешей
   f.cols = [...F.posts.map(([x, z]) => ({ x, z, r: 0.12 })), { x: A.a[0], z: A.a[1], r: 0.15 }, { x: A.b[0], z: A.b[1], r: 0.15 },
     { x: F.stall.x, z: F.stall.z, r: 1.0 }, { x: F.stall.x, z: F.stall.z - 1.3, r: 0.5 }, { x: F.stall.x, z: F.stall.z + 1.4, r: 0.5 },
     { x: F.table.x - 0.45, z: F.table.z, r: 0.45 }, { x: F.table.x + 0.45, z: F.table.z, r: 0.45 },
@@ -382,6 +388,7 @@ export function newDay() {
   // просьба: отнесли в ящик — утром благодарность; не успели — уже не надо
   if (ev.req) {
     const r = ev.req, p = PEOPLE[r.who];
+    if (r.where === 'npc' && !r.delivered) { r.where = 'box'; r.until = S.day; }   // лёг спать, пока сосед ждал, — просьба переходит в ящик
     if (r.delivered) { ev.box = { who: r.who, coins: r.coins, gift: takeSpecial(r.who) }; ev.req = null; notes.push(`В почтовом ящике у дороги — благодарность от ${p.gen}.`); }
     else if (r.until < S.day) { notes.push(`${p.short} справил${p.f ? 'ась' : 'ся'} без тебя — просьба больше не нужна.`); ev.req = null; }
   }
@@ -434,10 +441,11 @@ function restore() {
    кадр
    ================================================================= */
 const _v = new THREE.Vector3();
-let fliesToast = false, starHinted = false, talkT = 0;
+let fliesToast = false;
 export function update(dt, gdt) {
   const S = G.S; if (!S || !S.ev || !root) return;
   const play = G.mode === 'play';
+  if (talking && !ui.dlg.classList.contains('show')) closeDlg();   // окно закрыли мимо кнопок (Esc, выход в меню)
   if (needRestore) restore();
   if (!plan() && play) { planDay(); boost(!!plan().fair); fairShow(!!plan().fair); fairTask(); }   // день сменился мимо сна (страховка)
   const p = plan();
@@ -505,7 +513,7 @@ async function spawnVisitor(v, already) {
     v.st = 'wait'; v.waitT = 0;
     const pl = G.P && G.P.g.position, far = !pl || Math.hypot(pl.x - n.g.position.x, pl.z - n.g.position.z) > 9;
     if (far) G.toast(`${def.name} ${def.f ? 'зашла' : 'зашёл'} в гости — ждёт на лавочке у дома`);
-    G.sfx('door', 0.25);
+    SND.chime('guest');
   });
 }
 function visitLogic(v, dt, m) {
@@ -599,6 +607,7 @@ function packEnsure() {
   put('Backpack', { h: 0.62, x: -0.75, z: 0.25, r: 0.4 });
   put('Bags', { h: 0.3, x: -0.3, z: 1.1, r: 0.5 }); put('Package_1', { h: 0.26, x: 0.25, z: 0.8, r: 2.2 }); put('Pumpkin_Crop', { h: 0.26, x: 0.35, z: 1.25 });
   put('Apple_Crop', { h: 0.13, x: -0.05, z: 0.7 }); put('Apple_Crop', { h: 0.13, x: 0.05, z: 0.62, r: 2 }); put('Pot', { h: 0.22, x: -0.35, z: 0.6 });
+  PR.bakeStatic(ground);
   ground.visible = false;
   P.pack = { back, ground, col: { x: MERCH.x + Math.sin(MERCH.rot) * 0.95, z: MERCH.z + Math.cos(MERCH.rot) * 0.95, r: 0.55 } };
 }
@@ -706,7 +715,9 @@ function talkLabel(n) {
 let talking = false;
 function buildUI() {
   const st = document.createElement('style');
-  st.textContent = `#evDlg .card{width:min(470px,100%)}
+  st.textContent = `#evDlg .card{width:min(470px,100%);display:flex;flex-direction:column;overflow:hidden}
+#evBody{overflow:auto;min-height:0;flex:0 1 auto;overscroll-behavior:contain}
+.evh,.evbtns{flex:none}
 .evh{display:flex;gap:12px;align-items:center;margin-bottom:4px}
 .evav{flex:none;width:48px;height:48px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:800;font-size:21px;box-shadow:inset 0 -4px 0 rgba(0,0,0,.18)}
 .evh h2{margin:0!important;font-size:22px!important;line-height:1.15}
@@ -716,8 +727,9 @@ function buildUI() {
 .evq small{display:block;color:var(--dim);font-weight:700;margin-top:2px}
 .evbtns{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:14px}
 .evsay{color:var(--ink)!important;font-size:16px;font-style:italic}
-#evHint{position:absolute;left:50%;top:calc(max(14px,env(safe-area-inset-top)) + 58px);transform:translateX(-50%);padding:9px 16px;font-weight:800;font-size:15px;display:none;cursor:pointer;animation:evGlow 1.1s ease-in-out infinite alternate;white-space:nowrap;z-index:3}
+#evHint{position:absolute;left:50%;bottom:calc(max(12px,env(safe-area-inset-bottom)) + 112px);transform:translateX(-50%);padding:9px 16px;font-weight:800;font-size:15px;display:none;cursor:pointer;animation:evGlow 1.1s ease-in-out infinite alternate;white-space:nowrap;z-index:3}
 #evHint kbd{display:inline-block;background:var(--ink);color:#fff;border-radius:6px;padding:0 7px;margin:0 4px;font:inherit;font-size:13px}
+@media (max-width:600px){#evHint{white-space:normal;width:max-content;max-width:calc(100vw - 32px);text-align:center;bottom:calc(max(12px,env(safe-area-inset-bottom)) + 124px)}}
 @keyframes evGlow{from{box-shadow:0 6px 24px rgba(20,30,10,.25)}to{box-shadow:0 0 0 3px rgba(233,169,59,.7),0 6px 24px rgba(20,30,10,.25)}}
 .evfair{background:rgba(181,55,44,.1);border-radius:10px;padding:8px 11px;color:var(--ink)!important;font-weight:700}`;
   document.head.appendChild(st);
@@ -750,7 +762,7 @@ function closeDlg() {
   }
 }
 // во время разговора человек жестикулирует
-function talkPose(n) { n._talk = n.base; if (n.mode === 'sit') NPC.setBase(n, 'sit_talk'); else if (n.base === 'idle' || n.base === 'idle_fold') NPC.setBase(n, 'idle_talk'); }
+function talkPose(n) { if (n._talk) return; n._talk = n.base; if (n.mode === 'sit') NPC.setBase(n, 'sit_talk'); else if (n.base === 'idle' || n.base === 'idle_fold') NPC.setBase(n, 'idle_talk'); }
 const say = t => `<p class="evsay">«${t}»</p>`;
 const giftBox = (title, lines) => `<div class="evq"><b>${title}</b>${lines.map(l => `<small>${l}</small>`).join('')}</div>`;
 
@@ -802,8 +814,10 @@ function accept(v, q, later) {
     G.toast(`Просьба в делах: принести ${PEOPLE[v.who].dat} ${qty(q.id, q.n)}`);
   }
 }
-function deliver(v) {
-  const ev = EV(), r = ev.req, n = actors.visit; if (!r || have(r.id) < r.n) return;
+function deliver(v) { deliverTo(v.who, actors.visit, () => { v.st = 'thanked'; v.leaveT = 6; }); }
+// отдать просьбу из рук в руки (на лавочке или на ярмарке)
+function deliverTo(who, n, after) {
+  const ev = EV(), r = ev.req; if (!r || r.who !== who || have(r.id) < r.n) return;
   const p = PEOPLE[r.who];
   const done = () => {
     if (!ev.req || have(r.id) < r.n) return;
@@ -813,7 +827,7 @@ function deliver(v) {
     completeAskTask();
     applyGift(gift, n ? n.g.position : G.P.g.position);
     if (n) { NPC.gesture(n, 'yes', 1.2); NPC.say(n, pick(['Вот спасибо, выручил' + g2('а', '') + '!', 'Дай бог тебе здоровья!', 'Золото, а не сосед' + g2('ка', '') + '!']), 3.6); }
-    v.st = 'thanked'; v.leaveT = 6;
+    if (after) after();
     G.info(`${p.short} благодарит`, `<p>Ты отдал${g2('а', '')} ${qty(r.id, r.n)}.</p>` + giftBox('Благодарность', giftLines(gift)) + specialNote(gift));
     G.updateBar(); G.updateHud(); G.save();
   };
@@ -832,6 +846,15 @@ function talkCast(k) {
     return;
   }
   if (!ev.met.includes(k)) ev.met.push(k);
+  // просьба этого соседа ещё не выполнена — можно отдать прямо на ярмарке
+  const r = ev.req;
+  if (r && r.who === k && !r.delivered) {
+    const h = have(r.id);
+    dialog(p, say(h >= r.n ? 'Ой, и на ярмарку принес' + g2('ла', '') + '! Вот спасибо!' : 'Про мою просьбу не забыл' + g2('а', '') + '? Не к спеху.') +
+      giftBox(`Нужно: ${qty(r.id, r.n)}`, [`у тебя есть: ${h}`, `благодарность: ${rewardText(r)}`]),
+      [h >= r.n ? { t: `Отдать ${qty(r.id, r.n)}`, cls: 'honey', fn: () => deliverTo(k, n) } : null, { t: 'Пока!', cls: 'ghost' }].filter(Boolean));
+    return;
+  }
   dialog(p, say(pick({ marya: ['Ой, пляшу — не могу! Ярмарка раз в неделю, надо гулять!', 'Попробуй блины у купца… ой, нет, это я пекла!'],
     stepan: ['Гриша играет — ноги сами идут! Иди к нам!', 'Купец Савва редкие семена привёз — глянь, не пожалеешь.'],
     mikhey: ['Я своё отплясал, теперь гляжу да радуюсь.', 'В молодости я на этой ярмарке гармонь выиграл. Потом проиграл, правда.'] }[k] || ['Хорошо!'])),
@@ -865,13 +888,13 @@ function itemTitle(it) {
 function itemSub(it) {
   if (it.k === 'rare') { const r = RARE[it.id]; return `${r.hint} · в лавке по ${baseSell(G.CROPS[it.id])} · есть ${G.S.seeds[it.id] || 0}`; }
   if (it.k === 'decor') return `украшение двора, встанет ${DECOR[it.id].where}`;
-  if (it.k === 'recipe') { const r = NEW_RECIPES[it.id]; return 'для печи: ' + Object.entries(r.need).map(([k, n]) => `${n} ${ING_RU[k] || k}`).join(', '); }
+  if (it.k === 'recipe') { const r = NEW_RECIPES[it.id]; return 'для печи: ' + Object.entries(r.need).map(([k, n]) => `${ING_RU[k] || k} ×${n}`).join(', '); }
   if (it.k === 'surprise') return '3 пакетика разных семян, бывают и редкие';
   if (it.k === 'hay') return `корм животным, есть ${G.S.feed}`;
   return '';
 }
 const ING_RU = { wheat: 'пшеница', milk: 'молоко', mushroom: 'грибы', corn: 'кукуруза', apple: 'яблоки', berry: 'ягоды' };
-function openTrade(kind) {
+function openTrade(kind, keepIntro) {
   const n = kind === 'fair' ? actors.savva : actors.merchant; if (!n) return;
   const p = kind === 'fair' ? PEOPLE.savva : PEOPLE.yakov, items = stockOf(kind);
   talkPose(n);
@@ -880,10 +903,10 @@ function openTrade(kind) {
     const sold = it.n <= 0, dis = sold || G.S.coins < it.price;
     return `<div class="row"><div class="n"><b>${itemTitle(it)}${it.n > 1 ? ` <small style="font-weight:600;color:#6c7560">осталось ${it.n}</small>` : ''}</b><small>${itemSub(it)}</small></div><button class="btn${dis ? '' : ' honey'}" ${dis ? 'disabled' : ''} data-buy="${i}">${sold ? 'Продано' : it.price}</button></div>`;
   }).join('');
-  const intro = kind === 'fair' ? say(pick(['Товар редкий, с самой столицы! А урожай свой неси в лавку — сегодня там всё дороже на четверть.', 'Подходи, честной народ! Что глянется — бери, не стесняйся.']))
-    : say(pick(['Семена заморские, украшения, рецепты — всё в коробе! Выбирай, пока не ушёл.', 'Иду из дальнего села, несу что получше. Гляди!']));
+  const intro = keepIntro || (kind === 'fair' ? say(pick(['Товар редкий, с самой столицы! А урожай свой неси в лавку — сегодня там всё дороже на четверть.', 'Подходи, честной народ! Что глянется — бери, не стесняйся.']))
+    : say(pick(['Семена заморские, украшения, рецепты — всё в коробе! Выбирай, пока не ушёл.', 'Иду из дальнего села, несу что получше. Гляди!'])));
   dialog(p, intro + `<div style="margin-top:6px">${rows}</div><p style="margin-top:10px">У тебя ${G.coinsW(G.S.coins)}.</p>`, [{ t: 'Пока!', cls: 'ghost' }]);
-  ui.body.querySelectorAll('[data-buy]').forEach(b => b.onclick = () => { buy(items[+b.dataset.buy], n); openTrade(kind); });
+  ui.body.querySelectorAll('[data-buy]').forEach(b => b.onclick = () => { const y = ui.body.scrollTop; buy(items[+b.dataset.buy], n); openTrade(kind, intro); ui.body.scrollTop = y; });
 }
 function buy(it, n) {
   const S = G.S; if (!it || it.n <= 0 || S.coins < it.price) return;
@@ -1097,15 +1120,21 @@ function hint(on, html) {
   if (!ui.hint) return;
   if (on) { ui.hint.innerHTML = html; ui.hint.style.display = 'block'; } else { ui.hint.style.display = 'none'; hintT = 0; }
 }
+// Звезда падает только тогда, когда в кадре есть небо над кромкой леса: обычная камера
+// смотрит на землю, и звезда пролетала бы выше кадра. Пока небо не видно, она ждёт;
+// поднял взгляд — падает почти сразу, внутри кадра (на узком экране телефона — круче вниз).
+const SKY = 0.3;   // на сколько радиан верх кадра выше горизонта — тогда над лесом видно небо
 function starLogic(p, dt) {
   const S = G.S, m = S.min, inside = G.IN && G.IN.inside;
   if (!p.star || S.rain > 0 || m < H(21)) return;
-  if (!p.starHint && !inside) { p.starHint = true; if (!starHinted) { starHinted = true; G.toast(`Ясная ночь — в такие ночи падают звёзды. Подними взгляд к небу: ${G.isTouch ? 'проведи пальцем вверх' : 'потяни мышью вверх'}`); } }
+  // подсказка — в ясные ночи, пока герой не видел пары звёзд
+  if (!p.starHint && !inside) { p.starHint = true; if (EV().stats.stars < 2) G.toast(`Ясная ночь — в такие ночи падают звёзды. Подними взгляд к небу: ${G.isTouch ? 'проведи пальцем вверх' : 'потяни мышью вверх'}`); }
   if (!p.starAt) p.starAt = m + rand(16, 60);
-  // смотришь на небо — звезда не заставит себя ждать
-  if (camUp() > 0.05 && p.starAt > m + 8) p.starAt = m + rand(3, 8);
+  const sky = camUp() > SKY;
+  if (sky && p.starAt > m + 8) p.starAt = m + rand(3, 8);   // смотришь на небо — звезда не заставит себя ждать
   const night = G.ENV ? G.ENV.night || 0 : 1;
   if (m >= p.starAt && p.starN < 3 && !P.star.on && !inside && night > 0.6) {
+    if (!sky) { p.starAt = m + 2; return; }   // ждём, пока поднимут взгляд
     p.starN++; p.starAt = m + rand(45, 110);
     launchStar();
     if (!EV().wish && !talking) { hintT = 8; hint(true, `Падающая звезда! ${G.isTouch ? 'Нажми сюда' : '<kbd>E</kbd>'} — загадай желание`); }
@@ -1114,14 +1143,18 @@ function starLogic(p, dt) {
 // насколько высоко над горизонтом верх кадра (рад)
 function camUp() { const c = G.camera; return Math.asin(clamp(c.getWorldDirection(_a).y, -1, 1)) + THREE.MathUtils.degToRad(c.fov / 2); }
 function launchStar() {
-  const cam = G.camera, f = cam.getWorldDirection(_a).setY(0).normalize(), right = _b.set(-f.z, 0, f.x);
-  // в кадр: чуть выше середины взгляда, но не ниже горизонта
-  const camEl = Math.asin(clamp(cam.getWorldDirection(_c).y, -1, 1));
-  const az = rand(-0.4, 0.4), el = clamp(camEl + rand(0.14, 0.3), 0.2, 0.8), side = Math.random() < 0.5 ? -1 : 1;   // выше кромки леса
-  const dirC = _c.copy(f).applyAxisAngle(_up.set(0, 1, 0), az).multiplyScalar(Math.cos(el)).setY(Math.sin(el)).normalize();
-  const travel = new THREE.Vector3().copy(right).multiplyScalar(side).addScaledVector(new THREE.Vector3(0, 1, 0), -rand(0.3, 0.55)).normalize();
-  const from = dirC.multiplyScalar(170).addScaledVector(travel, -35);
-  P.star.start(from, travel, rand(1.1, 1.5));
+  const cam = G.camera, d = cam.getWorldDirection(_a), camEl = Math.asin(clamp(d.y, -1, 1));
+  const hv = THREE.MathUtils.degToRad(cam.fov / 2), hh = Math.atan(Math.tan(hv) * cam.aspect), top = camEl + hv;
+  const f = _b.copy(d).setY(0).normalize(), right = _c.set(-f.z, 0, f.x);
+  // путь: дуга ~0,41 рад; на узком экране — круче вниз, чтобы не вылететь за бок кадра
+  const R = 170, A = 70 / R, maxLat = Math.max(0.12, hh * 1.5);
+  let al = rand(0.35, 0.6); if (A * Math.cos(al) > maxLat) al = Math.acos(maxLat / A);
+  const lat = A * Math.cos(al), drop = A * Math.sin(al), side = Math.random() < 0.5 ? -1 : 1;
+  const el = clamp(top - 0.06 - drop / 2, 0.16, 0.75);                     // середина пути: начало — у верха кадра, выше кромки леса
+  const az = rand(-1, 1) * Math.max(0, hh - lat / 2 - 0.05) * 0.8;         // по горизонтали — внутри кадра
+  const dirAt = (a, e, out) => out.copy(f).multiplyScalar(Math.cos(a)).addScaledVector(right, Math.sin(a)).multiplyScalar(Math.cos(e)).setY(Math.sin(e)).multiplyScalar(R);
+  const from = dirAt(az - side * lat / 2, el + drop / 2, _t1), to = dirAt(az + side * lat / 2, el - drop / 2, _t2);
+  P.star.start(from, _p1.copy(to).sub(from).normalize(), rand(1.1, 1.5));
   SND.chime('star'); EV().stats.stars++;
 }
 function openWish() {

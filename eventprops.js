@@ -32,6 +32,67 @@ function canvasTex(w, h, draw, repeat) {
 // провисающая верёвка между двумя точками (цепная линия, упрощённо — парабола)
 function sag(a, b, s, t, out = V()) { return out.lerpVectors(a, b, t).add(V(0, -4 * s * t * (1 - t), 0)); }
 
+/* ---------- склейка неподвижного: десятки мелких деталей → несколько мешей ----------
+   Все меши под root (кроме поддеревьев keep, скрытых, инстансов, скелетных и тех,
+   у кого свой шейдер — ветер и т. п.) переводятся в систему root и сливаются:
+   простые цветные материалы — в один материал с цветом в вершинах (по шероховатости,
+   металлу, гладкости и стороне), текстурные — по своему материалу; отдельно — что
+   отбрасывает тень и что нет. Пугало было 20 вызовов отрисовки, стало 1–2. */
+const VC = {};
+const vcMat = s => { const k = `${s.flatShading ? 1 : 0}|${s.roughness.toFixed(2)}|${s.metalness.toFixed(2)}|${s.side}`; return VC[k] || (VC[k] = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: s.flatShading, roughness: s.roughness, metalness: s.metalness, side: s.side, name: 'evBaked' })); };
+const ownShader = m => m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile || m.isShaderMaterial;
+// копия материала без своего шейдера (ветра) — для склеенного неподвижного
+const STILL = new Map();
+const stillMat = m => { let c = STILL.get(m); if (!c) { c = m.clone(); c.onBeforeCompile = THREE.Material.prototype.onBeforeCompile; c.customProgramCacheKey = THREE.Material.prototype.customProgramCacheKey; c.userData = { ...m.userData }; STILL.set(m, c); } return c; };
+const isPlain = m => m.isMeshStandardMaterial && !m.map && !m.transparent && m.opacity === 1 && !m.vertexColors && !m.alphaTest && !m.normalMap && !m.emissiveMap && (!m.emissive || m.emissive.getHex() === 0) && !m.userData.winK;
+// opt.still — и материалы со своим шейдером (ветер) склеить, уже без качания (копия материала без шейдера)
+export function bakeStatic(root, keep = [], opt = {}) {
+  root.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(root.matrixWorld).invert(), M = new THREE.Matrix4(), N3 = new THREE.Matrix3(), v = V();
+  const skip = new Set(keep), list = [];
+  (function walk(o) { for (const c of o.children) { if (skip.has(c) || !c.visible || c.userData.dyn) continue; if (c.isMesh && !c.isInstancedMesh && !c.isSkinnedMesh && !c.morphTargetInfluences && [].concat(c.material).every(m => !ownShader(m) || (opt.still && !m.isShaderMaterial))) list.push(c); walk(c); } })(root);
+  const B = new Map();
+  for (const o of list) {
+    const geo = o.geometry, P = geo.attributes.position, NA = geo.attributes.normal, UV = geo.attributes.uv, idx = geo.index; if (!P) continue;
+    const mats = [].concat(o.material);
+    const groups = Array.isArray(o.material) && geo.groups.length ? geo.groups : [{ start: 0, count: Infinity, materialIndex: 0 }];
+    M.multiplyMatrices(inv, o.matrixWorld); N3.getNormalMatrix(M);
+    const flip = M.determinant() < 0;
+    for (const gr of groups) {
+      let mat = mats[gr.materialIndex]; if (!mat || !mat.visible) continue;
+      if (ownShader(mat)) mat = stillMat(mat);
+      const end = Math.min(gr.start + gr.count, idx ? idx.count : P.count), n = end - gr.start; if (n < 3) continue;
+      const plain = isPlain(mat);
+      const key = (plain ? 'vc|' + vcMat(mat).uuid : 'm|' + mat.uuid) + `|${o.castShadow ? 1 : 0}${o.receiveShadow ? 1 : 0}`;
+      let b = B.get(key);
+      if (!b) B.set(key, b = { mat: plain ? vcMat(mat) : mat, plain, cast: o.castShadow, recv: o.receiveShadow, parts: [], uv: !plain, n: 0 });
+      const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), uv = UV && !plain ? new Float32Array(n * 2) : null, col = plain ? new Float32Array(n * 3) : null;
+      for (let k = 0; k < n; k++) {
+        const kk = flip ? k - (k % 3) + [0, 2, 1][k % 3] : k;   // зеркальный масштаб — разворачиваем обход треугольника
+        const vi = idx ? idx.getX(gr.start + kk) : gr.start + kk;
+        v.fromBufferAttribute(P, vi).applyMatrix4(M); v.toArray(pos, k * 3);
+        if (NA) { v.fromBufferAttribute(NA, vi).applyMatrix3(N3).normalize(); v.toArray(nor, k * 3); }
+        if (uv) { uv[k * 2] = UV.getX(vi); uv[k * 2 + 1] = UV.getY(vi); }
+        if (col) mat.color.toArray(col, k * 3);
+      }
+      if (!NA) { const t = new THREE.BufferGeometry(); t.setAttribute('position', new THREE.BufferAttribute(pos, 3)); t.computeVertexNormals(); nor.set(t.attributes.normal.array); }
+      if (!uv) b.uv = false;
+      b.parts.push({ pos, nor, uv, col, n }); b.n += n;
+    }
+  }
+  for (const o of list) o.removeFromParent();
+  (function prune(o) { for (let i = o.children.length - 1; i >= 0; i--) { const c = o.children[i]; if (skip.has(c)) continue; prune(c); if (!c.children.length && (c.type === 'Group' || c.type === 'Object3D')) c.removeFromParent(); } })(root);
+  for (const b of B.values()) {
+    const pos = new Float32Array(b.n * 3), nor = new Float32Array(b.n * 3), uv = b.uv ? new Float32Array(b.n * 2) : null, col = b.plain ? new Float32Array(b.n * 3) : null;
+    let off = 0; for (const p of b.parts) { pos.set(p.pos, off * 3); nor.set(p.nor, off * 3); if (uv) uv.set(p.uv, off * 2); if (col) col.set(p.col, off * 3); off += p.n; }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    if (uv) g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); if (col) g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    const m = new THREE.Mesh(g, b.mat); m.castShadow = b.cast; m.receiveShadow = b.recv; m.name = 'evBaked'; root.add(m);
+  }
+  return { meshes: list.length, draws: B.size };
+}
+
 /* ---------- дорога в село: лента по рельефу ---------- */
 export function buildRoad(scene, pts, w = 0.8) {
   // делим на отрезки ~0.7 м, высота — по рельефу (на поляне 0)
@@ -79,6 +140,7 @@ export function buildMailbox() {
   const tex = canvasTex(128, 40, (c, w, h) => { c.fillStyle = '#e9dcc0'; c.fillRect(0, 0, w, h); c.fillStyle = '#2b3b47'; c.font = 'bold 26px Nunito, system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('ПОЧТА', w / 2, h / 2 + 1); });
   const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.06), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9 }));
   plate.position.set(0.131, 1.11, 0.05); plate.rotation.y = Math.PI / 2; g.add(plate);
+  bakeStatic(flag); bakeStatic(g, [flag]); g.userData.baked = true;
   let want = 0, cur = 0;
   return {
     g,
@@ -112,6 +174,7 @@ export function buildParcel() {
   // внутри — солома
   const hay = part(g, new THREE.BoxGeometry(W - 0.06, 0.04, D - 0.06), MAT('#d8bd6a'), 0, H - 0.09, 0, 0, 0, 0, false);
   void hay;
+  bakeStatic(lid); bakeStatic(g, [lid]); g.userData.baked = true;
   let open = 0, want = 0;
   return {
     g, lid,
@@ -134,6 +197,7 @@ export function buildPurse() {
   part(g, new THREE.CylinderGeometry(0.05, 0.08, 0.08, 9), leather, 0, 0.2, 0);
   part(g, new THREE.TorusGeometry(0.052, 0.012, 5, 12), tie, 0, 0.205, 0, Math.PI / 2);
   for (let i = 0; i < 4; i++) part(g, new THREE.CylinderGeometry(0.035, 0.035, 0.01, 12), coin, 0.15 + i * 0.03, 0.008 + i * 0.002, 0.05 - i * 0.05, 0.1 * i, 0, 0.15);
+  bakeStatic(g); g.userData.baked = true;
   return g;
 }
 
@@ -228,7 +292,7 @@ export function buildFair(spec, { make, T }) {
   bulbPts.forEach((p, i) => { M.makeTranslation(p.x, p.y, p.z); bulbs.setMatrixAt(i, M); bulbs.setColorAt(i, col.set(BULB[(i * 7) % BULB.length])); });
   bulbs.castShadow = false; g.add(bulbs);
   // тёплые пятна света на земле под гирляндами (ночью) — вместо ламп: ничего не стоит
-  const gc = document.createElement('canvas'); gc.width = gc.height = 64; { const c = gc.getContext('2d'), gr = c.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,200,130,1)'); gr.addColorStop(0.45, 'rgba(255,170,90,.35)'); gr.addColorStop(1, 'rgba(255,150,70,0)'); c.fillStyle = gr; c.fillRect(0, 0, 64, 64); }
+  const gc = document.createElement('canvas'); gc.width = gc.height = 64; { const c = gc.getContext('2d'), gr = c.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,176,96,1)'); gr.addColorStop(0.4, 'rgba(255,150,70,.4)'); gr.addColorStop(1, 'rgba(255,130,50,0)'); c.fillStyle = gr; c.fillRect(0, 0, 64, 64); }
   const glowM = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(gc), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, name: 'evGlow' });
   glowM.userData.keepStyle = true;
   const gGeo = new THREE.PlaneGeometry(1, 1); gGeo.rotateX(-Math.PI / 2);
@@ -280,7 +344,7 @@ export function buildFair(spec, { make, T }) {
       U.uTime.value += dt;
       const k = 0.55 + night * 2.9;   // ночью ярче 1 — ловит свечение
       if (Math.abs(bm.color.r - k) > 0.01) bm.color.copy(dayCol).setScalar(k);
-      glowM.opacity = Math.max(0, night - 0.25) * 0.55; glow.visible = glowM.opacity > 0.01;
+      glowM.opacity = Math.max(0, night - 0.25) * 0.34; glow.visible = glowM.opacity > 0.01;
     },
   };
 }
@@ -334,6 +398,7 @@ export function buildBirdhouse() {
   part(bird, new THREE.ConeGeometry(0.012, 0.04, 5), MAT('#e3b341'), 0, 0.04, 0.065, Math.PI / 2);
   part(bird, new THREE.BoxGeometry(0.03, 0.01, 0.06), MAT('#2b2f3a'), 0, 0.03, -0.06, 0.4);
   g.userData.bird = bird;
+  bakeStatic(bird); bakeStatic(g, [bird]); g.userData.baked = true;
   return g;
 }
 export function buildFlowerBarrel(make, T) {
@@ -345,6 +410,7 @@ export function buildFlowerBarrel(make, T) {
   if (T.Bush_Common_Flowers) g.add(make('Bush_Common_Flowers', { h: 0.5, y: top - 0.08, noAdd: true }));
   const fl = ['Flower_3_Group', 'Flower_4_Group', 'Flower_3_Single', 'Flower_4_Single', 'Flower_1', 'Flower_2'];
   for (let i = 0; i < 10; i++) { const n = fl[i % fl.length]; if (!T[n]) continue; const a = i * 0.63 * Math.PI, r = 0.12 + (i % 2) * 0.08; g.add(make(n, { h: 0.3 + (i % 3) * 0.07, x: Math.cos(a) * r, z: Math.sin(a) * r, y: top - 0.04, r: a, noAdd: true })); }
+  bakeStatic(g, [], { still: true }); g.userData.baked = true;   // цветы в бочке не качаются — зато 2–3 вызова вместо 20
   return g;
 }
 export function buildWeathervane() {
@@ -366,6 +432,7 @@ export function buildWeathervane() {
   const rg = new THREE.ExtrudeGeometry(s, { depth: 0.012, bevelEnabled: false }); rg.translate(0, 0.01, -0.006);
   part(top, rg, gold, 0, 0, 0);
   g.userData.top = top;
+  bakeStatic(top); bakeStatic(g, [top]); g.userData.baked = true;
   return g;
 }
 // гирлянда-лампочки между точками (у крыльца)
@@ -385,6 +452,62 @@ export function buildStringLights(anchors, sagK = 0.35) {
   const dayCol = new THREE.Color();
   return { g, update(night) { const k = 0.5 + night * 3.2; if (Math.abs(bm.color.r - k) > 0.01) bm.color.copy(dayCol.setScalar(k)); } };
 }
+
+/* ---------- блюда новых рецептов — для ужина за столом (meals.js: тот же сценарий, своя посуда и еда) ---------- */
+export function eventDishes() {
+  const mesh = (g, geo, mat, x = 0, y = 0, z = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; g.add(m); return m; };
+  const plate = (g, c = '#e9e2d0', r = 0.12) => mesh(g, new THREE.CylinderGeometry(r, r * 0.8, 0.012, 22), MAT(c, { flat: false }), 0, 0.006, 0);
+  const smooth = c => MAT(c, { flat: false });
+  return {
+    // блины стопкой со сметаной: берёт блин, сворачивает — стопка тает
+    blini(g) {
+      plate(g, '#e9e2d0', 0.125);
+      const stack = [];
+      for (let i = 0; i < 6; i++) { const b = mesh(g, new THREE.CylinderGeometry(0.083, 0.086, 0.006, 18), smooth(i % 2 ? '#e3aa55' : '#d69845'), ((i % 3) - 1) * 0.004, 0.016 + i * 0.0065, ((i * 7 % 3) - 1) * 0.004); b.rotation.y = i; stack.push(b); }
+      const cream = mesh(g, new THREE.SphereGeometry(0.022, 10, 6, 0, Math.PI * 2, 0, 1.7), smooth('#f6f1e2'), 0.012, 0.054, -0.004); cream.scale.y = 0.55;
+      return {
+        tool: 'hand', crumbs: '#e3aa55', scoop: V(0.05, 0.05, 0),
+        piece: () => { const p = new THREE.Group(); const r = mesh(p, new THREE.CylinderGeometry(0.015, 0.015, 0.075, 8), smooth('#e3aa55'), 0, 0.03, 0); r.rotation.z = Math.PI / 2; return p; },
+        bite(k) { const left = Math.round(stack.length * (1 - k)); stack.forEach((b, i) => { b.visible = i < left; }); cream.visible = left > 0; cream.position.y = 0.014 + left * 0.0065 + 0.004; },
+      };
+    },
+    // пирожки горкой: по одному в руку
+    pirozhki(g) {
+      plate(g, '#a0794e', 0.13);   // доска
+      const buns = [];
+      for (let i = 0; i < 5; i++) { const a = i * 1.26, r = i < 4 ? 0.05 : 0; const b = mesh(g, new THREE.CapsuleGeometry(0.027, 0.03, 4, 10), smooth(i % 2 ? '#c9853f' : '#bd7a36'), Math.cos(a) * r, 0.03 + (i === 4 ? 0.026 : 0), Math.sin(a) * r); b.rotation.set(0, a + 1.4, Math.PI / 2); b.scale.set(0.72, 1, 1); buns.push(b); }   // пухлые, чуть приплюснутые
+      return {
+        tool: 'hand', crumbs: '#d9a861', scoop: V(0.04, 0.05, 0.02),
+        piece: () => { const p = new THREE.Group(); const b = mesh(p, new THREE.CapsuleGeometry(0.024, 0.028, 4, 10), smooth('#c9853f'), 0, 0.03, 0); b.rotation.z = Math.PI / 2; b.scale.set(0.75, 1, 1); return p; },
+        bite(k) { const left = Math.round(buns.length * (1 - k)); buns.forEach((b, i) => { b.visible = buns.length - 1 - i < left; }); },
+      };
+    },
+    // кукурузные лепёшки: стопка из трёх, отламывает куски
+    lepeshki(g) {
+      plate(g, '#d9cdb4', 0.12);
+      const cakes = [];
+      for (let i = 0; i < 3; i++) { const c = mesh(g, new THREE.CylinderGeometry(0.075, 0.078, 0.014, 14), MAT(i % 2 ? '#e7c15a' : '#dcb24c'), (i - 1) * 0.006, 0.02 + i * 0.015, (1 - i) * 0.005); c.rotation.y = i * 0.9; cakes.push(c); }
+      return {
+        tool: 'hand', crumbs: '#e7c15a', scoop: V(0.05, 0.05, 0),
+        piece: () => { const p = new THREE.Group(); const w = mesh(p, new THREE.CylinderGeometry(0.045, 0.045, 0.014, 6, 1, false, 0, 1.1), MAT('#e7c15a'), 0, 0.03, 0); w.rotation.x = Math.PI / 2; return p; },
+        bite(k) { const a = 1 - k; cakes.forEach((c, i) => { const s = clamp01(a * 3 - (cakes.length - 1 - i)); c.visible = s > 0.05; c.scale.set(0.5 + 0.5 * s, 1, 0.5 + 0.5 * s); }); },
+      };
+    },
+    // компот в кружке, рядом пара ягод и долька яблока
+    compot(g) {
+      plate(g, '#e9e2d0', 0.1);
+      for (let i = 0; i < 4; i++) mesh(g, new THREE.SphereGeometry(0.009, 6, 5), smooth(i % 2 ? '#7a1f3a' : '#a8323e'), 0.05 + Math.cos(i * 1.7) * 0.018, 0.018, -0.03 + Math.sin(i * 2.3) * 0.018);
+      const sl = mesh(g, new THREE.CylinderGeometry(0.024, 0.024, 0.01, 8, 1, false, 0, Math.PI), MAT('#f2e3b0'), 0.055, 0.016, 0.035); sl.rotation.x = Math.PI / 2;
+      const mug = new THREE.Group(); g.add(mug); mug.position.set(-0.02, 0.012, 0.01);
+      mesh(mug, new THREE.CylinderGeometry(0.036, 0.033, 0.1, 16, 1, true), MAT('#d9c7a2', { flat: false, side: THREE.DoubleSide, k: 'mugc' }), 0, 0.05, 0);
+      mesh(mug, new THREE.CylinderGeometry(0.033, 0.033, 0.006, 16), smooth('#d9c7a2'), 0, 0.003, 0);
+      const h = mesh(mug, new THREE.TorusGeometry(0.022, 0.006, 6, 12, Math.PI), smooth('#c4ae84'), 0.04, 0.055, 0); h.rotation.z = -Math.PI / 2;
+      const drink = mesh(mug, new THREE.CircleGeometry(0.033, 16), new THREE.MeshStandardMaterial({ color: '#b5524a', roughness: 0.15 }), 0, 0.09, 0); drink.rotation.x = -Math.PI / 2; drink.castShadow = false;
+      return { tool: 'mug', mug, scoop: V(-0.02, 0.07, 0.01), bite(k) { drink.position.y = 0.09 - 0.08 * k; drink.scale.setScalar(1 - 0.06 * k); drink.visible = k < 0.98; } };
+    },
+  };
+}
+const clamp01 = x => Math.max(0, Math.min(1, x));
 
 /* ---------- падающая звезда: яркая голова и тающий хвост, всегда лицом к камере ---------- */
 export function buildShootingStar(scene) {
