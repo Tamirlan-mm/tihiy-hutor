@@ -89,3 +89,4 @@
 
 three.js r170 (MIT) — https://threejs.org
 PeerJS 1.5.5 (MIT, © Michelle Bu, Eric Zhang и авторы) — https://peerjs.com — игра вместе по сети (`lib/peerjs.min.js`, лицензия — `lib/peerjs.LICENSE`). Сервер-посредник по умолчанию — бесплатный публичный 0.peerjs.com.
+В сборку PeerJS вшиты: webrtc-adapter (BSD-3-Clause, © 2014 The WebRTC project authors, © 2018 The adapter.js project authors), sdp (MIT, © 2017 Philipp Hancke), eventemitter3 (MIT, © 2014 Arnout Kazemier), peerjs-js-binarypack (MIT, © 2012 Eric Zhang). Полные уведомления и тексты лицензий — в `lib/peerjs.LICENSE`.

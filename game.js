@@ -556,14 +556,13 @@ function bedOk(i) {
 }
 function bedAct(i) {
   const b = S.bed[i], p = bedPos(i);
-  if (!b.c) return doAction('PickUp', 0.85, () => { if (b.c || !(S.seeds[S.sel] > 0)) return;   /* coop: пока шли, посадил другой */ S.seeds[S.sel]--; b.c = S.sel; b.st = 0; b.w = false; b.t = 0; sfx('dig_' + (1 + (Math.random() * 2 | 0)), 0.7); progress('plant'); refreshBed(i); updateBar(); });
+  if (!b.c) return doAction('PickUp', 0.85, () => { S.seeds[S.sel]--; b.c = S.sel; b.st = 0; b.w = false; b.t = 0; sfx('dig_' + (1 + (Math.random() * 2 | 0)), 0.7); progress('plant'); refreshBed(i); updateBar(); });
   if (b.st >= 3) return doAction('PickUp', 0.85, () => {
-    if (!b.c || b.st < 3) return;   // coop: пока шли, собрал другой
     const id = b.c, n = (id === 'wheat' ? 2 : 1) * X.harvestMul(b); S.crops[id] = (S.crops[id] || 0) + n;
     b.c = null; b.st = 0; b.w = false; b.t = 0; sfx('pop_' + (1 + (Math.random() * 2 | 0)), 0.8);
     popAt(p.x, 1.3, p.z, `+${n} ${CROPS[id].name.toLowerCase()}`); if (!AC.produceInHands()) flyProduce(id, p.x, p.z); progress('harvest'); refreshBed(i); updateBar();
   });
-  if (!b.w) return doAction('PickUp', 0.8, () => { if (!b.c || b.w) return;   /* coop: уже полил другой */ S.water--; b.w = true; X.watered(b); splash(p.x, p.z); sfx('water_2', 0.45); progress('water'); refreshBed(i); updateBar(); });
+  if (!b.w) return doAction('PickUp', 0.8, () => { S.water--; b.w = true; X.watered(b); splash(p.x, p.z); sfx('water_2', 0.45); progress('water'); refreshBed(i); updateBar(); });
 }
 const ROOT_SINK = { carrot: [0, 0.12, 0.3, 0.36] };   // доля высоты модели под землёй по стадиям
 function refreshBed(i) {
@@ -763,6 +762,7 @@ function startAction(kind, dur, fn, t, sp) {
   const pre = t && t.bed !== undefined ? S.bed[t.bed].c : null;
   skill = SKILLS[kind] ? { ...SKILLS[kind], kind, D, t, on: false, done: false, perfect: false, wasHeld: false, flash: 0 } : null;
   busyFn = () => { if (fn) fn(); if (skill && skill.perfect) perfectBonus(kind, t, pre); };
+  busyFn = CO.guardAct(busyFn, kind, t);   // coop: пока шли и делали, грядку или животное мог опередить другой игрок — тогда не делаем второй раз (coop.js)
 }
 /* ---------------- ловкость в обычных делах (как на рыбалке, только проще и без проигрыша) ----------------
    a..b — отрезок действия в секундах его собственных часов; пока он идёт:
@@ -1102,6 +1102,7 @@ function progress(k, add = 1) {
   IN.stat(k, add);
   const t = S.tasks.find(x => x.k === k && x.c < x.n); if (!t) return;
   t.c = Math.min(t.n, t.c + add);
+  if (CO.taskStep(t)) { renderTasks(); return; }   // coop: в игре вместе награду за дела платит только хозяин, один раз (coop.js)
   if (t.c >= t.n) {
     S.coins += 10; S.earned += 10; S.taskCoins = (S.taskCoins || 0) + 10; sfx('coins', 0.5); toast(`Дело сделано: ${t.text} · +10 монет`);
     if (S.tasks.every(x => x.c >= x.n)) { S.coins += 25; S.earned += 25; S.taskCoins += 25; setTimeout(() => { sfx('coins', 0.7); toast('Все дела дня сделаны! Бонус +25 монет'); }, 1200); }
@@ -1585,7 +1586,7 @@ const HELP_HTML = `<p>Подходи к вещам и жми <b>E</b>, проб�
   <p><b>Сад.</b> Саженцы яблони и апельсина продаются в лавке. Сад — за поленницей. Посади и поливай: за пару дней вырастет дерево, потом оно даёт плоды. Полил — созреют быстрее.</p>
   <p><b>Дары леса.</b> Каждое утро у опушки вырастают грибы, ягоды и цветы. После дождя грибов больше.</p>
   <p><b>Улучшения.</b> В лавке можно удобрить грядки, провести капельный полив, поставить парники, дождеватель, кормушку и купить удочку получше.</p>
-  <p><b>Играть вместе.</b> В главном меню — «Играть вместе»: один создаёт комнату и говорит другу код из четырёх знаков (виден вверху экрана), друг входит по коду своим героем — вдвоём, втроём или вчетвером. Хутор, монеты, запасы и дела — общие, лейка у каждого своя. Время и сохранение ведёт хозяин: ночь наступает, когда он ложится спать, а у костра время ускоряется, только когда сидят все. Сохранения гостя не меняются. Позвать друга можно и из паузы (Esc), выйти — там же.</p>
+  <p><b>Играть вместе.</b> В главном меню — «Играть вместе»: один создаёт комнату и говорит другу код из четырёх знаков (виден вверху экрана), друг входит по коду своим героем — вдвоём, втроём или вчетвером. Хутор, монеты, запасы и дела — общие, лейка у каждого своя. Время и сохранение ведёт хозяин: ночь наступает, когда он ложится спать, а у костра время ускоряется, только когда сидят все. Сохранения гостя не меняются. Играть вместе можно только на одной версии игры: если пишет, что версии разные, обновите страницу (Ctrl+F5) у всех. Позвать друга можно и из паузы (Esc), выйти — там же.</p>
   <p><b>Сохранение.</b> Игра сохраняется сама каждые несколько секунд и когда ложишься спать. Сохранить вручную и выйти в меню — через Esc или кнопку меню.</p>`;
 const CREDITS_HTML = `<p>Игра сделана для отдыха. Все готовые ресурсы — под лицензией CC0 (общественное достояние).</p>
   <p><b>3D-модели:</b> Quaternius — паки Crops (с апельсином и ягодным кустом), Medieval Village, Survival, Stylized Nature MegaKit, Farm Animals, Ultimate Animated Characters, Ultimate House Interior, Fantasy Props MegaKit, Ultimate Food Pack. Пруд, мостки, рыбы, удочка, парники и дождеватель собраны в коде игры.</p>
@@ -1669,7 +1670,7 @@ const IN = initInterior({
 
 /* ---------------- игра вместе по сети (coop.js) ---------------- */
 CO.init({
-  THREE, scene, camera, CH, IN, X, $, toast, info, sfx, hasSfx: n => !!SND[n], coinsW, slotLine, DAY_START, MAX_BEDS,
+  THREE, scene, camera, CH, IN, X, $, toast, info, sfx, hasSfx: n => !!SND[n], coinsW, slotLine, DAY_START, MAX_BEDS, CROPS, PRODUCTS, ANIMALS, TASKS,
   fresh, readSlot, latestSlot, startGame, applyState, ensureProto, renderMenu, showView, refreshBed, renderTasks, updateBar, updateHud, spawnAnimal, playAnim: play,
   renderShop: () => { if ($('shop').classList.contains('show')) renderShop(); }, setLook: l => { look = CH.normLook(l, 'farmer'); },
   goFull: () => { if (!isTouch && wantFull()) setFull(true); },

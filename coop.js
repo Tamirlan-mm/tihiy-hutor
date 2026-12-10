@@ -25,9 +25,10 @@ import * as THREE from 'three';
 import * as Orchard from './orchard.js';
 import * as Forage from './forage.js';
 import * as Pond from './pond.js';
+import { RECIPES } from './interior.js';
 
 let G = null;
-const VER = 1;                          // версия обмена: у хозяина и гостя должна совпадать
+const VER = 2;                          // версия обмена: у хозяина и гостя должна совпадать (и отпечаток содержимого — fingerprint())
 const MAX_GUESTS = 3;                   // вместе с хозяином — четверо
 const ID_PREFIX = 'tihiy-hutor-';
 // только знаки, которые одинаково выглядят в латинице и кириллице, и цифры без 0/1/8:
@@ -44,6 +45,8 @@ const ADD1 = new Set(['coins', 'earned', 'taskCoins', 'feed', 'chops']);
 const ADD2 = new Set(['seeds', 'crops', 'prod', 'saplings', 'dishes', 'stats', 'fishLog']);
 const TOL = 3;                          // таймеры грядок и животных тикают у всех; пересылаем только скачки
 const BAD = new Set(['__proto__', 'prototype', 'constructor']);
+const KEY_RE = /^[\p{L}\p{N}_-]{1,48}$/u;          // ключи и имена полей из сети: без кавычек, пробелов и разметки
+const BAD_STR = /[<>"'`\\\u0000-\u001f]/;          // в строках общего состояния разметки и кавычек не бывает
 
 const C = {
   role: null,             // null | 'host' | 'guest'
@@ -56,6 +59,9 @@ const C = {
   ready: false, queue: [], anim: null, hostSpeed: 1, lastSpeed: 1,
   heard: 0, tickN: 0, actSeq: 0, lastAct: null, mySpeed: 0, lp: null,
   joining: null, joinMode: false, joinCode: '', joinLook: null, pendingHost: false, opening: false, lostMsg: '', away: false,
+  list: [],               // те же аватары массивом — обход каждый кадр без итераторов
+  paid: new WeakSet(),    // хозяин: дела, за которые награда уже выдана (платит только он)
+  allDay: 0,              // день, за который уже показали «все дела сделаны»
 };
 
 const r2 = v => Math.round(v * 100) / 100, r3 = v => Math.round(v * 1000) / 1000;
@@ -77,7 +83,7 @@ export const keepRunning = mode => mode === 'pause' && !!C.role;
 export function timeSpeed(local) {
   let v = local;
   if (C.role === 'guest') v = C.hostSpeed;
-  else if (C.role === 'host' && local > 1) for (const R of C.remotes.values()) if (R.ml !== 2 && R.ml !== 3) { v = 1; break; }
+  else if (C.role === 'host' && local > 1) for (const R of C.list) if (R.ml !== 2 && R.ml !== 3) { v = 1; break; }
   C.lastSpeed = v; return v;
 }
 // у гостя животными в загоне управляет хозяин: плавно ведём их к его точкам
@@ -97,6 +103,54 @@ export function menuStart(look) {
   if (!C.joinMode) return false;
   if (G.goFull) G.goFull();   // полный экран — сразу по нажатию (позже браузер не разрешит)
   join(look); return true;
+}
+// шаг в деле дня (из progress). В игре вместе награду платит только хозяин и только один раз
+// (payTasks): иначе двое, закрыв дело одновременно, получили бы её дважды или ни разу.
+export function taskStep(t) {
+  if (!C.role) return false;
+  if (t.c >= t.n) { G.sfx('coins', 0.5); G.toast(`Дело сделано: ${t.text} · +10 монет`); }
+  if (C.role === 'host') payTasks();
+  allDoneToast();
+  return true;
+}
+function payTasks() {
+  const S = G.S; if (C.role !== 'host' || !Array.isArray(S.tasks)) return;
+  let n = 0;
+  for (const t of S.tasks) if (isObj(t) && t.c >= t.n && !C.paid.has(t)) { C.paid.add(t); n++; }
+  if (!n) return;
+  let add = 10 * n;
+  if (S.tasks.every(t => C.paid.has(t))) add += 25;   // последнее из дел дня — бонус (ровно один раз: каждое дело оплачивается однажды)
+  S.coins += add; S.earned = (S.earned || 0) + add; S.taskCoins = (S.taskCoins || 0) + add;
+  G.updateBar();
+}
+// уже оплаченное до открытия комнаты (в одиночной игре награда выдаётся сразу)
+function markPaid() { C.paid = new WeakSet(); for (const t of G.S.tasks || []) if (isObj(t) && t.c >= t.n) C.paid.add(t); }
+function allDone() { const T = G.S.tasks; return Array.isArray(T) && T.length > 0 && T.every(x => isObj(x) && x.c >= x.n); }
+function allDoneToast() {
+  if (C.allDay === G.S.day || !allDone()) return;
+  C.allDay = G.S.day;
+  setTimeout(() => { G.sfx('coins', 0.7); G.toast('Все дела дня сделаны! Бонус +25 монет'); }, 1200);
+}
+// пока шли к грядке или животному и делали дело, его мог сделать другой игрок: тогда второй раз не делаем
+const GONE = { plant: 'Тут уже посадили — или семена этого вида кончились', water: 'Эту грядку уже полили', harvest: 'Урожай с этой грядки уже собрали',
+  feed: 'Уже покормили — или корм кончился', milk: 'Уже подоили', collect: 'Уже забрали' };
+function stillOk(kind, t) {
+  const S = G.S;
+  if (t.bed !== undefined) {
+    const b = S.bed[t.bed]; if (!b) return false;
+    if (kind === 'plant') return !b.c && S.seeds[S.sel] > 0;
+    if (kind === 'water') return !!b.c && !b.w && b.st < 3;
+    if (kind === 'harvest') return !!b.c && b.st >= 3;
+    return true;
+  }
+  const r = t.animal.rec;
+  if (kind === 'feed') return !r.fed && (S.feed > 0 || S.crops.wheat > 0);
+  if (kind === 'milk' || kind === 'collect') return r.fed === true && !(r.ready > 0);
+  return true;
+}
+export function guardAct(fn, kind, t) {
+  if (!C.role || !fn || !t || !GONE[kind] || (t.bed === undefined && !t.animal)) return fn;
+  return () => { if (stillOk(kind, t)) fn(); else G.toast(GONE[kind]); };
 }
 
 /* ---------------- состояние: снимок, разница, применение ---------------- */
@@ -143,6 +197,8 @@ function parents(p) {
   let s = G.S, b = C.base;
   for (let i = 0; i < p.length - 1; i++) {
     const k = p[i], mk = () => (typeof p[i + 1] === 'number' ? [] : {});
+    // число или строку контейнером не делаем; недостающий элемент списка (дело, грядка) по кусочку не создаём — рассинхрон, пропускаем
+    if ((s[k] != null || Array.isArray(s)) && !isBox(s[k])) throw new Error('path');
     if (!isBox(s[k])) s[k] = mk(); if (!isBox(b[k])) b[k] = mk();
     s = s[k]; b = b[k];
   }
@@ -154,16 +210,54 @@ function assignIn(old, v) {
   if (isObj(old) && isObj(v)) { for (const k in old) if (!(k in v)) delete old[k]; for (const k in v) old[k] = assignIn(old[k], v[k]); return old; }
   return v;
 }
+/* ---------- проверка всего, что пришло по сети (ops и снимок хозяина) ----------
+   Общее состояние потом выводится в интерфейс, в том числе через innerHTML, и по id берутся записи
+   из словарей игры (CROPS[id].grow…). Поэтому: только простые данные, строки без разметки и кавычек,
+   ключи — простые слова, а id культур, животных, продуктов и т. п. — только известные этой сборке. */
+function cleanVal(v, d) {
+  if (v === null || typeof v === 'boolean') return true;
+  if (typeof v === 'number') return Number.isFinite(v);
+  if (typeof v === 'string') return v.length <= 160 && !BAD_STR.test(v);
+  if (d > 6) return false;
+  if (Array.isArray(v)) { if (v.length > 400) return false; for (let i = 0; i < v.length; i++) if (!cleanVal(v[i], d + 1)) return false; return true; }
+  if (isObj(v)) { let n = 0; for (const k in v) if (++n > 200 || BAD.has(k) || !KEY_RE.test(k) || !cleanVal(v[k], d + 1)) return false; return true; }
+  return false;
+}
+const has = (o, k) => !!o && (typeof k === 'string' || typeof k === 'number') && Object.prototype.hasOwnProperty.call(o, k);
+const FISH_IDS = () => Object.fromEntries(Pond.FISH.map(f => [f.id, 1]));
+// словари, по которым игра ищет ключи этих полей
+const KEYED = { seeds: () => G.CROPS, crops: () => G.CROPS, prod: () => G.PRODUCTS, saplings: () => Orchard.TREES, dishes: () => RECIPES, fishLog: FISH_IDS };
+function known(p, v) {
+  const n = p.length, a = p[0];
+  if (n === 2 && has(KEYED, a) && !has(KEYED[a](), p[1])) return false;
+  if (n === 3) {
+    const f = p[2];
+    if (a === 'bed' && f === 'c' && v !== null && !has(G.CROPS, v)) return false;
+    if (a === 'animals' && f === 'k' && !has(G.ANIMALS, v)) return false;
+    if (a === 'orchard' && f === 'k' && v !== null && !has(Orchard.TREES, v)) return false;
+    if (a === 'forage' && f === 'k' && !has(Forage.KINDS, v)) return false;
+    if (a === 'tasks' && f === 'k' && !has(G.TASKS, v)) return false;
+  }
+  if (n === 1 && a === 'beds' && !(Number.isInteger(v) && v >= 0 && v <= G.MAX_BEDS)) return false;
+  if (n < 4 && isBox(v)) for (const k in v) if (!known(p.concat([Array.isArray(v) ? +k : k]), v[k])) return false;
+  return true;
+}
 function validOp(op) {
   if (!Array.isArray(op) || !Array.isArray(op[0])) return false;
   const p = op[0]; if (!p.length || p.length > 8 || typeof p[0] !== 'string' || LOCAL.has(p[0])) return false;
   for (const k of p) {
     if (typeof k === 'number') { if (!(Number.isInteger(k) && k >= 0 && k < 1000)) return false; }
-    else if (typeof k !== 'string' || BAD.has(k) || k.length > 48) return false;
+    else if (typeof k !== 'string' || BAD.has(k) || !KEY_RE.test(k)) return false;
   }
-  if (op[2] === 1 && !(typeof op[1] === 'number' && isFinite(op[1]))) return false;
-  return true;
+  if (op[2] === 1) return isAdd(p) && typeof op[1] === 'number' && Number.isFinite(op[1]);
+  if (op[2] === 2) return true;
+  return op[2] === undefined && cleanVal(op[1], 0) && known(p, op[1]);
 }
+// снимок хозяина при входе
+function validState(st) { return isObj(st) && cleanVal(st, 0) && known([], st); }
+// вид значения не меняется: число остаётся числом, список — списком, запись — записью
+const kindOf = v => (typeof v === 'number' ? 1 : Array.isArray(v) ? 2 : isObj(v) ? 3 : 0);
+const sameKind = (cur, v) => { const a = kindOf(cur); return !a || a === kindOf(v); };
 // своё изменение уже в S — запоминаем в base
 function applyBase(op) {
   const p = op[0]; let b = C.base;
@@ -171,11 +265,15 @@ function applyBase(op) {
   const k = p[p.length - 1];
   if (op[2] === 1) b[k] = (+b[k] || 0) + op[1]; else if (op[2] === 2) delete b[k]; else b[k] = clone(op[1]);
 }
-// чужое изменение: в S и в base. Если у нас самих тут ещё не отправленная правка простого значения — её не трогаем
+// чужое изменение: в S и в base. Если у нас самих тут ещё не отправленная правка простого значения — её не трогаем.
+// Таймеры грядок и животных (noisy) тикают у каждого сами, поэтому разница с base там не «своя правка»:
+// скачок от другого игрока (покормил, полил «в самый раз») принимаем всегда.
 function applyRemote(op) {
   const p = op[0], [s, b] = parents(p), k = p[p.length - 1], v = op[1];
-  if (op[2] === 1) { s[k] = (+s[k] || 0) + v; b[k] = (+b[k] || 0) + v; return; }
-  const mine = !isBox(s[k]) && !isBox(b[k]) && s[k] !== b[k] && !(s[k] !== s[k] && b[k] !== b[k]);
+  if (op[2] === 1) { if (kindOf(s[k]) > 1) return; s[k] = (+s[k] || 0) + v; b[k] = (+b[k] || 0) + v; return; }
+  if (op[2] !== 2 && !sameKind(s[k], v)) return;
+  if (typeof k === 'number' && Array.isArray(s) && k > s.length) return;   // списки растут только по одному
+  const mine = !noisy(p) && !isBox(s[k]) && !isBox(b[k]) && s[k] !== b[k] && !(s[k] !== s[k] && b[k] !== b[k]);
   if (op[2] === 2) { if (!mine && !Array.isArray(s)) delete s[k]; if (!Array.isArray(b)) delete b[k]; return; }
   if (!mine || isBox(v)) s[k] = assignIn(s[k], clone(v));
   b[k] = clone(v);
@@ -190,11 +288,18 @@ function applyOps(ops, from) {
     if (k === 'bed') { if (op[0].length > 1) t.beds.add(op[0][1]); else t.allBeds = true; }
     if (k === 'beds') t.allBeds = true;
   }
+  if (t.keys.has('tasks') && Array.isArray(S.tasks)) {
+    // двое закрыли одно дело одновременно: счётчик не выше нужного (у всех одинаково — каждый обрезает сам)
+    const BT = C.base && C.base.tasks;
+    S.tasks.forEach((x, i) => { if (isObj(x) && x.c > x.n) { x.c = x.n; if (Array.isArray(BT) && isObj(BT[i])) BT[i].c = x.n; } });
+    if (C.role === 'host') payTasks();   // награду за дела платит только хозяин
+  }
   refreshViews(t);
   // дело, закрытое другим игроком
-  if (t.keys.has('tasks') && S.day === day0 && Array.isArray(S.tasks)) S.tasks.forEach((x, i) => {
-    if (tasks0[i] === x.k + '|0' && x.c >= x.n) G.toast(`${nameOf(from)}: дело сделано — ${x.text}`);
-  });
+  if (t.keys.has('tasks') && S.day === day0 && Array.isArray(S.tasks)) {
+    S.tasks.forEach((x, i) => { if (tasks0[i] === x.k + '|0' && x.c >= x.n) G.toast(`${nameOf(from)}: дело сделано — ${x.text}`); });
+    allDoneToast();
+  }
   if (C.role === 'guest' && S.day !== day0) morning();
 }
 function refreshViews(t) {
@@ -290,6 +395,7 @@ function startHost(peer, code) {
   C.role = 'host'; C.peer = peer; C.code = code; C.myId = 0; C.ready = true;
   C.myName = cleanName(loadPrefs().name) || defName(S.look, true); C.hostName = C.myName;
   C.base = shared(S); C.heard = performance.now();
+  markPaid(); C.allDay = allDone() ? S.day : 0;
   peer.on('connection', onConnection);
   peer.on('disconnected', () => setTimeout(() => { if (C.peer === peer && !peer.destroyed && peer.disconnected) try { peer.reconnect(); } catch (e) { /* позже */ } }, 1500));
   peer.on('error', e => { if (e && (e.type === 'network' || e.type === 'socket-error' || e.type === 'server-error')) G.toast('Связь с сервером комнат пропала — новые гости пока не войдут; кто уже здесь, играет дальше'); });
@@ -323,7 +429,7 @@ function onConnection(conn) {
 function refuse(conn, why) { send(conn, { t: 'no', why }); setTimeout(() => { try { conn.close(); } catch (e) { /* уже */ } }, 600); }
 function onHello(conn, m) {
   if (C.role !== 'host') return refuse(conn, 'menu');
-  if (m.v !== VER) return refuse(conn, 'ver');
+  if (m.v !== VER || m.fp !== fingerprint()) return refuse(conn, 'ver');
   if (C.guests.size >= MAX_GUESTS) return refuse(conn, 'full');
   if (G.mode === 'menu') return refuse(conn, 'menu');
   let id = 1; while (C.guests.has(id)) id++;
@@ -335,7 +441,7 @@ function onHello(conn, m) {
   conn.__gid = id;
   const R = addRemote(id, name, look);
   C.guests.set(id, { id, conn, R, heard: performance.now() });
-  send(conn, { t: 'welcome', v: VER, you: id, code: C.code, state: shared(G.S), players, sp: C.lastSpeed, an: animalsMsg() });
+  send(conn, { t: 'welcome', v: VER, fp: fingerprint(), you: id, code: C.code, state: shared(G.S), players, sp: C.lastSpeed, an: animalsMsg() });
   bcast({ t: 'join', i: id, name, look }, id);
   G.toast(`${name} ${verb(look, 'пришла', 'пришёл')} на хутор`); G.sfx('door', 0.4);
   renderBadge(); renderPause();
@@ -347,7 +453,7 @@ function onGuestData(conn, m) {
   g.heard = performance.now();
   if (m.t === 'p') { m.i = g.id; pushPose(g.R, m); bcast(m, g.id); }
   else if (m.t === 'ops' && Array.isArray(m.ops)) {
-    const ops = m.ops.filter(validOp).slice(0, 600); if (!ops.length) return;
+    const ops = m.ops.slice(0, 600).filter(validOp); if (!ops.length) return;
     applyOps(ops, g.id);
     bcast({ t: 'ops', f: g.id, ops }, g.id);
     // «последнее побеждает» — по порядку хозяина: автору тоже, чтобы у всех было одинаково (приращения ему не нужны)
@@ -387,12 +493,16 @@ async function join(look) {
   peer.on('open', () => {
     if (C.joining !== token) return;
     const conn = peer.connect(ID_PREFIX + code, { reliable: true }); C.host = conn;
-    conn.on('open', () => send(conn, { t: 'hello', v: VER, name: C.myName, look: C.joinLook }));
+    conn.on('open', () => send(conn, { t: 'hello', v: VER, fp: fingerprint(), name: C.myName, look: C.joinLook }));
     conn.on('data', m => {
       if (!isObj(m)) return;
       C.heard = performance.now();
       if (C.joining === token) {
-        if (m.t === 'welcome') { clearTimeout(to); C.joining = null; onWelcome(m); }
+        if (m.t === 'welcome') {
+          // другая сборка игры (не обновилась страница) или испорченный снимок — не входим, иначе чужие id уронят игру
+          if (m.v !== VER || m.fp !== fingerprint() || !validState(m.state)) { fail(noText('ver')); return; }
+          clearTimeout(to); C.joining = null; onWelcome(m);
+        }
         else if (m.t === 'no') fail(noText(m.why));
         else C.queue.push(m);
         return;
@@ -407,12 +517,13 @@ async function onWelcome(m) {
   // общее — из снимка хозяина, личное — своё: свой герой, полная лейка
   const d = Object.assign(G.fresh(), pick(m.state), { look: C.joinLook, who: G.CH.templateOf(C.joinLook.t).sex === 'm' ? 'farmer2' : 'farmer', help: true, inHouse: false });
   d.water = d.canCap || 8;
-  C.role = 'guest'; C.myId = m.you | 0; C.code = normCode(m.code); C.ready = false; C.hostSpeed = m.sp || 1; C.anim = Array.isArray(m.an) ? m.an : null;
+  C.role = 'guest'; C.myId = m.you | 0; C.code = normCode(m.code); C.ready = false; C.hostSpeed = Number.isFinite(m.sp) ? clamp(m.sp, 0, 8) : 1; C.anim = Array.isArray(m.an) && m.an.every(Number.isFinite) ? m.an : null;
   setJoinMode(false);
   try { await G.startGame(0, d, false); } catch (e) { console.error(e); lost('Не получилось войти на хутор.'); return; }
   if (C.role !== 'guest') return;
   if (G.P) { const g = G.P.g; g.position.x += 1.1 * C.myId; g.position.z += 0.5 * C.myId; g.rotation.y -= 0.4; }   // у крыльца, рядом с хозяином, а не в нём
   C.base = shared(G.S); C.ready = true; C.heard = performance.now();
+  C.allDay = allDone() ? G.S.day : 0;
   for (const p of Array.isArray(m.players) ? m.players : []) {
     const look = cleanLook(p.look), id = p.i | 0; if (id === C.myId) continue;
     const R = addRemote(id, cleanName(p.name) || defName(look, id === 0), look);
@@ -426,13 +537,27 @@ async function onWelcome(m) {
 }
 // общие поля из снимка хозяина (кроме личных)
 function pick(state) { const o = {}; if (isObj(state)) for (const k in state) if (!LOCAL.has(k) && !BAD.has(k)) o[k] = state[k]; return o; }
+// отпечаток содержимого сборки: словари (культуры, продукты, животные, дела, рецепты, дары леса, деревья, рыбы)
+// и устройство сохранения. Разные сборки (у друга закэширована старая страница) в одну комнату не пускаем.
+let fpCache = '';
+function fingerprint() {
+  if (fpCache) return fpCache;
+  const keys = o => Object.keys(o || {}).sort().join(',');
+  const shape = v => (Array.isArray(v) ? '[' + (v.length ? shape(v[0]) : '') + ']'
+    : isObj(v) ? '{' + Object.keys(v).sort().map(k => k + ':' + shape(v[k])).join(',') + '}' : typeof v);
+  const d = G.fresh(); try { G.IN.normalize(d); G.X.migrate(d); } catch (e) { /* без нормализации — по одним полям fresh() */ }
+  const s = [VER, keys(G.CROPS), keys(G.PRODUCTS), keys(G.ANIMALS), keys(G.TASKS), keys(RECIPES), keys(Forage.KINDS), keys(Orchard.TREES),
+    Pond.FISH.map(f => f.id).join(','), shape(d)].join('|');
+  let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }   // FNV-1a
+  return (fpCache = (h >>> 0).toString(36) + '.' + s.length.toString(36));
+}
 function onHostData(m) {
   if (!C.ready) { C.queue.push(m); return; }
   switch (m.t) {
     case 'p': if (m.i !== C.myId) { const R = C.remotes.get(m.i); if (R) pushPose(R, m); } break;
     case 'ops': if (Array.isArray(m.ops)) applyOps(m.ops, m.f); break;
     case 'clk': onClock(m); break;
-    case 'an': if (Array.isArray(m.a)) C.anim = m.a; break;
+    case 'an': if (Array.isArray(m.a) && m.a.length <= 500 && m.a.every(Number.isFinite)) C.anim = m.a; break;
     case 'join': if (m.i !== C.myId) { const look = cleanLook(m.look), R = addRemote(m.i | 0, cleanName(m.name) || defName(look, false), look); G.toast(`${R.name} ${verb(look, 'пришла', 'пришёл')} на хутор`); renderBadge(); renderPause(); } break;
     case 'leave': { const R = C.remotes.get(m.i); if (R) { G.toast(m.why === 'lost' ? `${R.name}: связь прервалась` : `${R.name} ${verb(R.look, 'ушла', 'ушёл')} с хутора`); removeRemote(m.i); renderBadge(); renderPause(); } break; }
     case 'away': { const R = C.remotes.get(m.i); if (R) { R.away = !!m.v; tagText(R); } break; }
@@ -444,13 +569,13 @@ function onHostData(m) {
 }
 function onClock(m) {
   const S = G.S, B = C.base;
-  if (typeof m.min === 'number') S.min = m.min;
-  if (typeof m.rain === 'number') S.rain = m.rain;
-  C.hostSpeed = m.sp || 1;
+  if (Number.isFinite(m.min)) S.min = m.min;
+  if (Number.isFinite(m.rain)) S.rain = m.rain;
+  C.hostSpeed = Number.isFinite(m.sp) ? clamp(m.sp, 0, 8) : 1;
   const sync = (arr, list, blist, key) => {
     if (!Array.isArray(arr) || !Array.isArray(list) || !Array.isArray(blist)) return;
     for (let i = 0; i < arr.length && i < list.length; i++) {
-      const s = list[i], b = blist[i]; if (!isObj(s) || !isObj(b) || typeof arr[i] !== 'number') continue;
+      const s = list[i], b = blist[i]; if (!isObj(s) || !isObj(b) || !Number.isFinite(arr[i])) continue;
       if (Math.abs((+s[key] || 0) - (+b[key] || 0)) <= TOL) s[key] = arr[i];   // своё свежее (полил «в самый раз», покормил) не затираем
       b[key] = arr[i];
     }
@@ -554,8 +679,9 @@ function guardGuest() {
 const _v = new THREE.Vector3(), _s = { x: 0, z: 0, y: 0, r: 0, s: 0, m: 0, k: '', q: 0, in: 0 };
 function addRemote(id, name, look) {
   let R = C.remotes.get(id); if (R) return R;
-  R = { id, name, look, inst: null, buf: [], off: undefined, key: '', props: {}, hold: null, holdA: null, ml: 0, tg: '', heard: performance.now(), away: false, lastMsg: null, tag: null, tagOn: false };
-  C.remotes.set(id, R);
+  R = { id, name, look, inst: null, buf: [], off: undefined, key: '', props: {}, hold: null, holdA: null, ml: 0, tg: '', tgA: -1, heard: performance.now(), away: false, lastMsg: null,
+    tag: null, tagOn: false, tx: -1e9, ty: -1e9, top: -1 };
+  C.remotes.set(id, R); C.list = [...C.remotes.values()];
   const tag = document.createElement('div'); tag.className = 'coTag'; tag.style.display = 'none'; G.$('ui').appendChild(tag); R.tag = tag; tagText(R);
   G.ensureProto(look.t).then(proto => {
     if (C.remotes.get(id) !== R) return;
@@ -568,18 +694,21 @@ function addRemote(id, name, look) {
 function tagText(R) { if (R.tag) R.tag.textContent = R.name + (R.away ? ' · ' + verb(R.look, 'отошла', 'отошёл') : ''); }
 function removeRemote(id) {
   const R = C.remotes.get(id); if (!R) return;
-  C.remotes.delete(id);
+  C.remotes.delete(id); C.list = [...C.remotes.values()];
   if (R.inst) { for (const k in R.props) R.props[k].traverse(o => { if (o.isMesh) o.geometry.dispose(); }); G.CH.disposeCharacter(R.inst); }
   if (R.tag) R.tag.remove();
 }
 function pushPose(R, m) {
-  if (typeof m.x !== 'number' || typeof m.z !== 'number' || typeof m.ts !== 'number') return;
-  const now = performance.now(), o = now - m.ts;
+  if (!Number.isFinite(m.x) || !Number.isFinite(m.z) || !Number.isFinite(m.ts)) return;
+  const now = performance.now(), o = now - m.ts, fin = v => (Number.isFinite(v) ? v : 0);
   R.off = R.off === undefined || o < R.off ? o : R.off + (o - R.off) * 0.02;   // наименьшая задержка, медленно подстраиваемся
   const b = R.buf; if (b.length && m.ts <= b[b.length - 1].t) return;
-  b.push({ t: m.ts, x: m.x, z: m.z, y: +m.y || 0, r: +m.r || 0, s: +m.s || 0, m: m.m | 0, k: typeof m.k === 'string' ? m.k : '', q: m.q | 0, in: m.in ? 1 : 0 });
+  const k = typeof m.k === 'string' && /^[a-z_]{1,24}$/i.test(m.k) ? m.k : '';
+  b.push({ t: m.ts, x: m.x, z: m.z, y: fin(m.y), r: fin(m.r), s: fin(m.s), m: m.m | 0, k, q: m.q | 0, in: m.in ? 1 : 0 });
   if (b.length > 30) b.shift();
-  R.ml = m.m | 0; R.tg = typeof m.tg === 'string' ? m.tg : ''; R.heard = now; R.lastMsg = m;
+  const tg = typeof m.tg === 'string' && m.tg.length < 24 ? m.tg : '';
+  if (tg !== R.tg) { R.tg = tg; R.tgA = /^an\d+$/.test(tg) ? parseInt(tg.slice(2), 10) : -1; }   // у какого животного стоит — разбираем раз, не каждый кадр
+  R.ml = m.m | 0; R.heard = now; R.lastMsg = m;
 }
 function sampleAt(R, rt, o) {
   const b = R.buf, n = b.length;
@@ -663,8 +792,8 @@ function showProp(R, name, on) {
 function updateRemotes(dt) {
   const now = performance.now(), cam = G.camera, inside = !!G.IN.inside, W = innerWidth, H = innerHeight;
   cam.updateMatrixWorld();
-  for (const R of C.remotes.values()) {
-    const inst = R.inst;
+  for (let i = 0; i < C.list.length; i++) {
+    const R = C.list[i], inst = R.inst;
     if (!inst || !R.buf.length) { if (R.tagOn) { R.tag.style.display = 'none'; R.tagOn = false; } continue; }
     sampleAt(R, now - R.off - DELAY, _s);
     const g = inst.g, vis = !!_s.in === inside;
@@ -677,8 +806,10 @@ function updateRemotes(dt) {
       const dist = _v.distanceTo(cam.position); _v.project(cam);
       if (_v.z < 1 && dist < 48 && Math.abs(_v.x) < 1.1 && Math.abs(_v.y) < 1.1) {
         show = true;
-        R.tag.style.transform = `translate(${((_v.x * 0.5 + 0.5) * W).toFixed(1)}px,${((-_v.y * 0.5 + 0.5) * H).toFixed(1)}px) translate(-50%,-100%)`;
-        R.tag.style.opacity = String(clamp((48 - dist) / 12, 0.25, 1));
+        // в стиль пишем только заметные изменения: стоящий друг не создаёт строк каждый кадр
+        const x = (_v.x * 0.5 + 0.5) * W, y = (-_v.y * 0.5 + 0.5) * H, op = Math.round(clamp((48 - dist) / 12, 0.25, 1) * 20) / 20;
+        if (Math.abs(x - R.tx) > 0.5 || Math.abs(y - R.ty) > 0.5) { R.tx = x; R.ty = y; R.tag.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-100%)`; }
+        if (op !== R.top) { R.top = op; R.tag.style.opacity = String(op); }
       }
     }
     if (show !== R.tagOn) { R.tag.style.display = show ? '' : 'none'; R.tagOn = show; }
@@ -687,10 +818,10 @@ function updateRemotes(dt) {
 // хозяин: животное, к которому подошёл гость, стоит смирно (как у своего героя)
 function holdAnimals() {
   const now = performance.now();
-  for (const R of C.remotes.values()) {
-    if (!R.tg || R.tg.length < 3 || R.tg[0] !== 'a' || R.tg[1] !== 'n' || now - R.heard > 1500) continue;
-    const idx = parseInt(R.tg.slice(2), 10), an = G.animals.find(a => a.idx === idx);
-    if (an) an.hold = Math.max(an.hold || 0, 0.8);
+  for (let i = 0; i < C.list.length; i++) {
+    const R = C.list[i]; if (R.tgA < 0 || now - R.heard > 1500) continue;
+    const an = G.animals[R.tgA];   // животные лежат по своему idx (spawnAnimal)
+    if (an && an.idx === R.tgA) an.hold = Math.max(an.hold || 0, 0.8);
   }
 }
 
@@ -814,7 +945,9 @@ function setJoinMode(on) {
   if (slots) slots.style.display = on ? 'none' : '';
   if (lab) lab.style.display = on ? 'none' : '';
   if (h3) h3.textContent = on ? 'Твой герой' : 'Новая игра';
-  if (on) { G.$('newWarn').textContent = `Комната ${C.joinCode}: каким героем войдёшь?`; G.$('mStart').textContent = 'Войти на хутор'; G.$('mStart').disabled = false; }
+  G.$('mStart').disabled = false;   // вход удался или отменён — «Начать» в окне героя снова работает
+  if (on) { G.$('newWarn').textContent = `Комната ${C.joinCode}: каким героем войдёшь?`; G.$('mStart').textContent = 'Войти на хутор'; }
+  else G.$('newWarn').textContent = '';   // текст кнопки и подсказку вернёт renderNew при следующем открытии
 }
 function renderHostSlots() {
   const box = G.$('coSlots'); box.innerHTML = '';
@@ -873,5 +1006,6 @@ export function init(ctx) {
     get role() { return C.role; }, get code() { return C.code; }, get ready() { return C.ready; }, C,
     players: () => [...C.remotes.values()].map(R => ({ id: R.id, name: R.name, loaded: !!R.inst, visible: !!(R.inst && R.inst.g.visible), key: R.key, x: R.inst ? r2(R.inst.g.position.x) : null, z: R.inst ? r2(R.inst.g.position.z) : null })),
     openRoom, leave, tick, diff: () => (C.base ? diffS() : null), normCode,
+    fingerprint, validState, validOp, applyOps, payTasks: () => payTasks(),
   };
 }
