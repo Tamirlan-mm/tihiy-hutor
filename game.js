@@ -1216,7 +1216,7 @@ $('infoOk').onclick = () => $('info').classList.remove('show');
 function updateHud() { $('time').textContent = clockStr(); $('day').textContent = `День ${S.day}`; $('coins').textContent = coinsW(S.coins); }
 function updateBar() {
   const bar = $('bar'); let h = '';
-  CROP_IDS.forEach((id, i) => { const n = S.seeds[id] || 0; if (!n && S.sel !== id) return; h += `<button class="chip${S.sel === id ? ' sel' : ''}" data-s="${id}"><span class="dot" style="background:${CROPS[id].color}"></span>${CROPS[id].name} <small>${n}</small>${isTouch || i > 8 ? '' : `<small>${i + 1}</small>`}</button>`; });
+  CROP_IDS.forEach((id, i) => { const n = S.seeds[id] || 0; if (!n && S.sel !== id) return; h += `<button class="chip${S.sel === id ? ' sel' : ''}" data-s="${id}"><span class="dot" style="background:${CROPS[id].color}"></span>${CROPS[id].name} <small>${n}</small>${isTouch || i > 9 ? '' : `<small>${(i + 1) % 10}</small>`}</button>`; });
   h += `<div class="chip static">Лейка <span class="can"><b style="width:${S.water / S.canCap * 100}%"></b></span><small>${S.water}</small></div>`;
   h += `<div class="chip static">Дрова <small>${S.prod.wood || 0}</small></div>`;
   if (S.feed) h += `<div class="chip static">Сено <small>${S.feed}</small></div>`;
@@ -1267,7 +1267,7 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyF' && !e.repeat) setFull(!fullOn(), true);
   if (e.code === 'KeyH' && !e.repeat) toggleHud();
   if (e.code === 'Tab') { e.preventDefault(); if (!e.repeat) setTasksMin(!$('tasks').classList.contains('min')); }
-  const d = parseInt(e.key, 10); if (d >= 1 && d <= 9 && CROP_IDS[d - 1]) { const id = CROP_IDS[d - 1]; S.sel = id; updateBar(); }   // 8–9 — редкие семена (events.js)
+  const d = e.key === '0' ? 10 : parseInt(e.key, 10); if (d >= 1 && d <= 10 && CROP_IDS[d - 1]) { const id = CROP_IDS[d - 1]; S.sel = id; updateBar(); }   // 8, 9, 0 — редкие семена (events.js)
 });
 addEventListener('keyup', e => { keys.delete(e.code); if (e.code === 'KeyE' || e.code === 'Space' || e.code === 'Enter') keyHeld = false; });
 for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, () => { ptrHeld = false; });
@@ -1582,7 +1582,7 @@ const HELP_HTML = `<p>Подходи к вещам и жми <b>E</b>, проб�
   <p><b>Улучшения.</b> В лавке можно удобрить грядки, провести капельный полив, поставить парники, дождеватель, кормушку и купить удочку получше.</p>
   <p><b>Гости.</b> Соседи — Марья, дед Михей и Степан — иногда приходят по дороге из леса, машут и садятся на лавочку у дома. Подойди и нажми E. Просьба («принести 3 морковки») попадёт в дела: отдай до вечера или, если сосед ушёл, положи в почтовый ящик у дороги — утром там будет благодарность. За помощь дарят монеты, редкие семена, новые рецепты для печи и украшения двора: пугало, скворечник, самовар, флюгер, огоньки у крыльца.</p>
   <p><b>Ярмарка.</b> Каждый седьмой день у лавки праздник: флажки, огоньки, гармонист, соседи пляшут. Купец Савва продаёт редкие семена, украшения и рецепты, а в лавке всё покупают на четверть дороже. Иногда днём заходит коробейник Яков со своим коробом.</p>
-  <p><b>Посылки и ночи.</b> Родня присылает посылки — они стоят у крыльца. Ясной ночью подними взгляд к небу (потяни мышью или пальцем вверх) — звёзды падают, когда небо видно над лесом. Увидел звезду — жми E (на телефоне — надпись вверху) и загадай желание: утром будет маленький подарок. В тёплые ночи светлячков особенно много. Редкие семена — на поясе внизу, клавиши 8 и 9.</p>
+  <p><b>Посылки и ночи.</b> Родня присылает посылки — они стоят у крыльца. Ясной ночью подними взгляд к небу (потяни мышью или пальцем вверх) — звёзды падают, когда небо видно над лесом. Увидел звезду — жми E (на телефоне — надпись вверху) и загадай желание: утром будет маленький подарок. В тёплые ночи светлячков особенно много. Редкие семена — на поясе внизу, клавиши 8, 9 и 0.</p>
   <p><b>Сохранение.</b> Игра сохраняется сама каждые несколько секунд и когда ложишься спать. Сохранить вручную и выйти в меню — через Esc или кнопку меню.</p>`;
 const CREDITS_HTML = `<p>Игра сделана для отдыха. Все готовые ресурсы — под лицензией CC0 (общественное достояние).</p>
   <p><b>3D-модели:</b> Quaternius — паки Crops (с апельсином и ягодным кустом), Medieval Village, Survival, Stylized Nature MegaKit, Farm Animals, Ultimate Animated Characters, Ultimate House Interior, Fantasy Props MegaKit, Ultimate Food Pack. Пруд, мостки, рыбы, удочка, парники и дождеватель собраны в коде игры.</p>
