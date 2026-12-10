@@ -7,6 +7,8 @@ import * as NPC from './npc.js';
 import * as PR from './eventprops.js';
 import * as SND from './eventsound.js';
 import { DISHES } from './meals.js';
+import { season, wxNow } from './seasons.js';   // [fix:content] сезон и погода: светлячки, гости, купец и ярмарка
+import * as Y from './yard.js';   // [fix:content] подарки-украшения ставит сам игрок (yard.js), а места событий закрыты для расстановки
 
 /* =================================================================
    Гости и события — чтобы дни отличались.
@@ -73,29 +75,41 @@ const ITEMS = {
   wool:     { src: 'prod', f: ['моток шерсти', 'мотка шерсти', 'мотков шерсти'], n: [1, 1], why: 'носки внукам связать', need: () => G.S.animals.some(a => a.k === 'sheep') },
   wood:     { src: 'prod', f: ['полено', 'полена', 'поленьев'], n: [4, 6], why: 'баньку истопить нечем' },
   fish:     { src: 'fish', f: ['рыбу', 'рыбы', 'рыб'], n: [1, 2], why: 'кот третий день без рыбы ходит, обиделся' },
-  mushroom: { src: 'prod', f: ['гриб', 'гриба', 'грибов'], n: [2, 4], why: 'насушить на зиму' },
+  mushroom: { src: 'prod', f: ['гриб', 'гриба', 'грибов'], n: [2, 4], why: 'насушить на зиму', need: () => notWinter() || have('mushroom') >= 2 },   // [fix:content] зимой грибов в лесу нет
   berry:    { src: 'prod', f: ['горсть ягод', 'горсти ягод', 'горстей ягод'], n: [3, 5], why: 'варенье варю, ягод не хватило' },
-  flower:   { src: 'prod', f: ['букетик цветов', 'букетика цветов', 'букетиков цветов'], n: [2, 3], why: 'именины у сестры, хочу порадовать' },
+  flower:   { src: 'prod', f: ['букетик цветов', 'букетика цветов', 'букетиков цветов'], n: [2, 3], why: 'именины у сестры, хочу порадовать', need: () => notWinter() || have('flower') >= 2 },   // [fix:content] и цветов
   apple:    { src: 'prod', f: ['яблоко', 'яблока', 'яблок'], n: [2, 4], why: 'пирог яблочный обещал', need: () => have('apple') > 0 || (G.S.orchard || []).some(t => t && t.k === 'apple') },
   bread:    { src: 'dish', f: ['буханку хлеба', 'буханки хлеба', 'буханок хлеба'], n: [1, 1], why: 'гостей жду, а мой хлеб не поднялся', day: 4 },
 };
 const qty = (id, n) => `${n} ${G.plural(n, ...ITEMS[id].f)}`;
+const notWinter = () => { const s = season(G.S); return !s || s.s !== 3; };   // [fix:content]
 
 /* ---------------- награды ---------------- */
 export const NEW_RECIPES = {
-  blini:    { name: 'Блины',              need: { wheat: 2, milk: 1 } },
+  blini:    { name: 'Оладьи',             need: { wheat: 2, milk: 1 } },   // [fix:content] не «Блины»: «Блины с мёдом» (bliny) уже есть в печи
   pirozhki: { name: 'Пирожки с грибами',  need: { mushroom: 2, wheat: 2 } },
   lepeshki: { name: 'Кукурузные лепёшки', need: { corn: 2, milk: 1 } },
   compot:   { name: 'Компот',             need: { apple: 2, berry: 3 } },
 };
+// [fix:content] украшения от соседей и купца. С yard — в запас двора, игрок ставит их сам (yard.js, вид — YARD[yard]);
+// флюгер и огоньки крепятся к дому (крыша, крыльцо) и стоят на своих местах. Названия не совпадают с вещами лавки
+// («Пугало», «Скворечник», «Гирлянда»); пугало и скворечник соседей купец не продаёт — их дарят Степан и дед Михей
 export const DECOR = {
-  scarecrow:    { name: 'Пугало', gift: 'пугало для огорода', where: 'у грядок', price: 150 },
-  birdhouse:    { name: 'Скворечник', gift: 'скворечник со скворцом', where: 'у колодца', price: 120 },
-  flowerbarrel: { name: 'Бочка с цветами', gift: 'бочку с цветами', where: 'у дороги', price: 110 },
-  porchlights:  { name: 'Гирлянда у крыльца', gift: 'гирлянду-огоньки для крыльца', where: 'у крыльца', price: 180 },
+  scarecrow:    { name: 'Пугало от Степана', gift: 'своё пугало в красной рубахе', yard: 'evscarecrow' },
+  birdhouse:    { name: 'Скворечник от деда Михея', gift: 'скворечник со скворцом', yard: 'evbirdhouse' },
+  flowerbarrel: { name: 'Бочка с цветами', gift: 'бочку с цветами', yard: 'evbarrel', price: 110 },
+  porchlights:  { name: 'Огоньки над крыльцом', gift: 'огоньки-гирлянду для крыльца', where: 'над крыльцом', price: 180 },
   weathervane:  { name: 'Флюгер-петушок', gift: 'флюгер-петушок на крышу', where: 'на крыше дома', price: 220 },
-  samovar:      { name: 'Самовар', gift: 'самовар со столиком', where: 'у лавочки возле дома', price: 240 },
+  samovar:      { name: 'Самовар на столике', gift: 'самовар со столиком', yard: 'evsamovar', price: 240 },
 };
+// где подарки стояли раньше (старые сохранения переносятся в расставленные на тех же местах; пугало — чуть в сторону от тропинки)
+const OLD_SPOT = {
+  scarecrow: () => [{ x: 10.8, z: -3.3, r: -Math.PI / 2 - 0.25 }, { x: 10.0, z: -2.3, r: -Math.PI / 2 - 0.25 }, { x: 11.4, z: -2.0, r: -Math.PI / 2 }],
+  birdhouse: () => [{ x: G.WELL.x + 3.1, z: G.WELL.z - 1.4, r: 0.2 }, { x: G.WELL.x + 3.6, z: G.WELL.z - 1.9, r: 0.2 }],
+  flowerbarrel: () => [{ x: 0.15, z: 4.2, r: 0 }, { x: -0.4, z: 4.6, r: 0 }],
+  samovar: () => { const s = P.seat || { x: 0, z: 0 }; return [{ x: s.x + 0.15, z: s.z - 1.35, r: 0 }, { x: s.x + 0.6, z: s.z - 1.6, r: 0 }]; },
+};
+const isYardGift = id => !!(DECOR[id] && DECOR[id].yard);
 // редкие семена: модели — перекрашенные тыква, помидор и арбуз
 export const RARE = {
   blacktomato: { name: 'Чёрный принц', base: 'Tomato', model: 'EvBlackTomato', seed: 30, sell: 64, grow: 46, color: '#6b2a3a', tint: { Red: '#3d1220' },
@@ -140,7 +154,7 @@ const castKeys = () => CAST_KEYS;
 const DEF = () => ({
   v: 1, plan: null, req: null, box: null, parcel: null, wish: null, purse: 0, wishGuest: false, last: '',
   rep: { marya: 0, mikhey: 0, stepan: 0 }, given: { marya: 0, mikhey: 0, stepan: 0 }, met: [],
-  decor: [], recipes: [], stock: null,
+  decor: [], recipes: [], stock: null, yardV: 0,
   stats: { guests: 0, requests: 0, parcels: 0, stars: 0, wishes: 0, fairs: 0, merchants: 0 },
 });
 export function migrate(S) {
@@ -178,7 +192,15 @@ export function init(ctx) {
   RESERVED.push({ x: MERCH.x - 0.3, z: MERCH.z + 0.2, r: 1.8 }, { x: MAIL.x, z: MAIL.z, r: 0.9 });
   for (const [x, z] of densify([[3, 3], ...HOME], 2)) RESERVED.push({ x, z, r: 0.9 });
   for (const [x, z] of densify(ROAD, 0.8)) if (Math.hypot(x, z) < 31) G.avoid.push({ x, z, r: 1.05 });   // и трава
-  Object.assign(DISHES, PR.eventDishes());   // ужин за столом: блины, пирожки, лепёшки, компот — своя подача
+  Object.assign(DISHES, PR.eventDishes());   // ужин за столом: оладьи, пирожки, лепёшки, компот — своя подача
+  // [fix:content] подарки-украшения — виды двора (yard.js): ставит игрок; места событий для расстановки закрыты
+  Object.assign(Y.YARD, {
+    evscarecrow: { name: DECOR.scarecrow.name, sub: 'подарок соседа: рубаха в клетку, соломенная шляпа', gift: true, make: () => { const g = PR.buildScarecrow(); PR.bakeStatic(g); return g; }, foot: [[0, 0, 0.3]], col: [[0, 0, 0.2]] },
+    evbirdhouse: { name: DECOR.birdhouse.name, sub: 'подарок соседа: на столбе, у летка сидит скворец', gift: true, make: giftBirdhouse, foot: [[0, 0, 0.2]], col: [[0, 0, 0.12]] },
+    evbarrel:    { name: DECOR.flowerbarrel.name, sub: 'дубовая бочка, полная цветов', gift: true, make: () => PR.buildFlowerBarrel(G.make, G.T), foot: [[0, 0, 0.42]], col: [[0, 0, 0.38]] },
+    evsamovar:   { name: DECOR.samovar.name, sub: 'медный самовар и чашка на круглом столике', gift: true, make: samovarTable, foot: [[0, 0, 0.42]], col: [[0, 0, 0.38]] },
+  });
+  Y.blockers.push(reservedWhy);
   NPC.initNPC({ scene: G.scene, colliders: G.colliders, ui: document.getElementById('ui'), camera: G.camera, P: () => G.P, inside: () => !!(G.IN && G.IN.inside), mode: () => G.mode, playerTemplate: () => G.S && G.S.look && G.S.look.t });
   buildUI();
   window.__hutorEV = DBG;
@@ -246,17 +268,8 @@ const decorObj = {};
 function decorBuild(id) {
   if (decorObj[id]) return decorObj[id];
   const HS = G.HOUSE, K = G.K; let o = null;
-  if (id === 'scarecrow') { o = { g: PR.buildScarecrow() }; o.g.position.set(10.0, 0, -2.3); o.g.rotation.y = -Math.PI / 2 - 0.25; o.col = { x: 10.0, z: -2.3, r: 0.2 }; }
-  else if (id === 'birdhouse') { o = { g: PR.buildBirdhouse() }; o.g.position.set(G.WELL.x + 3.1, 0, G.WELL.z - 1.4); o.g.rotation.y = 0.2; o.g.scale.setScalar(1.25); o.col = { x: G.WELL.x + 3.1, z: G.WELL.z - 1.4, r: 0.12 }; }
-  else if (id === 'flowerbarrel') { o = { g: PR.buildFlowerBarrel(G.make, G.T) }; o.g.position.set(0.15, 0, 4.2); o.col = { x: 0.15, z: 4.2, r: 0.38 }; }
-  else if (id === 'samovar') {
-    const g = new THREE.Group(), wood = PR.MAT('#6e4b2e');
-    const top = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.05, 16), PR.MAT('#8a5f38')); top.position.y = 0.68; top.castShadow = top.receiveShadow = true; g.add(top);
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.08, 0.66, 8), wood); leg.position.y = 0.33; leg.castShadow = true; g.add(leg);
-    const sv = PR.buildSamovar(); sv.position.y = 0.7; sv.scale.setScalar(0.8); g.add(sv);
-    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.03, 0.06, 10), PR.MAT('#f4f1e8', { flat: false })); cup.position.set(0.2, 0.73, 0.12); g.add(cup);
-    o = { g }; const s = P.seat; const x = s.x + 0.15, z = s.z - 1.35; o.g.position.set(x, 0, z); o.col = { x, z, r: 0.38 };
-  } else if (id === 'porchlights') {
+  // [fix:content] пугало, скворечник, бочка и самовар — теперь вещи двора (yard.js): см. giftBirdhouse, samovarTable
+  if (id === 'porchlights') {
     const LP = { x: HS.x + 1.6, z: HS.z + 0.86 * K + 1.1 }, fz = HS.z + 0.86 * K, px = HS.x - 1.75, pz = HS.z + 0.86 * K + 1.15;
     const g = new THREE.Group();
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.065, 2.55, 6), PR.MAT('#5a4029')); pole.position.set(px, 1.27, pz); pole.castShadow = true; g.add(pole);
@@ -285,9 +298,63 @@ function decorBuild(id) {
   if (o.col) G.colliders.push(o.col);
   return o;
 }
+// [fix:content] вещи двора из подарков (yard.js)
+function samovarTable() {
+  const g = new THREE.Group(), wood = PR.MAT('#6e4b2e');
+  const top = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.05, 16), PR.MAT('#8a5f38')); top.position.y = 0.68; top.castShadow = top.receiveShadow = true; g.add(top);
+  const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.08, 0.66, 8), wood); leg.position.y = 0.33; leg.castShadow = true; g.add(leg);
+  const sv = PR.buildSamovar(); sv.position.y = 0.7; sv.scale.setScalar(0.8); g.add(sv);
+  const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.03, 0.06, 10), PR.MAT('#f4f1e8', { flat: false })); cup.position.set(0.2, 0.73, 0.12); g.add(cup);
+  PR.bakeStatic(g); return g;
+}
+// скворечник соседа: крупнее (как стоял раньше); скворец — для yard.js (bird — показать днём, inner — вертится и прыгает)
+function giftBirdhouse() {
+  const g = new THREE.Group(), b = PR.buildBirdhouse(); b.scale.setScalar(1.25); g.add(b);
+  const bird = b.userData.bird, inner = new THREE.Group(); while (bird.children.length) inner.add(bird.children[0]); bird.add(inner);
+  g.userData.bird = bird; g.userData.inner = inner;
+  return g;
+}
+// куда украшения двора ставить нельзя: тут бывают ярмарка, дорога, гости, коробейник, ящик, посылки (yard.js check)
+const segD = (ax, az, bx, bz, x, z) => { const vx = bx - ax, vz = bz - az, l2 = vx * vx + vz * vz || 1, t = clamp(((x - ax) * vx + (z - az) * vz) / l2, 0, 1); return Math.hypot(x - ax - vx * t, z - az - vz * t); };
+const nearPath = (pts, x, z, d) => { for (let i = 1; i < pts.length; i++) if (segD(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1], x, z) < d) return true; return false; };
+export function reservedWhy(x, z, r = 0) {
+  if (Math.abs(x - 1.1) < 4.6 + r && Math.abs(z - 12.7) < 4.3 + r) return 'здесь бывает ярмарка';
+  if (nearPath(ROAD, x, z, 0.66 + r)) return 'это дорога';
+  if (nearPath([[3, 3], ...HOME], x, z, 0.35 + r)) return 'тут ходят гости к лавочке';
+  if (Math.hypot(x - MERCH.x, z - MERCH.z) < 1.5 + r) return 'здесь раскладывает товар коробейник';
+  if (Math.hypot(x - MAIL.x, z - MAIL.z) < 0.55 + r) return 'тут почтовый ящик';
+  for (const p of [P.parcelAt, P.purseAt]) if (p && Math.hypot(x - p.x, z - p.z) < 0.45 + r) return 'сюда приносят посылки';
+  const HS = G.HOUSE, K = G.K; if (HS && Math.hypot(x - (HS.x - 1.75), z - (HS.z + 0.86 * K + 1.15)) < 0.25 + r) return 'тут столб для огоньков у крыльца';
+  return '';
+}
+// [fix:content] один раз для старых сохранений: подарки, что стояли на своих местах, — в расставленные (yard.js),
+// а украшения двора с мест ярмарки, дороги и других событий — в запас
+let yardFixDone = false;
+function yardMigrate() {
+  const ev = EV(), c = G.S.craft; yardFixDone = true;
+  if (!c || !Array.isArray(c.yard) || ev.yardV >= 1) return;
+  const moved = [], stored = [];
+  for (const rec of [...c.yard]) {
+    const f = Y.footOf(rec.id); let why = '';
+    for (const [lx, lz, fr] of f) { const px = rec.x + lx * Math.cos(rec.r || 0) + lz * Math.sin(rec.r || 0), pz = rec.z - lx * Math.sin(rec.r || 0) + lz * Math.cos(rec.r || 0); why = why || reservedWhy(px, pz, fr); }
+    if (why) { Y.unplace(rec); stored.push(Y.YARD[rec.id] ? Y.YARD[rec.id].name : rec.id); }
+  }
+  for (const id of ev.decor) {
+    if (!isYardGift(id)) continue;
+    const y = DECOR[id].yard;
+    if (Y.autoPlace(y, OLD_SPOT[id] ? OLD_SPOT[id]() : [])) moved.push(DECOR[id].name);
+    else { c.inv[y] = (c.inv[y] || 0) + 1; stored.push(DECOR[id].name); }
+  }
+  ev.yardV = 1;
+  if (moved.length || stored.length) {
+    G.info('Украшения двора', `<p>Подарки соседей теперь можно переставлять, как и украшения из лавки: лавка → «Двор» или кнопка «Украшения» на поясе.</p>${moved.length ? `<p>Стоят на прежних местах: ${moved.join(', ')}.</p>` : ''}${stored.length ? `<p>Убраны в запас (тут бывают ярмарка, дорога или гости): ${stored.join(', ')}.</p>` : ''}`);
+    G.updateBar(); G.save();
+  }
+}
 function syncDecor() {
   const have = EV().decor;
   for (const id in DECOR) {
+    if (isYardGift(id)) continue;   // [fix:content] вещи двора ставит yard.js
     const on = have.includes(id);
     if (on) { const o = decorBuild(id); if (o) o.g.visible = true; }
     else if (decorObj[id]) decorObj[id].g.visible = false;
@@ -367,11 +434,15 @@ function pickNeighbor(exclude) {
 }
 function planDay() {
   const S = G.S, ev = EV(), d = S.day, rainy = S.rain > 0;
-  const p = { day: d, fair: isFair(d), visit: null, merchant: null, cast: {}, star: !rainy && Math.random() < 0.5, flies: !rainy && Math.random() < 0.32, starN: 0, starAt: 0 };
+  // [fix:content] дождь и гроза — по прогнозу на день (S.wx, seasons.js), а не только тот, что идёт в 6:00;
+  // светлячки — только тёплыми ночами: летом чаще, в конце весны и начале осени реже, зимой и поздней осенью — нет
+  const wx = S.wx || {}, wet = rainy || wx.k === 'rain' || wx.k === 'storm', sea = season(S);
+  const warm = !sea || sea.s === 1 || (sea.s === 0 && sea.d >= 3) || (sea.s === 2 && sea.d < 3);
+  const p = { day: d, fair: isFair(d), visit: null, merchant: null, cast: {}, star: !rainy && Math.random() < 0.5, flies: !rainy && warm && Math.random() < (sea && sea.s !== 1 ? 0.16 : 0.32), starN: 0, starAt: 0 };
   if (!ev.met.includes('marya') && d <= 2) p.visit = { who: 'marya', at: H(d === 1 ? 10.4 : 9), st: 'plan', welcome: true };
   else if (!p.fair) {
-    if (ev.wishGuest || (d >= 2 && !ev.req && Math.random() < (rainy ? 0.3 : 0.62))) { const who = pickNeighbor(); p.visit = { who, at: H(rand(8.5, 13.5)), st: 'plan', gift: !!ev.wishGuest }; }
-    if (d >= 3 && !rainy && (Math.random() < 0.3 || (ev.stats.merchants === 0 && d >= 5))) p.merchant = { at: H(rand(10, 14.5)), st: 'plan' };
+    if (ev.wishGuest || (d >= 2 && !ev.req && Math.random() < (wet ? 0.3 : 0.62))) { const who = pickNeighbor(); p.visit = { who, at: H(rand(8.5, 13.5)), st: 'plan', gift: !!ev.wishGuest }; }
+    if (d >= 3 && !wet && (Math.random() < 0.3 || (ev.stats.merchants === 0 && d >= 5))) p.merchant = { at: H(rand(10, 14.5)), st: 'plan' };
   }
   if (p.fair) for (const k of castKeys()) p.cast[k] = 'plan';
   ev.wishGuest = false;
@@ -390,6 +461,7 @@ export function applyState() {
   if (EV().req) addAskTask();
   propsSync();
   needRestore = true;   // людей расставим в первом кадре (и в меню, на фоне)
+  yardFixDone = false;   // [fix:content] перенос подарков в украшения двора — в первом кадре игры (после yard.js)
 }
 // утро: вызывается из sleep() после newTasks(); возвращает строку для утренней сводки
 export function newDay() {
@@ -411,7 +483,13 @@ export function newDay() {
   }
   const p = planDay();
   if (p.visit && p.visit.gift) notes.push('Говорят, сегодня к тебе собирается гость с подарком.');
-  if (p.fair) { notes.push('Сегодня у лавки <b>ярмарка</b>! Купец с редкими товарами, гармонист, а урожай в лавке дороже на четверть.'); ev.stats.fairs++; fairTask(); }
+  if (p.fair) {
+    notes.push('Сегодня у лавки <b>ярмарка</b>! Купец с редкими товарами, гармонист, а в лавке всё дороже на четверть.'); ev.stats.fairs++; fairTask();
+    const k = (S.wx || {}).k;   // [fix:content] ярмарка и погода
+    if (k === 'storm') notes.push('Обещают грозу — в грозу ярмарка свернётся, а в лавке цены всё равно ярмарочные весь день.');
+    else if (k === 'rain') notes.push('Обещают дождь — в дождь гармонист отдыхает, а как перестанет, снова заиграет.');
+    else if (k === 'snow') notes.push('Обещают снег — ярмарка будет уютной: гармонист обещал играть погромче, чтобы никто не замёрз.');
+  }
   else if (isFair(S.day + 1)) notes.push('Завтра у лавки ярмарка — прибереги урожай, продашь дороже.');
   if (p.merchant && Math.random() < 0.6) notes.push('Говорят, по дороге идёт коробейник — может, и к тебе заглянет.');
   // посылка от родни
@@ -457,6 +535,7 @@ export function update(dt, gdt) {
   const play = G.mode === 'play';
   if (talking && !ui.dlg.classList.contains('show')) closeDlg();   // окно закрыли мимо кнопок (Esc, выход в меню)
   if (needRestore) restore();
+  if (play && !yardFixDone) yardMigrate();   // [fix:content] старые сохранения: подарки — в расставленные украшения двора
   if (!plan() && play) { planDay(); boost(!!plan().fair); fairShow(!!plan().fair); fairTask(); }   // день сменился мимо сна (страховка)
   const p = plan();
   if (play && p) { runTimers(dt); timeline(p, dt); starLogic(p, dt); }
@@ -469,9 +548,8 @@ export function update(dt, gdt) {
   if (fair && fair.g.visible) fair.update(dt, night);
   const pl = decorObj.porchlights; if (pl && pl.g.visible) pl.lights.update(night);
   const vane = decorObj.weathervane; if (vane && vane.g.visible) vane.g.userData.top && (vane.g.userData.top.rotation.y = 0.8 + Math.sin(G.windU.value * 0.13) * 0.9 + Math.sin(G.windU.value * 0.71) * 0.12);
-  const bh = decorObj.birdhouse; if (bh && bh.g.visible) { const b = bh.g.userData.bird; b.visible = night < 0.5; b.rotation.y = Math.sin(G.windU.value * 0.9) > 0.7 ? 0.6 : -0.2; b.position.y = 2.5 + Math.max(0, Math.sin(G.windU.value * 3.1)) * 0.03; }
   // светлячки тёплой ночи
-  const fop = p && p.flies && !(S.rain > 0) && !(G.IN && G.IN.inside) ? smooth(0.4, 0.85, night) : 0;
+  const fop = p && p.flies && !(S.rain > 0) && !(G.IN && G.IN.inside) && wxNow(S) !== 'snow' ? smooth(0.4, 0.85, night) * (G.ENV && G.ENV.bugK != null ? G.ENV.bugK : 1) : 0;   // [fix:content] bugK: зимой и поздней осенью светлячков нет (seasons.js)
   P.flies.m.visible = fop > 0.01;
   if (P.flies.m.visible) { P.flies.u.uOp.value = fop; P.flies.u.uTime.value += dt; P.flies.u.uScale.value = G.renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(G.camera.fov) / 2)); }
   if (play && fop > 0.6 && !fliesToast) { fliesToast = true; G.toast('Тёплая ночь: светлячков сегодня — видимо-невидимо'); }
@@ -492,22 +570,24 @@ function timeline(p, dt) {
   const v = p.visit;
   if (v) {
     // выходят заранее: дорога из села через лес — около полутора игровых часов
-    if (v.st === 'plan') { if (m >= v.at - 160 && !v.pre) { v.pre = 1; NPC.preload(PEOPLE[v.who]); } if (m >= v.at - 120) spawnVisitor(v, false); }
+    if (v.st === 'plan') { if (m >= v.at - 160 && !v.pre) { v.pre = 1; NPC.preload(PEOPLE[v.who]); } if (m >= v.at - 120 && (v.welcome || v.gift || !wetNow())) spawnVisitor(v, false); else if (m >= visitEnd(v)) v.st = 'done'; }   // [fix:content] в дождь и грозу не выходят
     visitLogic(v, dt, m);
   }
   const mc = p.merchant;
   if (mc) {
-    if (mc.st === 'plan') { if (m >= mc.at - 110 && !mc.pre) { mc.pre = 1; NPC.preload(PEOPLE.yakov); } if (m >= mc.at - 70) spawnMerchant(mc, false); }
+    if (mc.st === 'plan') { if (m >= mc.at - 110 && !mc.pre) { mc.pre = 1; NPC.preload(PEOPLE.yakov); } if (m >= mc.at - 70 && !wetNow()) spawnMerchant(mc, false); }   // [fix:content] в дождь коробейник не идёт
     merchantLogic(mc, dt, m);
   }
   if (p.fair) for (const k of castKeys()) {
     const c = CAST[k], st = p.cast[k];
     if (st === 'plan' && m >= c.at - 40 && !c.pre) { c.pre = 1; NPC.preload(PEOPLE[k]); }
-    if (st === 'plan' && m >= c.at && m < c.until) spawnCast(k, false);
+    if (st === 'plan' && m >= c.at && m < c.until && wxNow() !== 'storm') spawnCast(k, false);   // [fix:content] в грозу на ярмарку не идут
     castLogic(k, dt, m);
   }
 }
 const visitEnd = v => (v.accepted ? H(18) : Math.max(v.at + 330, H(16.5)));
+// [fix:content] сейчас дождь или гроза (seasons.js) — гости уходят домой, коробейник сворачивается, гармонь молчит
+const wetNow = () => { const w = wxNow(); return w === 'rain' || w === 'storm'; };
 
 /* ---------------- гость-сосед ---------------- */
 const actors = {};    // кто сейчас на хуторе: ключ → npc
@@ -539,12 +619,13 @@ function visitLogic(v, dt, m) {
     v.waitT = (v.waitT || 0) + dt;
     // скучает на лавочке: иногда что-то говорит, если герой рядом
     if (d < 7 && (v.chatT = (v.chatT || 8) - dt) <= 0) { v.chatT = rand(14, 22); if (!talking) NPC.say(n, v.accepted ? pick(['Я тут посижу, подожду', 'Хорошо у тебя, тихо', 'Не торопись, я не спешу']) : pick(['Иди сюда, разговор есть!', 'Подойди-ка, соседушка', 'Есть к тебе просьба небольшая']), 3.2); }
-    if (m >= visitEnd(v)) {
+    const wet = !v.welcome && !v.gift && wetNow();   // [fix:content] под дождём на лавке не сидят (кто пришёл с подарком — дождётся)
+    if (m >= visitEnd(v) || wet) {
       if (v.accepted && EV().req && EV().req.who === v.who) {
         const r = EV().req; r.where = 'box'; r.until = G.S.day + 1; updateAskTask();
-        leaveVisit(v, 'Пора мне! Если что — оставь в почтовом ящике у дороги', true);
-        G.toast(`${def.short} ушл${def.f ? 'а' : 'ёл'} домой. Просьбу можно оставить в почтовом ящике у дороги до завтрашнего вечера`);
-      } else leaveVisit(v, def.f ? 'Не дождалась… Загляну в другой раз!' : 'Не дождался… Загляну в другой раз!');
+        leaveVisit(v, wet ? 'Ой, дождь! Побегу домой. Если что — оставь в почтовом ящике у дороги' : 'Пора мне! Если что — оставь в почтовом ящике у дороги', true);
+        G.toast(`${def.short} ушл${def.f ? 'а' : 'ёл'} домой${wet ? ' от дождя' : ''}. Просьбу можно оставить в почтовом ящике у дороги до завтрашнего вечера`);
+      } else leaveVisit(v, wet ? 'Ой, дождь собирается! Побегу-ка домой, загляну в другой раз' : def.f ? 'Не дождалась… Загляну в другой раз!' : 'Не дождался… Загляну в другой раз!');
     }
   } else if (v.st === 'thanked' || v.st === 'declined') {
     v.leaveT = (v.leaveT ?? 4) - dt;
@@ -595,6 +676,7 @@ function merchantLogic(mc, dt, m) {
   const pl = G.P && G.P.g.position, d = pl ? Math.hypot(pl.x - n.g.position.x, pl.z - n.g.position.z) : 99;
   if (mc.st === 'here') {
     if (!mc.until) mc.until = Math.min(m + 300, H(19));
+    if (wetNow() && mc.until > m) mc.until = m;   // [fix:content] дождь — товар намокнет, сворачивается
     if (d < 9 && (mc.chatT = (mc.chatT ?? 3) - dt) <= 0 && !talking) { mc.chatT = rand(16, 26); NPC.say(n, pick(['Семена заморские, украшения!', 'Подходи, погляди товар!', 'Рецепты, семена, всякая всячина!', 'Для хорошего человека — скидка… в душе']), 3.4); }
     if (m >= mc.until && !talking) {
       mc.st = 'leave'; NPC.say(n, 'Ну, пора мне дальше. Бывай!', 3); NPC.gesture(n, 'pickup_table', 0.9); later(0.6, packUp);
@@ -662,9 +744,9 @@ function castLogic(k, dt, m) {
     }
     const pl = G.P && G.P.g.position, d = pl ? Math.hypot(pl.x - n.g.position.x, pl.z - n.g.position.z) : 99;
     if (d < 6 && !talking && (n._c = (n._c ?? rand(2, 6)) - dt) <= 0) { n._c = rand(18, 30); NPC.say(n, castLine(k), 3.4); }
-    if (m >= c.until && !talking) {
+    if ((m >= c.until || wxNow() === 'storm') && !talking) {   // [fix:content] гроза — ярмарка сворачивается
       p.cast[k] = 'leave'; if (k === 'grisha') { n.hold = null; fair.acc.g.visible = false; }
-      NPC.say(n, k === 'grisha' ? 'Всё, братцы, пальцы устали!' : k === 'savva' ? 'Сворачиваю торговлю, до встречи!' : 'Хорошо погуляли!', 3);
+      NPC.say(n, wxNow() === 'storm' ? (k === 'savva' ? 'Гроза! Сворачиваю товар!' : 'Гроза идёт — по домам!') : k === 'grisha' ? 'Всё, братцы, пальцы устали!' : k === 'savva' ? 'Сворачиваю торговлю, до встречи!' : 'Хорошо погуляли!', 3);
       NPC.wave(n, 1.6);
       later(1.5, () => { if (n.dead) return; retreat(n, [...castPath(k), c.spot || [n.g.position.x, n.g.position.z]], () => { untalk(n); NPC.remove(n); actors[k] = null; p.cast[k] = 'done'; }); });
     }
@@ -673,6 +755,9 @@ function castLogic(k, dt, m) {
 // путь на ярмарку из леса: дорога, вход под аркой, свой обход
 const castPath = k => [...ROAD_OUT, [1.8, 14.6], ...(CAST[k].via || [])];
 function castLine(k) {
+  const w = wxNow();   // [fix:content] на ярмарке в дождь и в снег — свои слова
+  if (w === 'rain') return pick({ grisha: ['Переждём дождик — гармонь сырости боится', 'Дождь пройдёт — сыграю!'], savva: ['Товар под навесом, не промокнет!', 'Дождик — к урожаю!'] }[k] || ['Ну и дождь!', 'Сейчас пройдёт, гляди — светлеет']);
+  if (w === 'snow') return pick({ grisha: ['Пальцы мёрзнут, а гармонь греет!', 'Под снежок — самая плясовая!'], marya: ['Пляшем, чтоб не замёрзнуть!', 'Снежок-то какой пушистый!'], stepan: ['Эх, по снежку плясать — самое оно!'], savva: ['Зимой семена дешевле… шучу!', 'Подходи, пока не замело!'], mikhey: ['Снег на ярмарку — к богатому году'] }[k] || ['Хорошо!']);
   return pick({
     savva: ['Семена редкие, украшения — всё для хутора!', 'Подходи, погляди товар!', 'Ярмарка раз в неделю, не упусти!'],
     grisha: ['Эх, раз, ещё раз!', 'Заказывай плясовую!', 'Гармонь у меня тульская, звонкая!'],
@@ -698,7 +783,7 @@ const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3
 let holdT = 0;
 function musicLogic(dt) {
   const n = actors.grisha, p = plan();
-  const on = !!(n && !n.dead && p && p.fair && p.cast.grisha === 'here' && !(G.IN && G.IN.inside) && G.S.min < H(21.4));
+  const on = !!(n && !n.dead && p && p.fair && p.cast.grisha === 'here' && !(G.IN && G.IN.inside) && G.S.min < H(21.4)) && !wetNow();   // [fix:content] в дождь гармонь молчит, пляски — разговоры
   if (n) { P.acc.pos.x = n.g.position.x; P.acc.pos.z = n.g.position.z; P.acc.pos.y = 1.0; }
   P.acc.set(on); P.acc.update(dt);
   if (on && G.P && (holdT -= dt) <= 0) { holdT = 3; if (G.P.g.position.distanceTo(n.g.position) < 26 && AU.holdMusic) AU.holdMusic(20); }
@@ -738,9 +823,9 @@ function buildUI() {
 .evq small{display:block;color:var(--dim);font-weight:700;margin-top:2px}
 .evbtns{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:14px}
 .evsay{color:var(--ink)!important;font-size:16px;font-style:italic}
-#evHint{position:absolute;left:50%;bottom:calc(max(12px,env(safe-area-inset-bottom)) + 112px);transform:translateX(-50%);padding:9px 16px;font-weight:800;font-size:15px;display:none;cursor:pointer;animation:evGlow 1.1s ease-in-out infinite alternate;white-space:nowrap;z-index:3}
+#evHint{position:absolute;left:50%;bottom:calc(max(12px,env(safe-area-inset-bottom)) + 216px);transform:translateX(-50%);padding:9px 16px;font-weight:800;font-size:15px;display:none;cursor:pointer;animation:evGlow 1.1s ease-in-out infinite alternate;white-space:nowrap;z-index:3}
 #evHint kbd{display:inline-block;background:var(--ink);color:#fff;border-radius:6px;padding:0 7px;margin:0 4px;font:inherit;font-size:13px}
-@media (max-width:600px){#evHint{white-space:normal;width:max-content;max-width:calc(100vw - 32px);text-align:center;bottom:calc(max(12px,env(safe-area-inset-bottom)) + 124px)}}
+@media (max-width:600px){#evHint{white-space:normal;width:max-content;max-width:calc(100vw - 32px);text-align:center;bottom:calc(max(12px,env(safe-area-inset-bottom)) + 216px)}}
 @keyframes evGlow{from{box-shadow:0 6px 24px rgba(20,30,10,.25)}to{box-shadow:0 0 0 3px rgba(233,169,59,.7),0 6px 24px rgba(20,30,10,.25)}}
 .evfair{background:rgba(181,55,44,.1);border-radius:10px;padding:8px 11px;color:var(--ink)!important;font-weight:700}`;
   document.head.appendChild(st);
@@ -867,7 +952,7 @@ function talkCast(k) {
       [h >= r.n ? { t: `Отдать ${qty(r.id, r.n)}`, cls: 'honey', fn: () => deliverTo(k, n) } : null, { t: 'Пока!', cls: 'ghost' }].filter(Boolean));
     return;
   }
-  dialog(p, say(pick({ marya: ['Ой, пляшу — не могу! Ярмарка раз в неделю, надо гулять!', 'Попробуй блины у купца… ой, нет, это я пекла!'],
+  dialog(p, say(pick({ marya: ['Ой, пляшу — не могу! Ярмарка раз в неделю, надо гулять!', 'Попробуй оладьи у купца… ой, нет, это я пекла!'],
     stepan: ['Гриша играет — ноги сами идут! Иди к нам!', 'Купец Савва редкие семена привёз — глянь, не пожалеешь.'],
     mikhey: ['Я своё отплясал, теперь гляжу да радуюсь.', 'В молодости я на этой ярмарке гармонь выиграл. Потом проиграл, правда.'] }[k] || ['Хорошо!'])),
     [{ t: 'Пока!', cls: 'ghost' }]);
@@ -875,7 +960,7 @@ function talkCast(k) {
 function makeStock(kind) {
   const ev = EV(), out = [];
   for (const id of shuffle(Object.keys(RARE)).slice(0, kind === 'fair' ? 3 : 1 + (Math.random() < 0.5 ? 1 : 0))) out.push({ k: 'rare', id, n: kind === 'fair' ? 3 : 2, price: RARE[id].seed });
-  const dec = shuffle(Object.keys(DECOR).filter(id => !ev.decor.includes(id) && (kind === 'fair' || id !== 'samovar')));
+  const dec = shuffle(Object.keys(DECOR).filter(id => DECOR[id].price && !ev.decor.includes(id) && (kind === 'fair' || id !== 'samovar')));   // [fix:content] без цены — только в подарок
   if (kind === 'fair' && !ev.decor.includes('samovar')) { dec.splice(dec.indexOf('samovar'), 1); dec.unshift('samovar'); }
   for (const id of dec.slice(0, kind === 'fair' ? 2 : 1)) out.push({ k: 'decor', id, n: 1, price: DECOR[id].price });
   const rec = Object.keys(NEW_RECIPES).filter(id => !ev.recipes.includes(id)).sort((a, b) => (b === 'compot') - (a === 'compot'));
@@ -899,7 +984,7 @@ function itemTitle(it) {
 }
 function itemSub(it) {
   if (it.k === 'rare') { const r = RARE[it.id]; return `${r.hint} · в лавке по ${baseSell(G.CROPS[it.id])} · есть ${G.S.seeds[it.id] || 0}`; }
-  if (it.k === 'decor') return `украшение двора, встанет ${DECOR[it.id].where}`;
+  if (it.k === 'decor') return isYardGift(it.id) ? 'украшение двора — поставишь сам, куда захочешь' : `украшение дома, встанет ${DECOR[it.id].where}`;   // [fix:content]
   if (it.k === 'recipe') { const r = NEW_RECIPES[it.id]; return 'для печи: ' + Object.entries(r.need).map(([k, n]) => `${ING_RU[k] || k} ×${n}`).join(', '); }
   if (it.k === 'surprise') return '3 пакетика разных семян, бывают и редкие';
   if (it.k === 'hay') return `корм животным, есть ${G.S.feed}`;
@@ -1022,7 +1107,7 @@ function giftLines(g) {
   const out = [];
   if (g.coins) out.push(G.coinsW(g.coins));
   if (g.recipe) out.push(`рецепт «${NEW_RECIPES[g.recipe].name}» — теперь его можно готовить в печи`);
-  if (g.decor) out.push(`${DECOR[g.decor].name} — уже ${DECOR[g.decor].where}`);
+  if (g.decor) out.push(isYardGift(g.decor) ? `${DECOR[g.decor].name} — в запасе двора, поставь, куда захочешь` : `${DECOR[g.decor].name} — уже ${DECOR[g.decor].where}`);   // [fix:content]
   if (g.rare) out.push(`${g.n || 1} ${G.plural(g.n || 1, ...RARE[g.rare].f)} (${RARE[g.rare].hint})`);
   if (g.seeds) out.push('семена: ' + seedsText(g.seeds));
   if (g.feed) out.push(`сено ×${g.feed}`);
@@ -1033,14 +1118,18 @@ function giftLines(g) {
 function specialNote(g) {
   if (g.rare) return '<p>Редкие семена — на поясе внизу, сажай как обычные. В лавке за урожай дают примерно вдвое больше обычного.</p>';
   if (g.recipe) return '<p>Рецепт — в печи, дома.</p>';
-  if (g.decor) return '<p>Загляни — украшение уже на месте.</p>';
+  if (g.decor) return isYardGift(g.decor) ? '<p>Украшение — в запасе: кнопка «Украшения» на поясе (или лавка → «Двор»), потом выбери место во дворе.</p>' : '<p>Загляни — украшение уже на месте.</p>';   // [fix:content]
   return '';
 }
 function applyGift(g, at, quiet) {
   const S = G.S, ev = EV(), pops = [];
   if (g.coins) { S.coins += g.coins; S.earned += g.coins; pops.push(`+${g.coins} мон.`); G.sfx('coins', 0.5); }
   if (g.recipe && !ev.recipes.includes(g.recipe)) { ev.recipes.push(g.recipe); syncRecipes(); pops.push('рецепт!'); }
-  if (g.decor && !ev.decor.includes(g.decor)) { ev.decor.push(g.decor); syncDecor(); pops.push(DECOR[g.decor].name); }
+  if (g.decor && !ev.decor.includes(g.decor)) {
+    ev.decor.push(g.decor); pops.push(DECOR[g.decor].name);
+    const y = DECOR[g.decor].yard, inv = S.craft && S.craft.inv;   // [fix:content] вещь двора — в запас, ставит игрок
+    if (y && inv) inv[y] = (inv[y] || 0) + 1; else syncDecor();
+  }
   if (g.rare) { S.seeds[g.rare] = (S.seeds[g.rare] || 0) + (g.n || 1); pops.push(`семена: ${RARE[g.rare].name}`); }
   if (g.seeds) for (const id in g.seeds) S.seeds[id] = (S.seeds[id] || 0) + g.seeds[id];
   if (g.feed) S.feed += g.feed;
@@ -1143,7 +1232,7 @@ function hint(on, html) {
 const SKY = 0.3;   // на сколько радиан верх кадра выше горизонта — тогда над лесом видно небо
 function starLogic(p, dt) {
   const S = G.S, m = S.min, inside = G.IN && G.IN.inside;
-  if (!p.star || S.rain > 0 || m < H(21)) return;
+  if (!p.star || S.rain > 0 || m < H(21) || wxNow(S) === 'snow') return;   // [fix:content] в снегопад звёзд не видно
   // подсказка — в ясные ночи, пока герой не видел пары звёзд
   if (!p.starHint && !inside) { p.starHint = true; if (EV().stats.stars < 2) G.toast(`Ясная ночь — в такие ночи падают звёзды. Подними взгляд к небу: ${G.isTouch ? 'проведи пальцем вверх' : 'потяни мышью вверх'}`); }
   if (!p.starAt) p.starAt = m + rand(16, 60);
@@ -1154,7 +1243,7 @@ function starLogic(p, dt) {
     if (!sky) { p.starAt = m + 2; return; }   // ждём, пока поднимут взгляд
     p.starN++; p.starAt = m + rand(45, 110);
     launchStar();
-    if (!EV().wish && !talking) { hintT = 8; hint(true, `Падающая звезда! ${G.isTouch ? 'Нажми сюда' : '<kbd>E</kbd>'} — загадай желание`); }
+    if (!EV().wish && !talking) { hintT = 8; hint(true, starHint()); }
   }
 }
 // насколько высоко над горизонтом верх кадра (рад)
@@ -1190,7 +1279,20 @@ function openWish() {
     SND.chime('wish'); G.toast('Желание загадано. Утро покажет…'); G.save();
   });
 }
-// E / пробел: пока видно подсказку звезды — загадать желание
+// E / пробел: пока видно подсказку звезды — загадать желание.
+// [fix:content] game.js зовёт onAct, только когда у E нет другого дела (нет подписанного дела, мини-игры, занятости),
+// и каждый кадр сообщает это через wishOn(free): тогда и подпись у E/кнопки действия — «Загадать желание»,
+// а иначе подсказка просит щёлкнуть по ней самой (на телефоне — всегда по ней)
+let actFree = true;
+function starHint() {
+  const how = G.isTouch ? 'Нажми сюда' : actFree ? '<kbd>E</kbd>' : 'Щёлкни сюда';
+  return `Падающая звезда! ${how} — загадай желание`;
+}
+export function wishOn(free) {
+  free = !!free;
+  if (free !== actFree) { actFree = free; if (hintT > 0 && ui.hint) ui.hint.innerHTML = starHint(); }
+  return free && hintT > 0 && !!G.S && !!G.S.ev && !EV().wish;
+}
 export function onAct() {
   if (hintT > 0 && !EV().wish) { openWish(); return true; }
   return false;
@@ -1199,7 +1301,11 @@ export function onAct() {
 /* ---------------- лавка ---------------- */
 export function shopRows(tab, rows) {
   const p = G.S && G.S.ev && plan();
-  if (tab === 'sell' && p && p.fair) rows.unshift({ html: '<p class="evfair">Сегодня ярмарка: всё продаётся на четверть дороже!</p>' });
+  if (tab === 'sell' && p && p.fair) {
+    // [fix:content] одна строка про цены: сезонная надбавка (seasons.js) с ярмарочной не складывается — её строку убираем
+    for (let i = rows.length - 1; i >= 0; i--) if (/class="sea-note"/.test(rows[i].html || '')) rows.splice(i, 1);
+    rows.unshift({ html: '<p class="evfair">Сегодня ярмарка: всё в лавке на четверть дороже. Сезонные надбавки сверху не добавляются.</p>' });
+  }
 }
 
 /* ---------------- отладка ---------------- */
@@ -1209,7 +1315,7 @@ const DBG = {
   visit(who = 'stepan', gift = false, here = false) { const p = plan() || planDay(); p.visit = { who, at: G.S.min + 120, st: here ? 'come' : 'plan', gift }; if (here) needRestore = true; return p.visit; },
   merchant(here = false) { const p = plan() || planDay(); p.merchant = { at: G.S.min + 70, st: here ? 'come' : 'plan', until: G.S.min + 300 }; if (here) needRestore = true; return p.merchant; },
   fair() { const p = plan() || planDay(); p.fair = true; p.visit = null; p.merchant = null; for (const k of castKeys()) p.cast[k] = 'plan'; boost(true); fairShow(true); return p; },
-  star() { launchStar(); if (!EV().wish) { hintT = 8; hint(true, `Падающая звезда! ${G.isTouch ? 'Нажми сюда' : '<kbd>E</kbd>'} — загадай желание`); } },
+  star() { launchStar(); if (!EV().wish) { hintT = 8; hint(true, starHint()); } },
   parcel() { EV().parcel = makeParcel(); propsSync(); return EV().parcel; },
   flies(on = true) { plan().flies = on; },
   decor(id) { applyGift({ decor: id }, null, true); },

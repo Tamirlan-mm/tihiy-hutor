@@ -73,7 +73,7 @@ function buildGarden() {
     heads.setColorAt(i, c.set(COL[i % COL.length]));
     FLOWERS.push(V(x, 0.06 + 0.44 * s, z));
   }
-  stems.castShadow = heads.castShadow = true; sc.add(stems, heads);
+  stems.castShadow = heads.castShadow = true; sc.add(stems, heads); garden.heads = heads;
   G.colliders.push({ x: BED.x, z: BED.z - 0.8, r: 0.6 }, { x: BED.x, z: BED.z, r: 0.6 }, { x: BED.x, z: BED.z + 0.8, r: 0.6 });
   // подсолнухи за ульями
   const sf = [piece(new THREE.CylinderGeometry(0.022, 0.03, 1.7, 5), '#5c8f36', { p: [0, 0.85, 0] })];
@@ -90,7 +90,14 @@ function buildGarden() {
     FLOWERS.push(V(x + Math.sin(toApiary) * 0.05, 1.74 * s, z + Math.cos(toApiary) * 0.05));
     G.colliders.push({ x, z, r: 0.15 });
   });
-  sun.castShadow = true; sc.add(sun);
+  sun.castShadow = true; sc.add(sun); garden.sun = sun;
+}
+// [fix:content] зимой клумба и подсолнухи не цветут: цветков и подсолнухов нет, на клумбе — только стебли под снегом
+const garden = { heads: null, sun: null, winter: false };
+export function setWinter(on) {
+  if (on === garden.winter || !garden.heads) return;
+  garden.winter = on; garden.heads.visible = !on; garden.sun.visible = !on;
+  if (G.shadowCache) G.shadowCache.invalidate();
 }
 
 /* ---------- пчёлы ---------- */
@@ -131,7 +138,7 @@ export const entrance = (i, out = V()) => { const g = hives[i].g, a = g.rotation
 export const hiveObj = i => hives[i];
 export function setLid(i, a) { const h = hives[i]; if (h) h.lid.rotation.x = -a * 1.95; }
 
-const _m = new THREE.Matrix4(), _t = V(), _e = V();
+const _m = new THREE.Matrix4(), _t = V(), _e = V(), _tg = V();   // [fix:content] _tg — цель полёта: _e занят смещением внутри target()
 function target(b, out) {
   // к цветам клумбы и подсолнухам, к цветущим деревьям сада
   const S = G.S, trees = S.orchard ? S.orchard.map((o, i) => o && o.k && o.st >= 2 ? i : -1).filter(i => i >= 0) : [];
@@ -157,7 +164,7 @@ export function update(dt, vis, active) {
     const ent = entrance(b.h, _t);
     b.t -= dt; b.ph += dt;
     if (b.st === 0) {                              // дома
-      if (active && b.t <= 0) { if (b.guard) { b.st = 4; b.t = rand(4, 9); } else { route(b, ent, target(b, _e.set(0, 0, 0))); b.st = 1; } }
+      if (active && b.t <= 0) { if (b.guard) { b.st = 4; b.t = rand(4, 9); } else { route(b, ent, target(b, _tg)); b.st = 1; } }
       else if (!active && b.t <= 0) b.t = rand(0.5, 8);   // вечером и в дождь — ждут дома; утром вылетят вразнобой, а не все разом
       continue;
     }

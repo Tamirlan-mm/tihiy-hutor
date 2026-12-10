@@ -25,8 +25,9 @@ import { eyePosition } from './character.js';
      звучит с задержкой), туман по утрам, снегопад зимой, радуга после дождя.
      Прогноз на сегодня и завтра — в утренней сводке.
    • Игровой смысл мягкий: весной грядки растут чуть быстрее, зимой обычные —
-     вдвое медленнее (парник — как летом), осенью урожай на ярмарке дороже,
-     зимой дороже шерсть и молоко.
+     вдвое медленнее (парник — как летом), осенью урожай с грядок в лавке
+     дороже, зимой дороже шерсть и молоко. С ярмаркой (events.js) надбавки
+     не складываются — берётся большая.
 
    game.js зовёт: init(ctx), build() после постройки мира, apply(S) при загрузке,
    newDay(S) утром, frame(dt, ENV, menu) каждый кадр после updateStyle/ambient,
@@ -49,7 +50,7 @@ const ICON = {
 const SEASONS = [
   { id: 'spring', name: 'Весна', gen: 'весна', color: '#4f8f3a', come: 'Пришла весна!', intro: 'Сады в цвету, снег сходит, грядки растут чуть быстрее.' },
   { id: 'summer', name: 'Лето', gen: 'лето', color: '#c8870f', come: 'Пришло лето!', intro: 'Тепло и много бабочек. Бывают грозы — а после дождя иногда радуга.' },
-  { id: 'autumn', name: 'Осень', gen: 'осень', color: '#c0602a', come: 'Пришла осень!', intro: 'Листва желтеет и опадает, в лесу туманы. Урожай с грядок на ярмарке дороже на четверть.' },
+  { id: 'autumn', name: 'Осень', gen: 'осень', color: '#c0602a', come: 'Пришла осень!', intro: 'Листва желтеет и опадает, в лесу туманы. Урожай с грядок в лавке дороже на четверть.' },
   { id: 'winter', name: 'Зима', gen: 'зима', color: '#4f86b5', come: 'Пришла зима!', intro: 'Выпадет снег. Обычные грядки растут вдвое медленнее, в парнике — как летом. Шерсть и молоко в лавке дороже.' },
 ];
 // какая погода бывает: доли дней (остальное — ясно)
@@ -218,6 +219,16 @@ function yearPos(S, add = 0) {
   return { s, d, t: d + frac, frac };
 }
 export function season(S = G && G.S) { if (!S) return null; const y = yearPos(S); return { ...y, id: SEASONS[y.s].id, name: SEASONS[y.s].name }; }
+// [fix:content] для животных и событий (каждый кадр, без новых объектов): сезон 0 весна … 3 зима,
+// осадки прямо сейчас ('rain' | 'storm' | 'snow' | ''), лёд на пруду и его внутренний край (середина открыта)
+export const seasonIdx = () => P.s;
+export function wxNow(S = G && G.S) {
+  const w = S && S.wx; if (!w) return '';
+  if (S.rain > 0) return w.k === 'storm' ? 'storm' : 'rain';
+  return w.k === 'snow' && w.st === 1 && S.min < endMin(w) ? 'snow' : '';
+}
+export const iceOn = () => P.snow > 0.5;
+export const iceIn = a => pondR(a) * (0.5 + 0.1 * Math.sin(a * 7 + 1.3) + 0.05 * Math.sin(a * 13));
 
 /* ---------- погода на день ---------- */
 function roll(y) {
@@ -294,8 +305,11 @@ export function growMul(b) {
   return s === 0 ? 1.15 : 1;
 }
 // цена в лавке: осенью урожай с грядок +25 %, зимой шерсть и молоко +20 %
+// [fix:content] в ярмарочный день base уже ×1,25 (events.js boost: обычная цена — в .sell0) — сезонная надбавка
+// сверху не ложится: надбавки не складываются, берётся большая (ярмарочная не меньше сезонной)
 export function sell(id, base) {
   if (!G || !G.S || typeof G.S.seaD0 !== 'number') return base;
+  const t = G.CROPS[id] || (G.PRODUCTS && G.PRODUCTS[id]); if (t && t.sellF !== undefined && t.sell === t.sellF && base === t.sell) return base;
   const s = P.s;
   if (s === 2 && G.CROPS[id]) return Math.round(base * 1.25);
   if (s === 3 && (id === 'wool' || id === 'milk')) return Math.round(base * 1.2);
@@ -304,7 +318,7 @@ export function sell(id, base) {
 export function shopRows(tab, rows) {
   if (!G || !G.S || typeof G.S.seaD0 !== 'number') return;
   const s = P.s;
-  if (tab === 'sell' && s === 2) rows.unshift({ html: '<p class="sea-note">Осенняя ярмарка: урожай с грядок дороже на четверть.</p>' });
+  if (tab === 'sell' && s === 2) rows.unshift({ html: '<p class="sea-note">Осень: урожай с грядок дороже на четверть.</p>' });   // [fix:content] без слова «ярмарка»
   if (tab === 'sell' && s === 3) rows.unshift({ html: '<p class="sea-note">Зима: шерсть и молоко дороже на пятую часть.</p>' });
   if (tab === 'seeds' && s === 3) rows.unshift({ html: '<p class="sea-note">Зимой обычные грядки растут вдвое медленнее. В парнике (улучшение ур. 4) — как летом.</p>' });
   if (tab === 'seeds' && s === 0) rows.unshift({ html: '<p class="sea-note">Весна: всё растёт чуть быстрее.</p>' });
@@ -566,7 +580,7 @@ function updateBreath(dt, on, light) {
 function buildIce() {
   const SEG = 96, pos = [], uv = [], idx = [];
   for (let i = 0; i <= SEG; i++) {
-    const a = i / SEG * Math.PI * 2, R = pondR(a), rin = R * (0.5 + 0.1 * Math.sin(a * 7 + 1.3) + 0.05 * Math.sin(a * 13));
+    const a = i / SEG * Math.PI * 2, R = pondR(a), rin = iceIn(a);   // [fix:content] тот же край, что у уток (ducks.js)
     pos.push(Math.cos(a) * rin, 0, Math.sin(a) * rin, Math.cos(a) * (R + 0.05), 0, Math.sin(a) * (R + 0.05)); uv.push(i / SEG, 0, i / SEG, 1);
     if (i < SEG) { const k = i * 2; idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3); }
   }

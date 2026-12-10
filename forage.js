@@ -2,6 +2,7 @@
    Дары леса: каждое утро у опушки вырастают грибы, ягоды и цветы.
    ================================================================= */
 import * as THREE from 'three';
+import { season, seasonIdx } from './seasons.js';   // [fix:content] дары леса по сезону: зимой ни грибов, ни цветов
 
 let G = null;
 export const KINDS = {
@@ -35,15 +36,18 @@ function spot(list) {
   }
   return null;
 }
-function pickKind(rained) {
-  const w = Object.entries(KINDS).map(([k, d]) => [k, d.w * (k === 'mushroom' && rained ? 2 : 1)]);
+// [fix:content] доля по сезону: весной ягод мало, осенью грибов больше, а цветов почти нет; зимой — только мёрзлая калина
+const SEA_W = [{ mushroom: 1, berry: 0.35, flower: 2 }, { mushroom: 1, berry: 1, flower: 1 }, { mushroom: 1.4, berry: 1, flower: 0.25 }, { mushroom: 0, berry: 1, flower: 0 }];
+function pickKind(rained, sx = 1) {
+  const w = Object.entries(KINDS).map(([k, d]) => [k, d.w * (k === 'mushroom' && rained ? 2 : 1) * (SEA_W[sx] ? SEA_W[sx][k] : 1)]);
   let s = Math.random() * w.reduce((a, b) => a + b[1], 0);
-  for (const [k, v] of w) { s -= v; if (s <= 0) return k; }
-  return 'mushroom';
+  for (const [k, v] of w) { s -= v; if (v > 0 && s <= 0) return k; }
+  return sx === 3 ? 'berry' : 'mushroom';
 }
 function spawn(rained) {
-  const list = [], n = 6 + (Math.random() * 3 | 0) + (rained ? 3 : 0);
-  for (let i = 0; i < n; i++) { const p = spot(list); if (!p) continue; const k = pickKind(rained), d = KINDS[k]; list.push({ k, x: +p.x.toFixed(2), z: +p.z.toFixed(2), r: +(Math.random() * 6.28).toFixed(2), n: d.n[0] + (Math.random() * (d.n[1] - d.n[0] + 1) | 0), taken: false }); }
+  const sea = season(G.S), s = sea ? sea.s : 1;
+  const list = [], n = s === 3 ? 3 + (Math.random() * 2 | 0) : 6 + (Math.random() * 3 | 0) + (rained ? 3 : 0);   // [fix:content] зимой находок меньше
+  for (let i = 0; i < n; i++) { const p = spot(list); if (!p) continue; const k = pickKind(rained, s), d = KINDS[k]; list.push({ k, x: +p.x.toFixed(2), z: +p.z.toFixed(2), r: +(Math.random() * 6.28).toFixed(2), n: d.n[0] + (Math.random() * (d.n[1] - d.n[0] + 1) | 0), taken: false }); }
   G.S.forage = list; G.S.forageDay = G.S.day;
 }
 export function ensureToday() {
@@ -54,7 +58,10 @@ export function ensureToday() {
 export function newDay() {
   const rained = !!G.S.rained;
   spawn(rained); rebuild();
-  return rained ? 'После дождя у опушки полно грибов.' : 'У опушки выросли грибы и ягоды.';
+  const sea = season(G.S), s = sea ? sea.s : 1;   // [fix:content] утренняя сводка по сезону
+  if (s === 3) return 'У опушки на голых кустах — мёрзлая калина. Грибы и цветы появятся весной.';
+  if (rained) return 'После дождя у опушки полно грибов.';
+  return s === 0 ? 'У опушки — первые цветы и грибы.' : s === 2 ? 'У опушки — грибы и поздние ягоды.' : 'У опушки выросли грибы и ягоды.';
 }
 
 function rebuild() {
@@ -64,7 +71,7 @@ function rebuild() {
     const d = KINDS[f.k]; if (!d) { objs.push({}); return; }
     let g = null;
     if (!f.taken || d.after) g = model(f, f.taken ? d.after : d.model, d);
-    const it = { id: 'fg' + i, x: f.x, z: f.z, r: f.k === 'berry' ? 1.1 : 0.85, label: () => d.label, ok: () => true, act: () => pick(i) };
+    const it = { id: 'fg' + i, x: f.x, z: f.z, r: f.k === 'berry' ? 1.1 : 0.85, label: () => (f.k === 'berry' && seasonIdx() === 3 ? 'Собрать мёрзлую калину' : d.label), ok: () => true, act: () => pick(i) };   // [fix:content] зимой ягоды — калина
     if (!f.taken) G.inter.push(it);
     objs.push({ g, inter: it });
   });

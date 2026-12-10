@@ -17,7 +17,7 @@ import { TREES } from './orchard.js';
      к утру копчёная рыба; верстак — поделки из красивых мелочей.
    • Варенье — дома, в печи (в том же окне, что и блюда): медный таз,
      банки встают на полку у окна.
-   • Красивые мелочи: шишки, гладкие камешки, перья — каждое утро у опушки.
+   • Красивые мелочи: шишки, гладкие камешки, пёрышки — каждое утро у опушки.
    • Украшения двора — yard.js (вкладка лавки «Двор», режим расстановки).
    • Фото-режим — photo.js (кнопка с фотоаппаратом или P).
 
@@ -46,13 +46,13 @@ const JAMS = {
 const BITS = {
   cone:    { name: 'шишки',    one: 'шишку',    f: ['шишка', 'шишки', 'шишек'], label: 'Подобрать шишки', w: 4, n: [1, 3] },
   pebble:  { name: 'камешки',  one: 'камешек',  f: ['камешек', 'камешка', 'камешков'], label: 'Подобрать гладкие камешки', w: 3, n: [1, 3] },
-  feather: { name: 'перья',    one: 'перо',     f: ['перо', 'пера', 'перьев'], label: 'Подобрать перо', w: 2, n: [1, 2] },
+  feather: { name: 'пёрышки',  one: 'пёрышко',  f: ['пёрышко', 'пёрышка', 'пёрышек'], label: 'Подобрать пёрышко', w: 2, n: [1, 2] },   // [fix:content] лесные пёрышки — не «утиные перья» (S.prod.feather)
 };
-const ING_NAME = { cone: 'шишки', pebble: 'камешки', feather: 'перья', flower: 'полевые цветы' };
+const ING_NAME = { cone: 'шишки', pebble: 'камешки', feather: 'пёрышки', flower: 'полевые цветы' };
 const CRAFTS = {
   wreath: { need: { cone: 4, flower: 3 }, core: CM.wreathCore, lay: true, sound: 'rustle', dust: '#8a6a4a', hint: 'венок на подставке для двора' },
   cairn:  { need: { pebble: 6 }, core: CM.cairnCore, lay: false, sound: 'click', dust: '#b8b0a0', hint: 'гладкие камни, сложенные горкой' },
-  chime:  { need: { feather: 3, cone: 2, pebble: 1 }, core: CM.chimeCore, lay: true, sound: 'collect', dust: '#e8dcc8', hint: 'обруч с перьями на столбике, качается на ветру' },
+  chime:  { need: { feather: 3, cone: 2, pebble: 1 }, core: CM.chimeCore, lay: true, sound: 'collect', dust: '#e8dcc8', hint: 'обруч с пёрышками на столбике, качается на ветру' },
 };
 const SMOKE_MAX_SELL = 30;   // коптим рыбу попроще: щуку, сома и золотого карася жалко
 const NEW_TASKS = {
@@ -183,7 +183,7 @@ const LABEL = {
     if (C().press.length >= 2) return 'Сыр зреет на полке — готов будет утром';
     return milk() >= 2 ? `Сварить сыр (2 молока${C().press.length ? ', ещё одна головка' : ''})` : 'Сыроварня: нужно 2 молока';
   },
-  bench: () => 'Верстак: поделки из шишек, камешков и перьев',
+  bench: () => 'Верстак: поделки из шишек, камешков и пёрышек',
   smoke() {
     const s = C().smoke; if (s) return s.d < G.S.day ? `Забрать копчёную рыбу (${s.n})` : 'Рыба коптится — готова будет утром';
     return smokable().total >= 2 && (G.S.prod.wood || 0) >= 1 ? 'Закоптить рыбу (2 рыбы и полено)' : 'Коптильня: нужны 2 рыбы попроще и полено';
@@ -243,9 +243,10 @@ const ACT = {
 const CHD = k => (CH.ACTIONS[k] && CH.ACTIONS[k].D) || 3;
 
 /* ---------------- коптильня ---------------- */
+const baseSell = p => (p.sell0 !== undefined ? p.sell0 : p.sell);   // [fix:content] без ярмарочной надбавки (events.js boost меняет .sell, обычная цена — в .sell0)
 function smokable() {
-  const S = G.S, list = Object.keys(S.prod).filter(k => k.startsWith('fish_') && (S.prod[k] || 0) > 0 && G.PRODUCTS[k] && G.PRODUCTS[k].sell <= SMOKE_MAX_SELL)
-    .sort((a, b) => G.PRODUCTS[a].sell - G.PRODUCTS[b].sell);
+  const S = G.S, list = Object.keys(S.prod).filter(k => k.startsWith('fish_') && (S.prod[k] || 0) > 0 && G.PRODUCTS[k] && baseSell(G.PRODUCTS[k]) <= SMOKE_MAX_SELL)
+    .sort((a, b) => baseSell(G.PRODUCTS[a]) - baseSell(G.PRODUCTS[b]));
   return { list, total: list.reduce((a, k) => a + S.prod[k], 0) };
 }
 function takeFish(n) { const S = G.S; for (const k of smokable().list) { const t = Math.min(n, S.prod[k]); S.prod[k] -= t; n -= t; if (!n) break; } }
@@ -272,14 +273,14 @@ const canMake = id => Object.entries(CRAFTS[id].need).every(([k, n]) => have(k) 
 function openBench() {
   G.sfx('click', 0.3);
   const b = C().bits;
-  let h = `<p>Из красивых мелочей с опушки здесь собираются поделки — их потом ставят во дворе. Сейчас у тебя: шишек ${b.cone}, камешков ${b.pebble}, перьев ${b.feather}, полевых цветов ${G.S.prod.flower || 0}.</p>`;
+  let h = `<p>Из красивых мелочей с опушки здесь собираются поделки — их потом ставят во дворе. Сейчас у тебя: шишек ${b.cone}, камешков ${b.pebble}, пёрышек ${b.feather}, полевых цветов ${G.S.prod.flower || 0}.</p>`;
   for (const id in CRAFTS) {
     const r = CRAFTS[id], ok = canMake(id), Y0 = Y.YARD[id];
     const ings = Object.entries(r.need).map(([k, n]) => `<span class="ing${have(k) >= n ? '' : ' no'}">${ING_NAME[k]} ${Math.min(have(k), 99)}/${n}</span>`).join('');
     const own = (C().inv[id] || 0) + C().yard.filter(x => x.id === id).length;
     h += `<div class="row"><div class="n"><b>${Y0.name}${own ? ` <small class="have">есть ${own}</small>` : ''}</b><div class="ings">${ings}</div><small>${r.hint}</small></div><button class="btn${ok ? ' honey' : ''}" ${ok ? '' : 'disabled'} data-craft="${id}">Сделать</button></div>`;
   }
-  h += '<p style="margin-top:10px">Шишки, камешки и перья каждое утро появляются у опушки — там, где поблёскивает. Полевые цветы — там же, среди даров леса.</p>';
+  h += '<p style="margin-top:10px">Шишки, камешки и пёрышки каждое утро появляются у опушки — там, где поблёскивает. Полевые цветы — там же, среди даров леса.</p>';
   document.getElementById('homeT').textContent = 'Верстак'; document.getElementById('homeB').innerHTML = h; document.getElementById('home').classList.add('show');
   document.getElementById('homeB').querySelectorAll('[data-craft]').forEach(btn => btn.onclick = () => { document.getElementById('home').classList.remove('show'); makeCraft(btn.dataset.craft); });
 }
@@ -414,7 +415,7 @@ function gather(idx) {
     f.taken = true; C().bits[f.k] = (C().bits[f.k] || 0) + f.n;
     G.popAt(f.x, 1.2, f.z, `+${G.ru ? G.ru(f.n, d.f) : f.n + ' ' + G.plural(f.n, d.f[0], d.f[1], d.f[2])}`);
     G.progress('cr_bits', 1); rebuildSpots(); G.updateBar();
-    if (!C().gathered) { C().gathered = true; setTimeout(() => G.toast('Из шишек, камешков и перьев на верстаке во дворе собираются поделки'), 900); }
+    if (!C().gathered) { C().gathered = true; setTimeout(() => G.toast('Из шишек, камешков и пёрышек на верстаке во дворе собираются поделки'), 900); }
   });
   if (!D) CA.setJob(null);   // герой занят — задание не должно ждать следующего раза
 }
@@ -443,6 +444,7 @@ export const camera = dt => PH.camera(dt);
 export const frozen = () => PH.active();
 // фото-режим: точка перед камерой — центр карты теней и густоты травы/деревьев (null — как обычно, от героя)
 export const focus = () => PH.focus();
+export const viewHour = () => PH.viewHour();   // [fix:content] фото-режим: час только для света и неба (game.js updateLight)
 
 /* ---------------- утро ---------------- */
 export function newDay() {
@@ -450,7 +452,7 @@ export function newDay() {
   if (c.press.some(d => d < S.day)) notes.push('Сыр на полке под прессом созрел.');
   if (c.smoke && c.smoke.d < S.day) notes.push('Рыба в коптильне готова.');
   spawnSpots(); rebuildSpots(); refreshPress(); refreshSmoke();
-  if (S.day <= 4 || Math.random() < 0.25) notes.push('У опушки поблёскивают шишки, камешки и перья.');
+  if (S.day <= 4 || Math.random() < 0.25) notes.push('У опушки поблёскивают шишки, камешки и пёрышки.');
   return notes.length ? ' ' + notes.join(' ') : '';
 }
 
@@ -485,7 +487,7 @@ export function barChips() {
   const c = G.S.craft; if (!c) return '';
   let h = '';
   const b = c.bits, n = (b.cone || 0) + (b.pebble || 0) + (b.feather || 0);
-  if (n) h += `<div class="chip static" title="шишки ${b.cone}, камешки ${b.pebble}, перья ${b.feather}">Мелочи <small>${n}</small></div>`;
+  if (n) h += `<div class="chip static" title="шишки ${b.cone}, камешки ${b.pebble}, пёрышки ${b.feather}">Мелочи <small>${n}</small></div>`;
   const inv = Y.invCount(); if (inv) h += `<button class="chip" data-crinv title="Поставить во дворе">Украшения <small>${inv}</small></button>`;
   return h;
 }

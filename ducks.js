@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { POND, pondR } from './pond.js';
 import { V, clamp, lerp, rand, angDiff, damp, piece, merged, blob, MAT, MAT2, trs, ZERO, Flock } from './critterkit.js';
+import { iceOn, iceIn } from './seasons.js';   // [fix:content] зимой у берегов лёд: плавают только в открытой середине, по льду ходят
 
 let G = null, K = null;
 const WATER_Y = 0.1;
@@ -25,7 +26,13 @@ const polar = (a, r) => ({ x: POND.x + Math.cos(a) * r, z: POND.z + Math.sin(a) 
 export const FEED_STAND = polar(FEED_A, pondR(FEED_A) + 0.75);
 export const FEED_WATER = polar(FEED_A, pondR(FEED_A) - 1.7);
 const DOCK = { ax: 7.4, bx: 11.3, z: 10 };    // мостки: от берега к воде (см. pond.js)
-const edgeR = a => pondR(a);
+// [fix:content] край открытой воды: зимой — внутренний край льда (seasons.js), лёд для уток — «берег» на высоте льда
+let ice = false;
+const ICE_Y = 0.122;
+const edgeR = a => (ice ? iceIn(a) : pondR(a));
+const onIce = (x, z) => { if (!ice) return false; const dx = x - POND.x, dz = z - POND.z; return Math.hypot(dx, dz) < pondR(Math.atan2(dz, dx)) + 0.08; };
+// куда сыпать корм: зимой — за кромку льда, в открытую воду
+export const feedWater = () => (ice ? polar(FEED_A, iceIn(FEED_A) - 0.5) : FEED_WATER);
 const inWater = (x, z, m = 0) => { const dx = x - POND.x, dz = z - POND.z; return Math.hypot(dx, dz) < edgeR(Math.atan2(dz, dx)) - m; };
 
 /* ---------- модель ---------- */
@@ -95,8 +102,9 @@ function tintDuck(i, c) {
   flock.tint('body', i, t.body); flock.tint('chest', i, t.chest); flock.tint('head', i, t.head); flock.tint('wing', i * 2, t.wing); flock.tint('wing', i * 2 + 1, t.wing);
 }
 function spawn(rec, i) {
-  const a = rand(0, 6.28), r = Math.sqrt(Math.random()) * 2.2;
-  const d = { rec, i, x: POND.x + 0.8 + Math.cos(a) * r, z: POND.z + Math.sin(a) * r, y: WATER_Y, yaw: rand(0, 6.28), v: 0, st: 'float', t: rand(1, 4), tx: 0, tz: 0,
+  ice = iceOn();
+  const a = rand(0, 6.28), r = Math.sqrt(Math.random()) * (ice ? 0.9 : 2.2);   // [fix:content] зимой — в открытой воде
+  const d = { rec, i, x: POND.x + (ice ? 0.6 : 0.8) + Math.cos(a) * r, z: POND.z + Math.sin(a) * r, y: WATER_Y, yaw: rand(0, 6.28), v: 0, st: 'float', t: rand(1, 4), tx: 0, tz: 0,
     ph: rand(0, 6), s: rec.c === 'white' ? 1.08 : 1, pitch: 0, roll: 0, hp: 0, hy: 0, sink: 0, land: 0, wing: 0, beat: 0, legL: 0, legR: 0,
     quack: rand(6, 25), rip: 0, lookT: 0, hyT: 0, peck: 0, peckT: 0, grain: -1, beach: 0, uw: 0 };
   ducks.push(d); tintDuck(i, rec.c);
@@ -114,9 +122,9 @@ export const list = () => ducks;
 /* ---------- места ---------- */
 const fishing = () => G.P && Math.abs(G.P.g.position.z - DOCK.z) < 0.9 && G.P.g.position.x > DOCK.ax + 1.5 && G.P.g.position.x < DOCK.bx + 0.3;
 function okWater(x, z) {
-  if (!inWater(x, z, 0.75)) return false;
+  if (!inWater(x, z, ice ? 0.4 : 0.75)) return false;   // [fix:content] зимой открытая вода мала — отступ от льда меньше
   if (Math.abs(z - DOCK.z) < 1.3 && x < DOCK.bx + 0.8) return false;                 // у мостков не толкаемся
-  if (fishing() && Math.hypot(x - (DOCK.bx + 1.3), z - DOCK.z) < 2.3) return false;  // не мешаем рыбаку
+  if (fishing() && Math.hypot(x - (DOCK.bx + 1.3), z - DOCK.z) < (ice ? 1.2 : 2.3)) return false;  // не мешаем рыбаку
   return true;
 }
 function pickWater(d, far = 2.6) {
@@ -124,7 +132,7 @@ function pickWater(d, far = 2.6) {
     const a = rand(0, 6.28), L = rand(0.7, far), x = d.x + Math.cos(a) * L, z = d.z + Math.sin(a) * L;
     if (okWater(x, z)) { d.tx = x; d.tz = z; return; }
   }
-  d.tx = POND.x + 1.2; d.tz = POND.z + rand(-1, 1);
+  d.tx = POND.x + (ice ? 0.7 : 1.2); d.tz = POND.z + rand(-1, 1) * (ice ? 0.5 : 1);   // [fix:content] зимой — середина без льда
 }
 function pickLand(d) {
   const a = d.beach + rand(-0.22, 0.22), r = pondR(a) + rand(0.55, 1.4), p = polar(a, r);
@@ -141,6 +149,7 @@ function seekFood(d) {
 export function onScatter() { if (ducks.length) K.say('duck', POND.x, POND.z - 2, 0.85); for (const d of ducks) if (d.land < 0.5 && d.st !== 'dive') { d.st = 'float'; d.t = rand(0.2, 1.2); d.rush = true; } else if (d.land >= 0.5) { d.st = 'toWater'; d.t = 10; } }
 
 export function update(dt, P, vis, hear = vis) {
+  ice = iceOn();   // [fix:content]
   const h = G.mode === 'play' ? (G.S.min / 60) % 24 : 18.75;
   night = h >= 21.3 || h < 5.3;
   for (const d of ducks) {
@@ -164,6 +173,7 @@ function think(d, dt, P) {
   switch (d.st) {
     case 'float': if (d.t <= 0) {
       if (d.rush && seekFood(d)) { d.rush = false; break; }
+      if (!water) { setState(d, Math.random() < 0.6 ? 'toWater' : 'stand', rand(8, 12)); break; }   // [fix:content] на льду или берегу не «плавают»
       d.rush = false;
       if (K.grains.waterCount > 0 && seekFood(d)) break;
       const r = Math.random();
@@ -189,13 +199,13 @@ function think(d, dt, P) {
     case 'walk': if (Math.hypot(d.tx - d.x, d.tz - d.z) < 0.12 || d.t <= 0) setState(d, Math.random() < 0.5 ? 'lpreen' : 'stand', rand(2.5, 6)); break;
     case 'stand': if (d.t <= 0) { const r = Math.random(); if (r < 0.3) { pickLand(d); setState(d, 'walk', 8); } else if (r < 0.55) setState(d, 'lpreen', rand(2.5, 5)); else if (r < 0.75) setState(d, 'rest', rand(8, 20)); else if (r < 0.82) setState(d, 'flapUp', 1); else { setState(d, 'toWater', 15); } } break;
     case 'lpreen': {
-      // перо: из дневного запаса, если чистится на берегу
-      if (d.t < 1 && !d.dropped && K.featherReady()) { d.dropped = true; K.dropFeather(d.x + Math.cos(d.yaw) * 0.15, d.z - Math.sin(d.yaw) * 0.15, d.rec.c); }
+      // перо: из дневного запаса, если чистится на берегу ([fix:content] не на льду)
+      if (d.t < 1 && !d.dropped && K.featherReady() && !onIce(d.x, d.z)) { d.dropped = true; K.dropFeather(d.x + Math.cos(d.yaw) * 0.15, d.z - Math.sin(d.yaw) * 0.15, d.rec.c); }
       if (d.t <= 0) { d.dropped = false; setState(d, 'stand', rand(1, 3)); }
     } break;
     case 'rest': if (d.t <= 0) setState(d, d.land < 0.5 ? 'float' : 'stand', rand(1, 2)); break;
     case 'toWater': {
-      const a = Math.atan2(d.z - POND.z, d.x - POND.x), p = polar(a, pondR(a) - 0.9); d.tx = p.x; d.tz = p.z;
+      const a = Math.atan2(d.z - POND.z, d.x - POND.x), p = polar(a, Math.max(0.3, edgeR(a) - 0.9)); d.tx = p.x; d.tz = p.z;   // [fix:content] зимой — к открытой воде
       if (inWater(d.x, d.z, 0.5)) { setState(d, 'float', rand(1, 3)); K.ripple(d.x, d.z, 0.5); }
       if (d.t <= 0) { d.x = p.x; d.z = p.z; setState(d, 'float', 1); }
     } break;
@@ -227,14 +237,14 @@ function move(d, dt, P) {
   d.land += ((1 - wet) - d.land) * damp(5, dt);
   if (wet) {
     // держимся в пруду и подальше от мостков
-    const dx = d.x - POND.x, dz = d.z - POND.z, a = Math.atan2(dz, dx), R = pondR(a) - 0.3, L = Math.hypot(dx, dz);
-    if (L > R && st !== 'toShore' && st !== 'walk') { d.x = POND.x + dx / L * R; d.z = POND.z + dz / L * R; }
+    const dx = d.x - POND.x, dz = d.z - POND.z, a = Math.atan2(dz, dx), R = edgeR(a) - 0.3, L = Math.hypot(dx, dz);
+    if (L > R && st !== 'toShore' && st !== 'walk' && !(ice && st === 'feed')) { d.x = POND.x + dx / L * R; d.z = POND.z + dz / L * R; }   // [fix:content] R — край открытой воды; зимой за кормом выходят на лёд
     if (Math.abs(d.z - DOCK.z) < 0.75 && d.x < DOCK.bx + 0.25 && d.x > DOCK.ax) d.z = DOCK.z + Math.sign(d.z - DOCK.z || 1) * 0.75;
   }
   if (!wet && P) { const dx = d.x - P.g.position.x, dz = d.z - P.g.position.z, L = Math.hypot(dx, dz); if (L < 0.45 && L > 1e-4) { d.x = P.g.position.x + dx / L * 0.45; d.z = P.g.position.z + dz / L * 0.45; } }
   if (!wet) for (const c of near) { const dx = d.x - c.x, dz = d.z - c.z, L = Math.hypot(dx, dz), r = c.r + 0.15; if (L < r && L > 1e-4) { d.x = c.x + dx / L * r; d.z = c.z + dz / L * r; } }
   for (const o of ducks) if (o !== d) { const dx = d.x - o.x, dz = d.z - o.z, L = Math.hypot(dx, dz); if (L < 0.4 && L > 1e-4) { d.x = o.x + dx / L * 0.4; d.z = o.z + dz / L * 0.4; } }
-  d.y = lerp(WATER_Y, 0, d.land);
+  d.y = lerp(WATER_Y, onIce(d.x, d.z) ? ICE_Y : 0, d.land);   // [fix:content] по льду — поверх льда
   d.ph += (d.land > 0.5 ? d.v * 22 : 3 + d.v * 10) * dt;
   // круги за кормой
   if (d.land < 0.5 && (d.rip -= dt) <= 0) { d.rip = d.v > 0.12 ? 0.45 : 2.2; if (d.st !== 'dive' || d.uw === 0) K.ripple(d.x - Math.sin(d.yaw) * 0.2, d.z - Math.cos(d.yaw) * 0.2, d.v > 0.12 ? 0.3 : 0.45); }

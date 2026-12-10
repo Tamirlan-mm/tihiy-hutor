@@ -17,6 +17,7 @@ import * as Bees from './bees.js';
 import * as Acts from './critteracts.js';
 import { synthAll } from './crittersfx.js';
 import { V, clamp, rand, trs, ZERO, makeRipples } from './critterkit.js';
+import { season, seasonIdx, wxNow, iceOn, iceIn } from './seasons.js';   // [fix:content] пчёлы зимой и в снегопад дома, мёд зимой не копится
 
 let G = null, built = false, root = null, hensG = null, duckG = null;
 
@@ -80,7 +81,7 @@ const grains = (() => {
       for (let j = 0; j < n; j++) {
         let g = L[k]; k = (k + 1) % GN;
         let tx = cx + (Math.random() + Math.random() - 1) * spread, tz = cz + (Math.random() + Math.random() - 1) * spread;
-        if (onWater) { const dx = tx - POND.x, dz = tz - POND.z, d = Math.hypot(dx, dz); if (d > 3.1) { tx = POND.x + dx / d * 3.1; tz = POND.z + dz / d * 3.1; } }
+        if (onWater) { const dx = tx - POND.x, dz = tz - POND.z, d = Math.hypot(dx, dz), lim = iceOn() ? iceIn(Math.atan2(dz, dx)) - 0.2 : 3.1; if (d > lim) { tx = POND.x + dx / d * lim; tz = POND.z + dz / d * lim; } }   // [fix:content] зимой — не на лёд, а в открытую воду
         const T = rand(0.42, 0.6), ty = onWater ? 0.11 : 0.012;
         Object.assign(g, { st: 1, w: onWater, t: 0, x: from.x + rand(-0.03, 0.03), y: from.y, z: from.z + rand(-0.03, 0.03), ry: rand(0, 6) });
         g.vx = (tx - g.x) / T; g.vz = (tz - g.z) / T; g.vy = (ty - g.y + 0.5 * 9.8 * T * T) / T;
@@ -207,8 +208,8 @@ function buildInter() {
   // утки: кормить с северного берега
   const shore = { x: (Ducks.FEED_STAND.x + Ducks.FEED_WATER.x) / 2, z: (Ducks.FEED_STAND.z + Ducks.FEED_WATER.z) / 2 };
   inter.push({ id: 'crDuck', crit: 'ducks', x: shore.x, z: shore.z, r: 1.4,
-    spot: () => ({ x: Ducks.FEED_STAND.x, z: Ducks.FEED_STAND.z, fx: Ducks.FEED_WATER.x, fz: Ducks.FEED_WATER.z }),
-    aim: () => Ducks.FEED_WATER, food: () => duckFood(),
+    spot: () => { const w = Ducks.feedWater(); return { x: Ducks.FEED_STAND.x, z: Ducks.FEED_STAND.z, fx: w.x, fz: w.z }; },
+    aim: () => Ducks.feedWater(), food: () => duckFood(),   // [fix:content] зимой корм — за кромку льда, в открытую воду
     label: () => !S().cr.ducks.length ? 'Уток пока нет — в лавке' : S().cr.duckFed ? 'Утки сыты' : duckFood() ? `Покормить уток${duckFood() === 'bread' ? ' хлебом' : ''}` : 'Нужно зерно, пшеница или хлеб',
     ok: () => S().cr.ducks.length > 0 && !S().cr.duckFed && !!duckFood(),
     act: () => { const kind = duckFood(); G.actAnim('grain', 2.6, () => {
@@ -262,7 +263,8 @@ export function update(dt, gdt) {
   const cam = G.camera; _pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); _fr.setFromProjectionMatrix(_pm);
   const near = (x, z, r, vr) => !inside && Math.hypot(f.x - x, f.z - z) < r && inView(x, z, vr);
   const hour = play ? (G.S.min / 60) % 24 : 18.75;
-  const active = hour >= 7 && hour < 19.6 && !(play && G.S.rain > 0);
+  const sx = seasonIdx(); Bees.setWinter(sx === 3);   // [fix:content] зимой клумба и подсолнухи не цветут
+  const active = hour >= 7 && hour < 19.6 && !(play && G.S.rain > 0) && sx !== 3 && !(play && wxNow() === 'snow');   // [fix:content] зимой и в снегопад пчёлы не летают
   const hv = near(Hens.AREA.x, Hens.AREA.z, 48, Hens.AREA.r + 2.5), dv = near(POND.x, POND.z, 48, 6.5);
   const hear = (x, z) => !inside && Math.hypot(f.x - x, f.z - z) < 26;   // голоса — по расстоянию, не по взгляду
   hensG.visible = hv; duckG.visible = dv;
@@ -302,7 +304,9 @@ export function newDay() {
   c.fBudget = c.duckFed ? 1 : (c.ducks.length && Math.random() < 0.25 ? 1 : 0);
   c.duckFed = false; c.henFed = false;
   let ready = 0;
-  for (const h of c.hives) { const was = h.fill >= 3; h.fill = Math.min(3, h.fill + 1); if (!was && h.fill >= 3) ready++; }
+  const sea = season(G.S), winter = sea && sea.s === 3;   // [fix:content] зимой пчёлы спят в ульях — мёд не копится
+  if (!winter) for (const h of c.hives) { const was = h.fill >= 3; h.fill = Math.min(3, h.fill + 1); if (!was && h.fill >= 3) ready++; }
+  else if (c.hives.length && sea.d === 0) notes.push('Пчёлы зимуют в ульях — нового мёда до весны не будет.');
   if (ready) notes.push('На пасеке созрел мёд.');
   if (c.nest > 0) notes.push(`В гнезде ${c.nest} ${G.plural(c.nest, 'яйцо', 'яйца', 'яиц')}.`);
   grains.clear();
