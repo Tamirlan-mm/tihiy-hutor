@@ -159,6 +159,7 @@ canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
 /* [perf] телефон и планшет: без размытия под панелями (фон и так почти непрозрачный, а размытие поверх живой картинки пересчитывается каждый кадр) */
 .eco .card{backdrop-filter:none;-webkit-backdrop-filter:none}
 #pGfx button{padding:7px 2px;font-size:13px}
+#pFpsHint{margin:-8px 0 2px 80px;font-size:12.5px;font-weight:600;color:var(--dim)}#pFpsHint .ph,.eco #pFpsHint .pc{display:none}.eco #pFpsHint .ph{display:inline}   /* [fix4:perfui] подсказка под «Кадры»: ПК / телефон (.eco, perf.js) */
 /* рыбалка: панель вываживания и подсказка «подсекай» */
 #fishUI{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(max(12px,env(safe-area-inset-bottom)) + 124px);width:min(300px,72vw);padding:10px 14px;display:none;font-size:14px;font-weight:700}
 #fishUI.show{display:block}
@@ -300,6 +301,7 @@ canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
   <div class="vol"><span>Звуки</span><input type="range" id="vSound" min="0" max="100"></div>
   <div class="vol"><span>Графика</span><div class="seg" id="pGfx"></div></div>
   <div class="vol"><span>Кадры</span><div class="seg" id="pFps"></div></div>
+  <p id="pFpsHint"><span class="pc">30 к/с — тише и холоднее ноутбук</span><span class="ph">30 к/с — меньше греется</span></p><!-- [fix4:perfui] -->
   <div class="mrow"><button class="btn ghost" id="pHelp">Как играть</button><button class="btn ghost" id="pMenu">В главное меню</button></div>
 </div></div>
 <div id="fade"></div>
