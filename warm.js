@@ -212,7 +212,7 @@ const later = progs => { if (!progs.length) return; for (const p of progs) if (!
 // Раньше первый кадр игры с горящим фонарём ждал всю фоновую очередь (7–9 с на холодном запуске).
 // game.js до этого держит лампы выключенными, потом плавно зажигает. Один раз true — дальше всегда true.
 // Под ночным затемнением (dark) «трогать» заранее не ждём: первый кадр с лампами сделает это сам, его не видно
-export const lampsReady = () => lampsOk || (lampsOk = bgIssued && (inflight === 0 || dark && compiling === 0));
+export const lampsReady = () => lampsOk || (lampsOk = bgIssued && (inflight === 0 || dark && compiling === 0) || performance.now() > 40000);   // страховка: если фоновая сборка застряла или упала — через 40 с после загрузки лампы всё равно горят
 // [fix4:perfui] лампы нужны сейчас: «трогать» чаще; ночью под затемнением (d = true) — ещё и собирать крупными кусками, без пауз.
 // hurry(false) — затемнение снято: «трогать» снова заранее, чтобы включение ламп на виду не дёрнуло кадр
 export function hurry(d) { if (lampsOk) return; fast = true; if (d !== undefined) dark = !!d; }
