@@ -22,6 +22,7 @@ import { initQuality, qualityFrame, getQuality, setQuality as setPerfQuality } f
 import { initSunlight } from './sunlight.js';   // [perf] солнце/луна и тени без рывков
 import { frameGate, getFps, capNow, setFps, FPS_CHOICES, unshareInstanced, autoLevel } from './perf.js';   // [perf] частота кадров, устройство
 import * as LIFE from './alive.js';   // [gfx] живой хутор: трава под ногами, позы, животные, птицы, рыба, окна ночью
+import * as CR from './crafts.js';   // ремёсла, украшения двора, красивые мелочи, фото-режим
 
 /* =================================================================
    Тихий хутор — спокойная 3D-игра про домик и огород.
@@ -1049,7 +1050,7 @@ function updateLight(hOverride) {
   scene.fog.color.copy(hor); scene.fog.near = lerp(35, 14, rainK / 0.55); scene.fog.far = lerp(470, 170, rainK / 0.55);   // плавно (seasons.js)
   ENV.hor.copy(hor); ENV.sun.copy(sc); ENV.dayF = dayF; ENV.rain = S.rain > 0;
   // [perf] направление света, плавная смена солнце→луна, перезапекание тени без рывков — sunlight.js
-  const lit = sunlight.update(ang, elev, P ? P.g.position : MENU_FOCUS, skyU.moonDir.value, !IN.inside), sd = lit.dir;   // в доме свет ставит interior.js (placeSun)
+  const lit = sunlight.update(ang, elev, CR.focus() || (P ? P.g.position : MENU_FOCUS), skyU.moonDir.value, !IN.inside), sd = lit.dir;   // в доме свет ставит interior.js (placeSun); CR.focus — фото-режим: тени там, куда смотрит камера (crafts.js)
   sunlight.skyDir(ang, elev, skyU.sunDir.value);
   sun.color.copy(sc); sun.intensity = pal('sunI') * (1 - rainK * 0.6) * lit.k;
   hemi.color.copy(pal('hemiS')); hemi.groundColor.copy(pal('hemiG')); hemi.intensity = pal('hemiI') * (1 - rainK * 0.15);
@@ -1082,6 +1083,7 @@ const TASKS = {
 function newTasks() {
   const pool = ['water', 'plant', 'harvest', 'wood', 'sell', 'pet', ...X.taskPool()];
   pool.push(...BY.taskPool());   // куры, утки, пчёлы
+  pool.push(...CR.taskPool());   // ремёсла (crafts.js)
   if (S.animals.some(a => ANIMALS[a.k].product)) pool.push('feed', 'collect');
   if (S.day >= 2) pool.push('cook');
   const pick = new Set(['water']);
@@ -1154,7 +1156,7 @@ function sleep() {
     for (const b of S.bed) { if (b.c && b.w && b.st < 3) { b.st++; b.w = X.stageUp(b); b.t = 0; } else b.w = false; }
     for (const a of S.animals) { a.fed = false; a.ready = 0; a.petted = false; a.milks = 0; }
     SEA.newDay(S);   // погода на день: дождь, гроза, туман, снег (seasons.js)
-    const note = (X.newDay() || '') + BY.newDay() + noteIn;
+    const note = (X.newDay() || '') + BY.newDay() + (CR.newDay() || '') + noteIn;   // BY — куры/утки/пчёлы, CR — ремёсла
     newTasks(); renderTasks(); for (let i = 0; i < MAX_BEDS; i++) refreshBed(i);
     const w = IN.inside ? IN.wakeSpot() : null;   // в доме просыпаемся у кровати
     const lying = CH.playerMode() === 'lie';      // легли в кровать — утром встаём с неё
@@ -1201,6 +1203,7 @@ function renderShop() {
   X.shopRows(shopTab, rows, row, reg);
   SEA.shopRows(shopTab, rows);   // сезонные цены и подсказки
   BY.shopRows(shopTab, rows, row, reg);
+  CR.shopRows(shopTab, rows, row, reg);   // вкладка «Двор» (crafts.js → yard.js)
   body.innerHTML = rows.map(r => r.html).join('');
   body.querySelectorAll('[data-fn]').forEach(b => b.onclick = () => { shopFns[b.dataset.fn](); updateBar(); updateHud(); renderShop(); save(); });
 }
@@ -1220,6 +1223,7 @@ function updateBar() {
   if (S.feed) h += `<div class="chip static">Сено <small>${S.feed}</small></div>`;
   h += X.barChips();
   h += BY.barChips();
+  h += CR.barChips();   // мелочи и украшения (crafts.js)
   const goods = Object.values(S.crops).reduce((a, b) => a + b, 0) + Object.keys(S.prod).reduce((a, k) => a + (k !== 'wood' && PRODUCTS[k] ? S.prod[k] || 0 : 0), 0);
   if (goods) h += `<div class="chip static">В корзине <small>${goods}</small></div>`;
   h += IN.barChips();
@@ -1313,6 +1317,7 @@ function setFirstPerson(on) {
   if (firstPerson) fpPitch = -0.15;
 }
 function updateCamera(dt, pp) {
+  if (CR.camera(dt)) return;   // фото-режим: своя свободная камера (crafts.js → photo.js)
   if (milkGame && milkGame.view) {   // дойка: взгляд из-за плеча прямо на вымя и свои руки
     const v = milkGame.view, k = 1 - Math.exp(-dt * 6);
     if (!milkGame.camIn) { milkGame.camIn = true; camPos.copy(camera.position); camLook.copy(v.look); }
@@ -1361,8 +1366,8 @@ const audioState = () => {
 function setOutdoorLights(on) { if (lantern.visible !== on) lantern.visible = fireLight.visible = on; }   // всегда парой: меньше вариантов шейдеров
 function frameInner() {
   hudFrame(stepDt ?? 0.016);
-  if (treeLod) treeLod.update(P && mode !== 'menu' ? P.g.position : camera.position);
-  if (detailLod) detailLod.update(P && mode !== 'menu' ? P.g.position : camera.position);   // от героя, не от камеры: при вращении камеры трава не меняется
+  if (treeLod) treeLod.update(CR.focus() || (P && mode !== 'menu' ? P.g.position : camera.position));   // CR.focus — фото-режим (crafts.js)
+  if (detailLod) detailLod.update(CR.focus() || (P && mode !== 'menu' ? P.g.position : camera.position));   // от героя, не от камеры: при вращении камеры трава не меняется
   qualityFrame(mode === 'pause' ? QF_PAUSE : undefined);   // карта теней не каждый кадр на слабых уровнях, адаптивное разрешение ([perf] на паузе не мерим)
   const dt = stepDt ?? Math.min(0.05, clk.getDelta());
   if (mode !== 'play') {
@@ -1383,7 +1388,7 @@ function frameInner() {
     post.render(dt); return;
   }
   const speed = sitting ? 8 : 1;
-  const gdt = dt * speed;
+  const gdt = CR.frozen() ? 0 : dt * speed;   // фото-режим: игровое время стоит (crafts.js)
   S.min += gdt * MIN_PER_SEC;
   if (S.min >= 26 * 60) { toast(IN.inside ? 'Глаза слипаются — пора спать…' : 'Ты задремал(а) прямо на улице…'); sleep(); S.min = 26 * 60 - 1; }
   windU.value += dt;
@@ -1398,6 +1403,7 @@ function frameInner() {
   if (S.rain > 0) S.rain -= gdt;
   updatePlayer(dt); updateAnimals(dt, gdt); X.update(dt, gdt);
   BY.update(dt, gdt);   // куры, утки, пчёлы
+  CR.update(dt, gdt);   // ремёсла, двор, фото (crafts.js)
   currentTarget = findTarget(); updatePrompt();
   // камера
   const pp = P.g.position;
@@ -1405,7 +1411,7 @@ function frameInner() {
   sky.position.copy(camera.position); stars.position.copy(camera.position);
   updateLight(); updateWorld(dt, ENV); decor.update(dt, ENV);
   IN.frame(dt);   // в доме: свой свет, срез стен, камин, печь
-  { const on = !firstPerson && !IN.inside && !milkGame; NEAR_FADE.set(on ? 2.6 : 0, on ? 1.1 : 0, 0, 0); }   // кроны и стены у самой камеры растворяются
+  { const on = !firstPerson && !IN.inside && !milkGame && !CR.frozen(); NEAR_FADE.set(on ? 2.6 : 0, on ? 1.1 : 0, 0, 0); }   // кроны и стены у самой камеры растворяются (в фото-режиме — нет, crafts.js)
   updateStyle(dt, ENV); amb.update(dt, ENV);   // туман, окна, пылинки, листья, дым, лучи…
   LIFE.update(dt, ENV);   // [gfx] птицы, рыба, окна ночью, трава под ногами (alive.js)
   SEA.frame(dt, ENV);   // сезон и погода: снег, листва, гроза, туман, радуга (seasons.js)
@@ -1586,6 +1592,8 @@ const HELP_HTML = `<p>Подходи к вещам и жми <b>E</b>, проб�
   <p><b>Утки.</b> Живут на пруду: плавают, ныряют «свечкой», выходят погреться на берег. Покорми их с северного берега зерном, пшеницей или хлебом из печи. Сытая утка, чистя перья на берегу, иногда роняет перо — подними его, утиные перья берут в лавке.</p>
   <p><b>Пчёлы.</b> Улей покупается в лавке («Хозяйство») и встаёт на пасеке за садом. Раз в три дня в нём созревает мёд: окури улей дымарём, достань рамку — получишь две-три банки. Если в саду есть взрослые деревья, мёда больше. Из мёда — блины, медовик и сбитень.</p>
   <p><b>Улучшения.</b> В лавке можно удобрить грядки, провести капельный полив, поставить парники, дождеватель, кормушку и купить удочку получше.</p>
+  <p><b>Мастерская</b> (между домом и костром). Сыроварня: 2 молока — в сырницу, закрути пресс, головка зреет на полке до утра. Коптильня: 2 рыбы попроще и полено — к утру копчёная рыба. Верстак: поделки из шишек, камешков и перьев. Варенье варится дома в печи (в том же окне, что и блюда) — банки встают на полку у окна. Сыр, варенье и копчёная рыба в лавке дороже сырья.</p>
+  <p><b>Красивые мелочи и двор.</b> Каждое утро у опушки поблёскивают шишки, гладкие камешки и перья. В лавке на вкладке «Двор» — горшки с цветами, клумба, скворечник, лавочка, фонарик, пугало, гирлянда: купи и поставь сам (колесо мыши или R — повернуть, клик — поставить; на телефоне — коснись земли и «Поставить»). Не ставится на тропинки, грядки и вплотную к постройкам. Переставить или убрать — там же. <b>Фото-режим</b> — кнопка с фотоаппаратом или P: свободная камера, время для кадра, «Снимок» сохраняет картинку. Пока снимаешь, время на хуторе стоит.</p>
   <p><b>Сохранение.</b> Игра сохраняется сама каждые несколько секунд и когда ложишься спать. Сохранить вручную и выйти в меню — через Esc или кнопку меню.</p>
   <p><b>Графика и нагрев.</b> Игра сама подбирает графику под устройство («авто»): на телефоне — экономный режим и 30 кадров. Если телефон или ноутбук греется — в паузе выбери «Кадры: 30» или графику пониже; выбор запоминается. Пока открыта лавка или другое окно, игра сама рисует не чаще 30 кадров.</p>`;
 const CREDITS_HTML = `<p>Игра сделана для отдыха. Все готовые ресурсы — под лицензией CC0 (общественное достояние).</p>
@@ -1603,6 +1611,7 @@ function applyState(d) {
   S = IN.normalize(d); X.migrate(S); IN.leaveInstant();
   BY.migrate(S);   // птичий двор и пасека: значения по умолчанию для старых сохранений
   SEA.apply(S);   // сезон: значения по умолчанию для старых сохранений, вид мира
+  CR.migrate(S);   // S.craft (crafts.js)
   for (const an of animals) scene.remove(an.a.g);
   animals.length = 0;
   for (let i = inter.length - 1; i >= 0; i--) if (inter[i].animal) inter.splice(i, 1);
@@ -1614,6 +1623,7 @@ function applyState(d) {
   camPos.set(P.g.position.x + Math.sin(camYaw) * 10, 7, P.g.position.z + Math.cos(camYaw) * 10); camLook.copy(P.g.position);
   X.applyState();
   BY.applyState();
+  CR.applyState();   // ремёсла и двор (crafts.js)
   lastPrompt = ''; updateBar(); renderTasks(); updateHud(); IN.refresh();
 }
 async function startGame(n, d, isNew) {
@@ -1668,6 +1678,12 @@ X.init({
   get S() { return S; }, get P() { return P; }, get mode() { return mode; }, get dayF() { return dayF; }, get busy() { return busy; },
   get camYaw() { return camYaw; }, set camYaw(v) { camYaw = v; },
 });
+// ремёсла, украшения двора, красивые мелочи, фото-режим (crafts.js)
+CR.init({
+  THREE, scene, camera, renderer, post, inter, colliders, segs, avoid, inAvoid, groundY, make, pathStrip, windU, CROPS, PRODUCTS, ANIMALS, TASKS,
+  bedPos, MAX_BEDS, isTouch, keys, input, shadowCache, actAnim, sitAt, sfx, hasSfx: n => !!SND[n], toast, popAt, progress, done, updateBar, updateHud, info, save, plural, coinsW,
+  get S() { return S; }, get P() { return P; }, get mode() { return mode; }, get dayF() { return dayF; }, get busy() { return busy; }, get IN() { return IN; },
+});
 
 // времена года и погода (seasons.js)
 SEA.init({
@@ -1711,7 +1727,7 @@ async function boot() {
   ];
   await Promise.all(jobs); loaded = TOTAL - 1; tick(); bmark('assets');
   borrowWalk('cow', 'sheep', 'WalkSlow'); borrowWalk('cow', 'pig', 'WalkSlow');
-  let t0 = performance.now(); buildWorld(); bmark('buildWorld', t0); t0 = performance.now(); annotateInter(); X.build(); bmark('contentBuild', t0);
+  let t0 = performance.now(); buildWorld(); bmark('buildWorld', t0); t0 = performance.now(); annotateInter(); X.build(); CR.build(); bmark('contentBuild', t0);   // CR — мастерская, мелочи, двор (crafts.js)
   BY.build();   // курятник, утки, пасека
   SEA.build();   // разметка материалов под сезоны, частицы, радуга, молнии (seasons.js)
   // единый стиль, тёплые окна, живой воздух (style.js, ambient.js)

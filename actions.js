@@ -1231,3 +1231,6 @@ const fishScript = (act, opts, r) => ({
 });
 SCRIPTS.fish_wait = fishScript; SCRIPTS.fish_reel = fishScript; SCRIPTS.fish_cast = fishScript;
 
+
+/* ---------- для модулей новых занятий (craftacts.js — ремёсла): свои сценарии в том же слое ---------- */
+export const KIT = { SCRIPTS, CAN, key, EASE, mixClip, clearMixes, popScale, workSpot, grip, after, world, FX, PR, V, clamp, lerp, rand, get G() { return G; } };
