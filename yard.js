@@ -55,6 +55,9 @@ const st = () => G.S.craft;
 export const invCount = () => { const v = st().inv; let n = 0; for (const k in v) n += v[k] || 0; return n; };
 export const placedCount = () => st().yard.length;
 export const active = () => !!(place || pick);
+// [fix:coop] игра вместе: двор по S.craft.yard и построенное расходятся — другой игрок поставил, переставил или убрал украшение
+const keyOf = r => `${r.id}@${r.x},${r.z},${r.r},${r.s || 1}`;
+export const stale = () => objs.map(o => o.key).sort().join(';') !== st().yard.filter(r => r && YARD[r.id]).map(keyOf).sort().join(';');
 const W = (x, z, ry, lx, lz) => ({ x: x + lx * Math.cos(ry) + lz * Math.sin(ry), z: z - lx * Math.sin(ry) + lz * Math.cos(ry) });
 
 export function applyState() {
@@ -68,7 +71,7 @@ function spawn(rec) {
   const d = YARD[rec.id], g = d.make(rec.s || 1);
   g.position.set(rec.x, G.groundY(rec.x, rec.z), rec.z); g.rotation.y = rec.r || 0;
   root.add(g); g.updateMatrixWorld(true);
-  const o = { rec, g, cols: [], inter: null };
+  const o = { rec, g, cols: [], inter: null, key: keyOf(rec) };   // [fix:coop] key — каким поставили (запись общая и может поменяться по сети)
   for (const [lx, lz, r] of d.col) { const p = W(rec.x, rec.z, rec.r, lx, lz), c = { x: p.x, z: p.z, r, _yard: rec }; G.colliders.push(c); o.cols.push(c); }
   if (d.sit) {
     const s = W(rec.x, rec.z, rec.r, 0, 0.02), fx = Math.sin(rec.r), fz = Math.cos(rec.r);

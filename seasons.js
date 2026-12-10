@@ -5,6 +5,7 @@ import { getCtx, playBuffer, setLoop } from './audio.js';
 import { PLOTS, TREES } from './orchard.js';
 import { POND, pondR } from './pond.js';
 import { eyePosition } from './character.js';
+import { isGuest, keepRunning } from './coop.js';   // [fix:coop] погоду дня ведёт хозяин (и в паузе), гость её только показывает
 
 /* =================================================================
    Времена года и погода.
@@ -720,10 +721,30 @@ function weatherTick(S) {
     if ((w.k === 'rain' || w.k === 'storm') && !(S.rain > 0)) {
       w.st = 2; stormEnd = S.min;
       const h = (S.min / 60) % 24;
-      if (h > 7.3 && h < 18.6 && Math.random() < 0.8) { rainbowAt = S.min; setTimeout(() => G.toast('После дождя — радуга!'), 2500); }
+      if (h > 7.3 && h < 18.6 && Math.random() < 0.8) { w.rb = 1; rainbowAt = S.min; setTimeout(() => G.toast('После дождя — радуга!'), 2500); }   // [fix:coop] w.rb: радугу решает хозяин — видят все
     }
     if ((w.k === 'snow' || w.k === 'fog') && S.min >= endMin(w)) w.st = 2;
   }
+}
+// [fix:coop] гость: S.wx приходит от хозяина. Здесь — только вид: подсказки, конец грозы (stormEnd) и радуга по w.rb; при смене дня — сброс, как в newDay
+const fol = { day: -1, k: '', st: -1 };
+function weatherFollow(S) {
+  const w = S.wx; if (!w) return;
+  if (fol.day !== S.day || fol.k !== w.k) {
+    if (fol.day >= 0 && fol.day !== S.day) { lastMin = null; rainbowAt = -1e9; stormEnd = -1e9; fogToast = stormToast = false; paramT = 0; }
+    fol.day = S.day; fol.k = w.k; fol.st = w.st; return;
+  }
+  if (w.st === fol.st) return;
+  const was = fol.st; fol.st = w.st;
+  const wet = w.k === 'rain' || w.k === 'storm';
+  if (was === 0 && w.st === 1) { if (wet) G.toast(w.k === 'storm' ? 'Гроза! Дождь сам польёт грядки' : 'Пошёл дождь — он сам польёт грядки'); else if (w.k === 'snow') G.toast(w.first ? 'Выпал первый снег' : 'Пошёл снег'); }
+  if (w.st === 2 && wet) { stormEnd = S.min; if (w.rb) { rainbowAt = S.min; setTimeout(() => G.toast('После дождя — радуга!'), 2500); } }
+}
+// [fix:coop] проверка пришедшего по сети (coop.js): вид погоды — только известный, сама погода — запись
+export function validRemote(p, v) {
+  if (p.length === 1) return !!v && typeof v === 'object' && !Array.isArray(v);
+  if (p.length === 2 && p[1] === 'k') return WXK.includes(v);
+  return true;
 }
 function weatherK(S) {
   const w = S.wx, m = S.min;
@@ -770,8 +791,8 @@ export function frame(dt, env, menu) {
 function frameBody(dt, env, menu) {
   const S = G.S; if (!S.wx || S.seaD0 == null) apply(S);
   timeAcc += dt; PU.uTime.value += dt; PU.uScale.value = G.renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(G.camera.fov) / 2));
-  const play = !menu && G.mode === 'play', inside = !!env.inside, day = env.dayF ?? 1;
-  if (play) weatherTick(S);
+  const play = !menu && (G.mode === 'play' || keepRunning(G.mode)), inside = !!env.inside, day = env.dayF ?? 1;   // [fix:coop] в игре вместе пауза погоду не останавливает
+  if (play) { if (isGuest()) weatherFollow(S); else weatherTick(S); }   // [fix:coop] погоду дня решает хозяин
   paramT -= dt;
   if (paramT <= 0 || S.day !== lastDay) { paramT = 0.25; lastDay = S.day; computeParams(S); updateHud(S); }
   if (play) weatherK(S); else { W.storm = 0; W.fog = 0; W.snow = P.s === 3 ? 0.35 : 0; }

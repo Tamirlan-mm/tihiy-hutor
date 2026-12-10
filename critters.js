@@ -18,6 +18,7 @@ import * as Acts from './critteracts.js';
 import { synthAll } from './crittersfx.js';
 import { V, clamp, rand, trs, ZERO, makeRipples } from './critterkit.js';
 import { season, seasonIdx, wxNow, iceOn, iceIn } from './seasons.js';   // [fix:content] пчёлы зимой и в снегопад дома, мёд зимой не копится
+import { isGuest, claim } from './coop.js';   // [fix:coop] игра вместе: случайное решает хозяин, взять можно один раз
 
 let G = null, built = false, root = null, hensG = null, duckG = null;
 
@@ -134,7 +135,7 @@ const K = {
   sparkle(p, color) { FX.sparkle(p, 3, color); },
   featherReady() { const c = G.S.cr; return c.fBudget > 0 && c.feathers.length < 3; },
   dropFeather(x, z, kind) {
-    const c = G.S.cr; if (!(c.fBudget > 0) || c.feathers.length >= 3) return;
+    const c = G.S.cr; if (!(c.fBudget > 0) || c.feathers.length >= 3 || isGuest()) return;   // [fix:coop] перо роняет утка хозяина
     c.fBudget--; c.feathers.push({ x: +x.toFixed(2), z: +z.toFixed(2), r: +rand(0, 6.28).toFixed(2), k: kind === 'drake' && Math.random() < 0.5 ? 'blue' : kind });
     Ducks.refreshFeathers(); FX.sparkle(V(x, 0.15, z), 4, '#ffffff');
   },
@@ -199,12 +200,12 @@ function buildInter() {
     spot: () => ({ x: Hens.NEST_STAND.x, z: Hens.NEST_STAND.z, fx: Hens.NEST.x, fz: Hens.NEST.z }),
     label: () => { const c = S().cr; if (c.nest > 0) return `Собрать яйца (${c.nest})`; if (!c.hens.length) return 'Гнездо пустое'; return c.hens.every(h => h.laid) ? 'Гнездо пустое — завтра будут' : 'Гнездо пустое — куры несутся днём'; },
     ok: () => S().cr.nest > 0,
-    act: () => G.actAnim('eggs', 3, () => {
-      const c = S().cr, n = c.nest; if (!n) return;
-      S().prod.egg = (S().prod.egg || 0) + n; c.nest = 0;
+    act: () => G.actAnim('eggs', 3, () => claim('nest', () => {   // [fix:coop] яйца собирает кто-то один
+      const c = S().cr, n = c.nest; if (!(n > 0)) return;
+      S().prod.egg = (S().prod.egg || 0) + n; c.nest = 0; Hens.refreshNest();
       G.popAt(Hens.NEST.x, 1.5, Hens.NEST.z, `+${G.plural ? `${n} ${G.plural(n, 'яйцо', 'яйца', 'яиц')}` : n}`);
       G.progress('eggs'); G.updateBar();
-    }) });
+    })) });
   // утки: кормить с северного берега
   const shore = { x: (Ducks.FEED_STAND.x + Ducks.FEED_WATER.x) / 2, z: (Ducks.FEED_STAND.z + Ducks.FEED_WATER.z) / 2 };
   inter.push({ id: 'crDuck', crit: 'ducks', x: shore.x, z: shore.z, r: 1.4,
@@ -223,9 +224,13 @@ function buildInter() {
       r: 0.9, stand: 0.45, get face() { const f = S().cr.feathers[i]; return f ? { x: f.x, z: f.z } : null; },
       label: () => 'Поднять утиное перо', ok: () => !!S().cr.feathers[i],
       act: () => G.actAnim('feather', 2, () => {
-        const L = S().cr.feathers; if (!L[i]) return;
-        const f = L.splice(i, 1)[0]; S().prod.feather = (S().prod.feather || 0) + 1;
-        G.popAt(f.x, 1.2, f.z, '+1 утиное перо'); G.progress('feather'); G.updateBar();
+        const f0 = S().cr.feathers[i]; if (!f0) return;
+        const fx = f0.x, fz = f0.z;
+        claim(`fea${fx}:${fz}`, () => {   // [fix:coop] перо поднимает кто-то один; место в списке могло сдвинуться — ищем по месту на берегу
+          const L = S().cr.feathers, j = L.findIndex(q => q && q.x === fx && q.z === fz); if (j < 0) return;
+          const f = L.splice(j, 1)[0]; S().prod.feather = (S().prod.feather || 0) + 1; Ducks.refreshFeathers();
+          G.popAt(f.x, 1.2, f.z, '+1 утиное перо'); G.progress('feather'); G.updateBar();
+        });
       }) });
   }
   // ульи
@@ -238,13 +243,13 @@ function buildInter() {
       },
       label: () => { const h = rec(); if (!h) return ''; if (h.fill >= 3) return 'Собрать мёд'; const d = Math.ceil(3 - h.fill); return `Улей: мёд через ${d} ${G.plural(d, 'день', 'дня', 'дней')}`; },
       ok: () => { const h = rec(); return !!h && h.fill >= 3; },
-      act: () => G.actAnim('honey', 5, () => {
+      act: () => G.actAnim('honey', 5, () => claim('hive' + i, () => {   // [fix:coop] мёд из улья берёт кто-то один
         const h = rec(); if (!h || h.fill < 3) return;
         const trees = (S().orchard || []).some(o => o && o.k && o.st >= 2), n = 2 + (trees ? 1 : 0);
         h.fill = 0; S().prod.honey = (S().prod.honey || 0) + n;
         G.popAt(p.x, 1.6, p.z, `+${n} ${G.plural(n, 'банка', 'банки', 'банок')} мёда`); G.progress('honey'); G.updateBar();
         if (trees) setTimeout(() => G.toast('Пчёлы летают и в сад — мёда больше'), 900);
-      }) });
+      })) });
   });
 }
 
@@ -289,6 +294,33 @@ export function update(dt, gdt) {
       <p><b>Пчёлы.</b> Улей продаётся в лавке на вкладке «Хозяйство» и встаёт на пасеке за садом. Мёд — раз в три дня.</p>
       <p>Из яиц и мёда в печи выходят омлет, блины с мёдом, медовик и сбитень.</p>`);
   }
+}
+
+/* ---------- [fix:coop] игра вместе ---------- */
+// S.cr изменил другой игрок (пришло по сети): досоздать кур и уток, показать ульи, гнездо, перья.
+// dayCh — у гостя наступило утро (его newDay не зовётся — случайное решил хозяин): только вид
+export function syncRemote(dayCh) {
+  if (!built || !G.S.cr) return;
+  const c = G.S.cr, H = Hens.list(), D = Ducks.list();
+  if (H.length > c.hens.length) Hens.applyState(); else while (H.length < c.hens.length) Hens.add(c.hens[H.length], H.length);
+  if (D.length > c.ducks.length) Ducks.applyState(); else while (D.length < c.ducks.length) Ducks.add(c.ducks[D.length], D.length);
+  for (let i = 0; i < H.length; i++) H[i].rec = c.hens[i];
+  for (let i = 0; i < D.length; i++) D[i].rec = c.ducks[i];
+  Bees.applyState(); Hens.refreshNest(); Ducks.refreshFeathers();
+  if (dayCh) { grains.clear(); Hens.newDay(true); }
+}
+// пришедшее по сети (coop.js, known): сколько и каких кур, уток, ульев, перьев — в пределах того, что умеет игра
+export function validRemote(p, v) {
+  const n = p.length, a = p[1], f = p[n - 1], int = (lo, hi) => Number.isInteger(v) && v >= lo && v < hi, rec = x => !!x && typeof x === 'object' && !Array.isArray(x);
+  const max = { hens: Hens.MAX, ducks: Ducks.MAX, hives: Bees.SLOTS.length, feathers: 3 }[a];
+  if (n === 1) return rec(v);
+  if (n === 2 && max) return Array.isArray(v) && v.length <= max;
+  if (n === 3 && max) return p[2] < max && rec(v);
+  if (n === 4 && a === 'hens' && f === 'c') return int(0, Hens.COLORS.length);
+  if (n === 4 && a === 'ducks' && f === 'c') return Object.prototype.hasOwnProperty.call(Ducks.TYPES, v);
+  if (n === 4 && a === 'hives' && f === 'slot') return int(0, Bees.SLOTS.length);
+  if (n === 4 && a === 'feathers' && (f === 'x' || f === 'z')) return typeof v === 'number' && Math.abs(v) < 200;
+  return true;
 }
 
 /* ---------- утро ---------- */

@@ -9,6 +9,7 @@ import * as SND from './eventsound.js';
 import { DISHES } from './meals.js';
 import { season, wxNow } from './seasons.js';   // [fix:content] сезон и погода: светлячки, гости, купец и ярмарка
 import * as Y from './yard.js';   // [fix:content] подарки-украшения ставит сам игрок (yard.js), а места событий закрыты для расстановки
+import { isGuest, keepRunning, claim } from './coop.js';   // [fix:coop] игра вместе: план дня, приход и уход людей, просьбы и товар решает хозяин; гость показывает по S.ev
 
 /* =================================================================
    Гости и события — чтобы дни отличались.
@@ -460,11 +461,10 @@ export function applyState() {
   if (!G.S.ev) migrate(G.S);
   syncRecipes(); syncDecor();
   NPC.removeAll(); clearTalk(); stopMusic(); hint(false); packHide(); P.parcelBusy = false; gen++;
-  if (!plan()) planDay();
-  const p = plan();
-  boost(!!p.fair); fairShow(!!p.fair);
-  fairTask();
-  if (EV().req) addAskTask();
+  if (!plan() && !isGuest()) planDay();   // [fix:coop] план дня — у хозяина
+  const p = plan(), fairOn = !!(p && p.fair);
+  boost(fairOn); fairShow(fairOn);
+  if (!isGuest()) { fairTask(); if (EV().req) addAskTask(); }   // [fix:coop] дела гостю приходят от хозяина
   propsSync();
   needRestore = true;   // людей расставим в первом кадре (и в меню, на фоне)
   yardFixDone = false;   // [fix:content] перенос подарков в украшения двора — в первом кадре игры (после yard.js)
@@ -511,6 +511,7 @@ let gen = 0;
 function restore() {
   needRestore = false; gen++;
   NPC.removeAll(); clearTalk();
+  if (isGuest()) return;   // [fix:coop] гость: люди придут по плану хозяина (follow)
   const p = plan(); if (!p) return;
   const m = G.S.min, v = p.visit, mc = p.merchant;
   if (v) {
@@ -538,13 +539,13 @@ const _v = new THREE.Vector3();
 let fliesToast = false;
 export function update(dt, gdt) {
   const S = G.S; if (!S || !S.ev || !root) return;
-  const play = G.mode === 'play';
+  const play = G.mode === 'play' || keepRunning(G.mode);   // [fix:coop] в игре вместе пауза мир не останавливает
   if (talking && !ui.dlg.classList.contains('show')) closeDlg();   // окно закрыли мимо кнопок (Esc, выход в меню)
   if (needRestore) restore();
-  if (play && !yardFixDone) yardMigrate();   // [fix:content] старые сохранения: подарки — в расставленные украшения двора
-  if (!plan() && play) { planDay(); boost(!!plan().fair); fairShow(!!plan().fair); fairTask(); }   // день сменился мимо сна (страховка)
+  if (play && !yardFixDone && !isGuest()) yardMigrate();   // [fix:content] старые сохранения: подарки — в расставленные украшения двора
+  if (!plan() && play && !isGuest()) { planDay(); boost(!!plan().fair); fairShow(!!plan().fair); fairTask(); }   // день сменился мимо сна (страховка) [fix:coop] у гостя план — от хозяина
   const p = plan();
-  if (play && p) { runTimers(dt); timeline(p, dt); starLogic(p, dt); }
+  if (play && p) { runTimers(dt); if (isGuest()) follow(p, dt); else timeline(p, dt); starLogic(isGuest() ? myStar(p) : p, dt); }   // [fix:coop]
   NPC.update(dt);
   for (const n of NPC.LIST) if (n.inter) { n.inter.face.x = n.g.position.x; n.inter.face.z = n.g.position.z; }
   // вещи
@@ -594,20 +595,49 @@ function timeline(p, dt) {
 const visitEnd = v => (v.accepted ? H(18) : Math.max(v.at + 330, H(16.5)));
 // [fix:content] сейчас дождь или гроза (seasons.js) — гости уходят домой, коробейник сворачивается, гармонь молчит
 const wetNow = () => { const w = wxNow(); return w === 'rain' || w === 'storm'; };
+// [fix:coop] гость: люди приходят и уходят по плану хозяина (st в S.ev.plan) — без своих случайностей и своих часов
+const ON_VISIT = ['loading', 'come', 'wait', 'thanked', 'declined'], ON_HERE = ['loading', 'come', 'here'], spawning = {};
+function follow(p, dt) {
+  const m = G.S.min, v = p.visit, mc = p.merchant;
+  if (v && PEOPLE[v.who]) {
+    let n = actors.visit;
+    if (n && n.def.id !== v.who) { untalk(n); NPC.remove(n); actors.visit = n = null; }   // план переписан (запись та же, другой сосед) — прежнего убираем
+    if (ON_VISIT.includes(v.st)) { if (!n && !spawning.visit) spawnVisitor(v, v.st !== 'loading' && v.st !== 'come'); }
+    else if (n && !n._away) leaveVisit(v, '');
+    visitLogic(v, dt, m);
+  }
+  if (mc) {
+    const n = actors.merchant;
+    if (ON_HERE.includes(mc.st)) { if (!n && !spawning.merchant) spawnMerchant(mc, mc.st === 'here'); }
+    else if (n && !n._away) merchantLeave(mc, n);
+    merchantLogic(mc, dt, m);
+  }
+  if (p.fair && p.cast) for (const k of castKeys()) {
+    const st = p.cast[k], n = actors[k];
+    if (ON_HERE.includes(st)) { if (!n && !spawning[k]) spawnCast(k, st === 'here'); }
+    else if (n && !n._away) castLeave(k, n);
+    castLogic(k, dt, m);
+  }
+}
+// [fix:coop] гость: падающие звёзды у каждого свои (их ждут, подняв взгляд), счёт и время — не в общем плане
+const gStar = { day: -1, star: false, starN: 0, starAt: 0, starHint: false };
+function myStar(p) { if (gStar.day !== G.S.day) Object.assign(gStar, { day: G.S.day, starN: 0, starAt: 0, starHint: false }); gStar.star = p.star; return gStar; }
 
 /* ---------------- гость-сосед ---------------- */
 const actors = {};    // кто сейчас на хуторе: ключ → npc
 async function spawnVisitor(v, already) {
-  const def = PEOPLE[v.who]; v.st = 'loading';
+  const def = PEOPLE[v.who], lead = !isGuest(); if (lead) v.st = 'loading'; else spawning.visit = true;   // [fix:coop] st пишет только хозяин
   const my = gen;
-  let n; try { n = await NPC.spawn(def, ...(already ? [P.seat.x, P.seat.z] : ROAD[0])); } catch (e) { v.st = 'done'; return; }
+  let n; try { n = await NPC.spawn(def, ...(already ? [P.seat.x, P.seat.z] : ROAD[0])); } catch (e) { if (lead) v.st = 'done'; spawning.visit = false; return; }
+  spawning.visit = false;
   if (my !== gen || plan() !== G.S.ev.plan || G.S.ev.plan.visit !== v) { NPC.remove(n); return; }
   actors.visit = n; talkable(n, () => talkVisitor(v));
-  if (!v.req && !v.welcome && !v.gift) v.req = makeRequest(v.who);
-  if (already) { NPC.placeSitting(n, P.seat); v.st = 'wait'; return; }
-  v.st = 'come';
+  if (lead && !v.req && !v.welcome && !v.gift) v.req = makeRequest(v.who);
+  if (lead && v.gift && !v.gv) v.gv = wishGift(v.who);   // [fix:coop] подарок по желанию решает хозяин, один на всех
+  if (already) { NPC.placeSitting(n, P.seat); if (lead) v.st = 'wait'; return; }
+  if (lead) v.st = 'come';
   NPC.goSit(n, [...ROAD.slice(1), ...HOME], P.seat, () => {
-    v.st = 'wait'; v.waitT = 0;
+    if (lead) v.st = 'wait';
     const pl = G.P && G.P.g.position, far = !pl || Math.hypot(pl.x - n.g.position.x, pl.z - n.g.position.z) > 9;
     if (far) G.toast(`${def.name} ${def.f ? 'зашла' : 'зашёл'} в гости — ждёт на лавочке у дома`);
     SND.chime('guest');
@@ -618,24 +648,23 @@ function visitLogic(v, dt, m) {
   const def = PEOPLE[v.who], pl = G.P && G.P.g.position;
   const d = pl ? Math.hypot(pl.x - n.g.position.x, pl.z - n.g.position.z) : 99;
   // увидел героя — помахал и поздоровался
-  if (!v.greeted && d < 9 && (v.st === 'come' || v.st === 'wait') && !(G.IN && G.IN.inside)) {
-    v.greeted = 1; NPC.wave(n, 2.4); NPC.say(n, greetLine(v), 4);
+  if (!n._gr && d < 9 && (v.st === 'come' || v.st === 'wait') && !(G.IN && G.IN.inside)) {   // [fix:coop] здоровается с каждым игроком; таймеры — у человека (n), а не в общем S
+    n._gr = 1; NPC.wave(n, 2.4); NPC.say(n, greetLine(v), 4);
   }
   if (v.st === 'wait') {
-    v.waitT = (v.waitT || 0) + dt;
     // скучает на лавочке: иногда что-то говорит, если герой рядом
-    if (d < 7 && (v.chatT = (v.chatT || 8) - dt) <= 0) { v.chatT = rand(14, 22); if (!talking) NPC.say(n, v.accepted ? pick(['Я тут посижу, подожду', 'Хорошо у тебя, тихо', 'Не торопись, я не спешу']) : pick(['Иди сюда, разговор есть!', 'Подойди-ка, соседушка', 'Есть к тебе просьба небольшая']), 3.2); }
+    if (d < 7 && (n._ch = (n._ch ?? 8) - dt) <= 0) { n._ch = rand(14, 22); if (!talking) NPC.say(n, v.accepted ? pick(['Я тут посижу, подожду', 'Хорошо у тебя, тихо', 'Не торопись, я не спешу']) : pick(['Иди сюда, разговор есть!', 'Подойди-ка, соседушка', 'Есть к тебе просьба небольшая']), 3.2); }
     const wet = !v.welcome && !v.gift && wetNow();   // [fix:content] под дождём на лавке не сидят (кто пришёл с подарком — дождётся)
-    if (m >= visitEnd(v) || wet) {
+    if ((m >= visitEnd(v) || wet) && !isGuest()) {   // [fix:coop] уходит по часам и погоде хозяина
       if (v.accepted && EV().req && EV().req.who === v.who) {
         const r = EV().req; r.where = 'box'; r.until = G.S.day + 1; updateAskTask();
         leaveVisit(v, wet ? 'Ой, дождь! Побегу домой. Если что — оставь в почтовом ящике у дороги' : 'Пора мне! Если что — оставь в почтовом ящике у дороги', true);
         G.toast(`${def.short} ушл${def.f ? 'а' : 'ёл'} домой${wet ? ' от дождя' : ''}. Просьбу можно оставить в почтовом ящике у дороги до завтрашнего вечера`);
       } else leaveVisit(v, wet ? 'Ой, дождь собирается! Побегу-ка домой, загляну в другой раз' : def.f ? 'Не дождалась… Загляну в другой раз!' : 'Не дождался… Загляну в другой раз!');
     }
-  } else if (v.st === 'thanked' || v.st === 'declined') {
-    v.leaveT = (v.leaveT ?? 4) - dt;
-    if (v.leaveT <= 0 && !talking) leaveVisit(v, v.st === 'thanked' ? 'Ну, пойду. Спасибо тебе!' : 'Ну, бывай!');
+  } else if ((v.st === 'thanked' || v.st === 'declined') && !isGuest()) {   // [fix:coop]
+    n._lt = (n._lt ?? v.leaveT ?? 4) - dt;
+    if (n._lt <= 0 && !talking) leaveVisit(v, v.st === 'thanked' ? 'Ну, пойду. Спасибо тебе!' : 'Ну, бывай!');
   }
 }
 // уйти назад по своему пути: от ближайшей к человеку точки — к началу дороги
@@ -645,13 +674,14 @@ function retreat(n, path, then) {
   NPC.walk(n, path.slice(0, bi + 1).reverse(), { then });
 }
 function leaveVisit(v, line) {
-  const n = actors.visit; v.st = 'leave';
-  if (!n) { v.st = 'done'; return; }
+  const n = actors.visit, lead = !isGuest(); if (lead) v.st = 'leave';   // [fix:coop] у гостя — только уход по пришедшему st
+  if (!n) { if (lead) v.st = 'done'; return; }
+  n._away = 1;
   if (line) NPC.say(n, line, 3.5);
   NPC.wave(n, 1.6);
   later(1.4, () => {
     if (n.dead) return;
-    retreat(n, [...ROAD, ...HOME], () => { untalk(n); NPC.remove(n); if (actors.visit === n) actors.visit = null; v.st = 'done'; });
+    retreat(n, [...ROAD, ...HOME], () => { untalk(n); NPC.remove(n); if (actors.visit === n) actors.visit = null; if (lead) v.st = 'done'; });
   });
 }
 function greetLine(v) {
@@ -662,17 +692,19 @@ function greetLine(v) {
 
 /* ---------------- коробейник ---------------- */
 async function spawnMerchant(mc, already) {
-  mc.st = 'loading';
+  const lead = !isGuest(); if (lead) mc.st = 'loading'; else spawning.merchant = true;   // [fix:coop] st пишет только хозяин
   const my = gen;
-  let n; try { n = await NPC.spawn(PEOPLE.yakov, ...(already ? [MERCH.x, MERCH.z] : ROAD[0])); } catch (e) { mc.st = 'done'; return; }
+  let n; try { n = await NPC.spawn(PEOPLE.yakov, ...(already ? [MERCH.x, MERCH.z] : ROAD[0])); } catch (e) { if (lead) mc.st = 'done'; spawning.merchant = false; return; }
+  spawning.merchant = false;
   if (my !== gen || plan() !== G.S.ev.plan || G.S.ev.plan.merchant !== mc) { NPC.remove(n); return; }
   actors.merchant = n; talkable(n, () => openTrade('merchant'));
+  if (lead) stockOf('merchant');   // [fix:coop] товар раскладывает хозяин — сразу, а не первый открывший
   packEnsure(); P.pack.back.visible = true; P.pack.ground.visible = false;
-  if (already) { n.g.rotation.y = MERCH.rot; packDown(); mc.st = 'here'; return; }
-  mc.st = 'come';
+  if (already) { n.g.rotation.y = MERCH.rot; packDown(); if (lead) mc.st = 'here'; return; }
+  if (lead) mc.st = 'come';
   NPC.walk(n, [...ROAD_OUT.slice(1), [1.7, 12], [1.2, 9.6], [MERCH.x, MERCH.z]], { rot: MERCH.rot, then: () => {
     NPC.gesture(n, 'pickup_table', 0.9); later(0.5, packDown);
-    mc.st = 'here'; mc.until = Math.min(G.S.min + 300, H(19)); EV().stats.merchants++;
+    if (lead) { mc.st = 'here'; mc.until = Math.min(G.S.min + 300, H(19)); EV().stats.merchants++; }
     NPC.say(n, 'Товары заморские! Подходи, не стесняйся!', 4); NPC.wave(n, 2);
     G.toast('Пришёл коробейник Яков — разложил товар у дороги, возле почтового ящика');
   } });
@@ -681,19 +713,22 @@ function merchantLogic(mc, dt, m) {
   const n = actors.merchant; if (!n || n.dead) return;
   const pl = G.P && G.P.g.position, d = pl ? Math.hypot(pl.x - n.g.position.x, pl.z - n.g.position.z) : 99;
   if (mc.st === 'here') {
-    if (!mc.until) mc.until = Math.min(m + 300, H(19));
-    if (wetNow() && mc.until > m) mc.until = m;   // [fix:content] дождь — товар намокнет, сворачивается
-    if (d < 9 && (mc.chatT = (mc.chatT ?? 3) - dt) <= 0 && !talking) { mc.chatT = rand(16, 26); NPC.say(n, pick(['Семена заморские, украшения!', 'Подходи, погляди товар!', 'Рецепты, семена, всякая всячина!', 'Для хорошего человека — скидка… в душе']), 3.4); }
-    if (m >= mc.until && !talking) {
-      mc.st = 'leave'; NPC.say(n, 'Ну, пора мне дальше. Бывай!', 3); NPC.gesture(n, 'pickup_table', 0.9); later(0.6, packUp);
-      later(1.6, () => { if (n.dead) return; retreat(n, [...ROAD_OUT, [1.7, 12], [1.2, 9.6], [MERCH.x, MERCH.z]], () => { untalk(n); NPC.remove(n); actors.merchant = null; mc.st = 'done'; P.pack.back.visible = false; }); });
-    }
+    const lead = !isGuest();   // [fix:coop] уходит по часам хозяина; болтает у каждого своё (n._ch, не в S)
+    if (lead && !mc.until) mc.until = Math.min(m + 300, H(19));
+    if (lead && wetNow() && mc.until > m) mc.until = m;   // [fix:content] дождь — товар намокнет, сворачивается
+    if (d < 9 && (n._ch = (n._ch ?? 3) - dt) <= 0 && !talking) { n._ch = rand(16, 26); NPC.say(n, pick(['Семена заморские, украшения!', 'Подходи, погляди товар!', 'Рецепты, семена, всякая всячина!', 'Для хорошего человека — скидка… в душе']), 3.4); }
+    if (lead && m >= mc.until && !talking) merchantLeave(mc, n);
   }
   // короб за спиной (пока идёт)
   if (P.pack && P.pack.back.visible) {
     const b = n._torso || (n._torso = n.inst.obj.getObjectByName('Torso'));
     if (b) { b.getWorldPosition(_v); const ry = n.g.rotation.y; P.pack.back.position.set(_v.x - Math.sin(ry) * 0.24, _v.y - 0.12, _v.z - Math.cos(ry) * 0.24); P.pack.back.rotation.y = ry + Math.PI; }
   }
+}
+function merchantLeave(mc, n) {   // [fix:coop] у хозяина — по часам, у гостя — когда хозяин увёл (st)
+  const lead = !isGuest(); if (lead) mc.st = 'leave';
+  n._away = 1; NPC.say(n, 'Ну, пора мне дальше. Бывай!', 3); NPC.gesture(n, 'pickup_table', 0.9); later(0.6, packUp);
+  later(1.6, () => { if (n.dead) return; retreat(n, [...ROAD_OUT, [1.7, 12], [1.2, 9.6], [MERCH.x, MERCH.z]], () => { untalk(n); NPC.remove(n); actors.merchant = null; if (lead) mc.st = 'done'; P.pack.back.visible = false; }); });
 }
 function packEnsure() {
   if (P.pack) return;
@@ -716,16 +751,18 @@ function packUp() { if (!P.pack) return; P.pack.back.visible = true; P.pack.grou
 
 /* ---------------- ярмарка: люди ---------------- */
 async function spawnCast(k, already) {
-  const p = plan(), c = CAST[k]; p.cast[k] = 'loading';
+  const p = plan(), c = CAST[k], lead = !isGuest(); if (lead) p.cast[k] = 'loading'; else spawning[k] = true;   // [fix:coop] st пишет только хозяин
   const f = fairBuild();
   const my = gen;
-  let n; try { n = await NPC.spawn(PEOPLE[k], ...(already ? (c.spot || [f.seat.x, f.seat.z]) : ROAD[0])); } catch (e) { p.cast[k] = 'done'; return; }
+  let n; try { n = await NPC.spawn(PEOPLE[k], ...(already ? (c.spot || [f.seat.x, f.seat.z]) : ROAD[0])); } catch (e) { if (lead) p.cast[k] = 'done'; spawning[k] = false; return; }
+  spawning[k] = false;
   if (my !== gen || plan() !== p || !p.fair || actors[k]) { NPC.remove(n); return; }
   actors[k] = n;
+  if (lead && k === 'savva') stockOf('fair');   // [fix:coop] товар купца раскладывает хозяин
   NPC.setBase(n, c.dance ? 'idle' : c.base);
   talkable(n, () => talkCast(k));
   const arrived = () => {
-    p.cast[k] = 'here';
+    if (lead) p.cast[k] = 'here';
     if (k === 'grisha') { n.hold = holdAccordion; fair.acc.g.visible = true; }
     if (c.look) NPC.faceTo(n, c.look[0], c.look[1]);
     if (k === 'savva' && !already) NPC.say(n, 'Подходи, честной народ!', 3.5);
@@ -734,7 +771,7 @@ async function spawnCast(k, already) {
     if (c.seat) { NPC.placeSitting(n, f.seat); } else { n.g.rotation.y = c.rot ?? (c.look ? Math.atan2(c.look[0] - c.spot[0], c.look[1] - c.spot[1]) : 0); }
     arrived(); return;
   }
-  p.cast[k] = 'come';
+  if (lead) p.cast[k] = 'come';
   const path = castPath(k).slice(1);
   if (c.seat) NPC.goSit(n, path, f.seat, arrived);
   else NPC.walk(n, [...path, c.spot], { rot: c.rot, then: arrived });
@@ -750,13 +787,15 @@ function castLogic(k, dt, m) {
     }
     const pl = G.P && G.P.g.position, d = pl ? Math.hypot(pl.x - n.g.position.x, pl.z - n.g.position.z) : 99;
     if (d < 6 && !talking && (n._c = (n._c ?? rand(2, 6)) - dt) <= 0) { n._c = rand(18, 30); NPC.say(n, castLine(k), 3.4); }
-    if ((m >= c.until || wxNow() === 'storm') && !talking) {   // [fix:content] гроза — ярмарка сворачивается
-      p.cast[k] = 'leave'; if (k === 'grisha') { n.hold = null; fair.acc.g.visible = false; }
-      NPC.say(n, wxNow() === 'storm' ? (k === 'savva' ? 'Гроза! Сворачиваю товар!' : 'Гроза идёт — по домам!') : k === 'grisha' ? 'Всё, братцы, пальцы устали!' : k === 'savva' ? 'Сворачиваю торговлю, до встречи!' : 'Хорошо погуляли!', 3);
-      NPC.wave(n, 1.6);
-      later(1.5, () => { if (n.dead) return; retreat(n, [...castPath(k), c.spot || [n.g.position.x, n.g.position.z]], () => { untalk(n); NPC.remove(n); actors[k] = null; p.cast[k] = 'done'; }); });
-    }
+    if ((m >= c.until || wxNow() === 'storm') && !talking && !isGuest()) castLeave(k, n);   // [fix:coop] по часам хозяина; [fix:content] гроза — ярмарка сворачивается
   }
+}
+function castLeave(k, n) {   // [fix:coop] у гостя — когда хозяин увёл (st)
+  const p = plan(), c = CAST[k], lead = !isGuest(); if (lead) p.cast[k] = 'leave';
+  n._away = 1; if (k === 'grisha') { n.hold = null; fair.acc.g.visible = false; }
+  NPC.say(n, wxNow() === 'storm' ? (k === 'savva' ? 'Гроза! Сворачиваю товар!' : 'Гроза идёт — по домам!') : k === 'grisha' ? 'Всё, братцы, пальцы устали!' : k === 'savva' ? 'Сворачиваю торговлю, до встречи!' : 'Хорошо погуляли!', 3);   // [fix:content] в грозу — свои слова
+  NPC.wave(n, 1.6);
+  later(1.5, () => { if (n.dead) return; retreat(n, [...castPath(k), c.spot || [n.g.position.x, n.g.position.z]], () => { untalk(n); NPC.remove(n); if (actors[k] === n) actors[k] = null; if (lead && p) p.cast[k] = 'done'; }); });
 }
 // путь на ярмарку из леса: дорога, вход под аркой, свой обход
 const castPath = k => [...ROAD_OUT, [1.8, 14.6], ...(CAST[k].via || [])];
@@ -875,13 +914,14 @@ function talkVisitor(v) {
   if (!ev.met.includes(v.who)) { ev.met.push(v.who); ev.stats.guests++; }
   // знакомство или подарок по желанию
   if ((v.welcome || v.gift) && !v.given) {
-    const gift = v.welcome ? { seeds: { lettuce: 2, tomato: 1 }, coins: 15 } : wishGift(v.who);
+    const gift = v.welcome ? { seeds: { lettuce: 2, tomato: 1 }, coins: 15 } : (v.gv || (v.gv = wishGift(v.who)));   // [fix:coop] подарок решён заранее (spawnVisitor у хозяина) — один на всех
     const intro = v.welcome ? `Здравствуй, ${g2('соседушка', 'соседушка')}! Я Марья, живу за лесом, у меня корова Зорька. Увидала дымок над твоей трубой — дай, думаю, зайду познакомиться. Держи гостинец: семена у меня лишние.`
       : `Шла мимо, дай, думаю, занесу тебе гостинец. Мне звёздочка ночью подсказала, что тебе пригодится!`;
-    dialog(p, say(intro) + giftBox('Гостинец', giftLines(gift)), [{ t: 'Спасибо!', cls: 'honey', fn: () => {
+    dialog(p, say(intro) + giftBox('Гостинец', giftLines(gift)), [{ t: 'Спасибо!', cls: 'honey', fn: () => claim('gift' + v.who, () => {   // [fix:coop] гостинец — ровно один раз
+      const pl = plan(); if (v.given || !pl || pl.visit !== v) return;   // пока окно было открыто, его мог принять другой игрок
       v.given = 1; applyGift(gift, n.g.position); NPC.gesture(n, 'yes', 1.2); NPC.say(n, v.welcome ? 'Заходи, если что! Я иногда заглядываю' : 'На здоровье!', 3.5);
       v.st = 'thanked'; v.leaveT = 5;
-    } }]);
+    }) }]);
     return;
   }
   const r = ev.req;
@@ -922,8 +962,8 @@ function deliver(v) { deliverTo(v.who, actors.visit, () => { v.st = 'thanked'; v
 function deliverTo(who, n, after) {
   const ev = EV(), r = ev.req; if (!r || r.who !== who || have(r.id) < r.n) return;
   const p = PEOPLE[r.who];
-  const done = () => {
-    if (!ev.req || have(r.id) < r.n) return;
+  const done = () => claim('req' + r.who, () => {   // [fix:coop] просьбу отдаёт кто-то один
+    if (!ev.req || ev.req.who !== r.who || have(r.id) < r.n) return;
     take(r.id, r.n);
     const gift = { coins: r.coins, ...takeSpecial(r.who) };
     ev.req = null; ev.rep[r.who]++; ev.stats.requests++;
@@ -933,7 +973,7 @@ function deliverTo(who, n, after) {
     if (after) after();
     G.info(`${p.short} благодарит`, `<p>Ты отдал${g2('а', '')} ${qty(r.id, r.n)}.</p>` + giftBox('Благодарность', giftLines(gift)) + specialNote(gift));
     G.updateBar(); G.updateHud(); G.save();
-  };
+  });
   if (!G.actAnim || !G.actAnim('pickup', 0.9, done)) done();
 }
 
@@ -977,7 +1017,7 @@ function makeStock(kind) {
 }
 function stockOf(kind) {
   const ev = EV();
-  if (!ev.stock || ev.stock.day !== G.S.day || ev.stock.kind !== kind) ev.stock = { day: G.S.day, kind, items: makeStock(kind) };
+  if (!ev.stock || ev.stock.day !== G.S.day || ev.stock.kind !== kind || !Array.isArray(ev.stock.items)) { if (isGuest()) return []; ev.stock = { day: G.S.day, kind, items: makeStock(kind) }; }   // [fix:coop] товар раскладывает хозяин
   return ev.stock.items;
 }
 function itemTitle(it) {
@@ -1009,12 +1049,16 @@ function openTrade(kind, keepIntro) {
   const intro = keepIntro || (kind === 'fair' ? say(pick(['Товар редкий, с самой столицы! А урожай свой неси в лавку — сегодня там всё дороже на четверть.', 'Подходи, честной народ! Что глянется — бери, не стесняйся.']))
     : say(pick(['Семена заморские, украшения, рецепты — всё в коробе! Выбирай, пока не ушёл.', 'Иду из дальнего села, несу что получше. Гляди!'])));
   dialog(p, intro + `<div style="margin-top:6px">${rows}</div><p style="margin-top:10px">У тебя ${G.coinsW(G.S.coins)}.</p>`, [{ t: 'Пока!', cls: 'ghost' }]);
-  ui.body.querySelectorAll('[data-buy]').forEach(b => b.onclick = () => { const y = ui.body.scrollTop; buy(items[+b.dataset.buy], n); openTrade(kind, intro); ui.body.scrollTop = y; });
+  ui.body.querySelectorAll('[data-buy]').forEach(b => b.onclick = () => { const y = ui.body.scrollTop; buy(items[+b.dataset.buy], n, () => { if (!talking) return; openTrade(kind, intro); ui.body.scrollTop = y; }); });   // [fix:coop] у гостя покупка — после ответа хозяина
 }
 // украшение или рецепт уже есть (мог прийти подарком от соседа в тот же день) — второй раз не продаём
 function owned(it) { const ev = EV(); return (it.k === 'decor' && ev.decor.includes(it.id)) || (it.k === 'recipe' && ev.recipes.includes(it.id)); }
-function buy(it, n) {
+function buy(it, n, then) {
   const S = G.S; if (!it || it.n <= 0 || owned(it) || S.coins < it.price) return;
+  claim('buy' + it.k + (it.id || ''), () => { buyNow(it, n); if (then) then(); }, then);   // [fix:coop] последний товар берёт кто-то один
+}
+function buyNow(it, n) {
+  const S = G.S; if (it.n <= 0 || owned(it) || S.coins < it.price) return;
   S.coins -= it.price; it.n--; G.sfx('coins', 0.5);
   const at = n ? n.g.position : G.P.g.position;
   if (it.k === 'rare') applyGift({ rare: it.id, n: 1 }, at, true);
@@ -1166,7 +1210,7 @@ function makeParcel() {
 function openParcel() {
   const ev = EV(), pc = ev.parcel; if (!pc || P.parcelBusy) return;
   // занято ставим только когда посылка уже открывается: если герой сошёл с подхода, then не вызовут — посылка остаётся доступной
-  const go = () => {
+  const go = () => claim('parcel', () => {   // [fix:coop] посылку открывает кто-то один
     if (P.parcelBusy || ev.parcel !== pc) return;
     P.parcelBusy = true;
     P.parcel.open(true); SND.chime('parcel'); G.sfx('collect', 0.6);
@@ -1177,12 +1221,12 @@ function openParcel() {
     G.info(`Посылка: ${k.name}`, `<p style="color:var(--ink);font-style:italic">${k.letter(g2)}</p>` + giftBox('В посылке', giftLines(gifts)) + (gifts.rare ? specialNote(gifts) : ''));
     G.save();
     later(4.5, () => { P.parcelBusy = false; propsSync(); });
-  };
+  });
   if (!G.actAnim || !G.actAnim('pickup', 0.9, go)) go();
 }
 function takePurse() {
   const ev = EV(), n = ev.purse; if (!n) return;
-  const go = () => { if (!ev.purse) return; G.S.coins += n; G.S.earned += n; ev.purse = 0; G.popAt(P.purseAt.x, 1.4, P.purseAt.z, `+${n} мон.`); G.sfx('coins', 0.7); G.toast(`Кошелёк на счастье: ${G.coinsW(n)}. Звезда не обманула!`); propsSync(); G.updateHud(); G.save(); };
+  const go = () => claim('purse', () => { if (!ev.purse) return; G.S.coins += n; G.S.earned += n; ev.purse = 0; G.popAt(P.purseAt.x, 1.4, P.purseAt.z, `+${n} мон.`); G.sfx('coins', 0.7); G.toast(`Кошелёк на счастье: ${G.coinsW(n)}. Звезда не обманула!`); propsSync(); G.updateHud(); G.save(); });   // [fix:coop] кошелёк поднимает кто-то один
   if (!G.actAnim || !G.actAnim('pickup', 0.85, go)) go();
 }
 function mailLabel() {
@@ -1198,22 +1242,22 @@ function mailAct() {
   const ev = EV();
   if (ev.box) {
     const b = ev.box, p = PEOPLE[b.who], gift = { coins: b.coins, ...(b.gift || {}) };
-    const go = () => {
+    const go = () => claim('box', () => {   // [fix:coop] благодарность из ящика забирает кто-то один
       if (!ev.box) return; ev.box = null; ev.rep[b.who]++; ev.stats.requests++;
       applyGift(gift, { x: MAIL.x, z: MAIL.z }); propsSync();
       G.info(`Записка от ${p.gen}`, `<p style="color:var(--ink);font-style:italic">«Спасибо тебе, ${g2('соседушка', 'соседушка')}! Всё забрал${p.f ? 'а' : ''}, выручил${g2('а', '')}. Оставляю тебе вот что.» — ${p.short}</p>` + giftBox('В ящике', giftLines(gift)) + specialNote(gift));
       G.save();
-    };
+    });
     if (!G.actAnim || !G.actAnim('pickup', 0.8, go)) go();
     return;
   }
   const r = ev.req; if (!r || r.where !== 'box' || have(r.id) < r.n) return;
-  const go = () => {
-    if (!ev.req || have(r.id) < r.n) return;
+  const go = () => claim('put' + r.who, () => {   // [fix:coop] в ящик кладёт кто-то один
+    if (!ev.req || r.delivered || have(r.id) < r.n) return;
     take(r.id, r.n); r.delivered = true; completeAskTask(); updateAskTask();
     G.sfx('collect', 0.5); G.toast(`Положено в ящик. ${PEOPLE[r.who].short} заберёт вечером — утром жди благодарность`);
     G.updateBar(); G.save();
-  };
+  });
   if (!G.actAnim || !G.actAnim('pickup', 0.8, go)) go();
 }
 function propsSync() {
@@ -1280,10 +1324,11 @@ function openWish() {
   dialog({ name: 'Падающая звезда', short: '★', letter: '★', color: '#2c3a78', about: 'пока она не погасла — загадай желание' },
     opts.map(o => `<div class="row"><div class="n"><b>${o.t}</b><small>${o.s}</small></div><button class="btn honey" data-wish="${o.k}">Загадать</button></div>`).join(''),
     [{ t: 'Просто полюбоваться', cls: 'ghost' }]);
-  ui.body.querySelectorAll('[data-wish]').forEach(b => b.onclick = () => {
-    EV().wish = { k: b.dataset.wish, day: G.S.day }; EV().stats.wishes++; closeDlg();
+  ui.body.querySelectorAll('[data-wish]').forEach(b => b.onclick = () => { closeDlg(); claim('wish', () => {   // [fix:coop] желание за ночь одно на хутор
+    if (EV().wish) return;
+    EV().wish = { k: b.dataset.wish, day: G.S.day }; EV().stats.wishes++;
     SND.chime('wish'); G.toast('Желание загадано. Утро покажет…'); G.save();
-  });
+  }); });
 }
 // E / пробел: пока видно подсказку звезды — загадать желание.
 // [fix:content] game.js зовёт onAct, только когда у E нет другого дела (нет подписанного дела, мини-игры, занятости),
@@ -1302,6 +1347,37 @@ export function wishOn(free) {
 export function onAct() {
   if (hintT > 0 && !EV().wish) { openWish(); return true; }
   return false;
+}
+
+/* ---------------- [fix:coop] игра вместе ---------------- */
+// S.ev изменил другой игрок (пришло по сети): рецепты, украшения, вещи у крыльца и ящика, ярмарка (прилавки, цены ×1,25).
+// dayCh — у гостя утро (его newDay не зовётся — день решил хозяин): люди и разговоры заново, по плану хозяина
+let decorKey = '', propsKey = '';
+export function syncRemote(dayCh) {
+  const S = G.S; if (!S || !S.ev || !root) return;
+  syncRecipes();
+  const dk = EV().decor.join(); if (dk !== decorKey) { decorKey = dk; syncDecor(); }
+  if (dayCh) { NPC.removeAll(); clearTalk(); stopMusic(); hint(false); packHide(); P.parcelBusy = false; gen++; needRestore = true; }
+  const p = plan(), on = !!(p && p.fair); boost(on); fairShow(on);
+  const ev = EV(), pk = `${!!ev.box}|${!!ev.parcel}|${ev.purse > 0}`; if (pk !== propsKey || dayCh) { propsKey = pk; propsSync(); }
+}
+// пришедшее по сети (coop.js, known): люди, просьбы, подарки, украшения, рецепты, товар — только из словарей этого файла
+export function validRemote(p, v) {
+  const n = p.length, a = p[1], f = p[n - 1], str = typeof v === 'string', has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  if (n === 1) return !!v && typeof v === 'object' && !Array.isArray(v);
+  if (f === 'who') return has(PEOPLE, v);
+  if (n === 2 && (a === 'decor' || a === 'recipes' || a === 'met')) return Array.isArray(v) && v.length <= 12;
+  if (n === 3 && a === 'decor') return has(DECOR, v);
+  if (n === 3 && a === 'recipes') return has(NEW_RECIPES, v);
+  if (n === 3 && a === 'met') return has(PEOPLE, v);
+  if (n === 3 && (a === 'rep' || a === 'given')) return has(PEOPLE, f);
+  if (f === 'id' && p[n - 2] === 'req') return has(ITEMS, v);
+  if (f === 'id' && a === 'stock' && v != null) return has(RARE, v) || has(DECOR, v) || has(NEW_RECIPES, v);
+  if (str && f === 'recipe') return has(NEW_RECIPES, v);
+  if (str && f === 'decor') return has(DECOR, v);
+  if (str && f === 'rare') return has(RARE, v);
+  if (n > 3 && p[n - 2] === 'seeds') return has(G.CROPS, f);
+  return true;
 }
 
 /* ---------------- лавка ---------------- */
