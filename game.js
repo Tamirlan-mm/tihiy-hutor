@@ -1801,13 +1801,13 @@ async function boot() {
   treeLod = initTreeLod(scene, { radius: TREE_R[getQuality().level] || 26, onChange: () => shadowCache.invalidate() }); treeLod.update(camera.position, true);   // дальние деревья — упрощёнными копиями
   unshareInstanced(scene);   // [perf] у InstancedMesh с общей геометрией — свой VAO (иначе ~880 перенастроек атрибутов на кадр)
   // шейдеры заранее в обоих вариантах — с уличными лампами и без, чтобы в сумерках и у костра не было подвисания
-  t0 = performance.now(); WARM.initWarm({ renderer, scene, camera, post, lamps: [lantern, fireLight] }); WARM.boot(EV.warmRoots()); bmark('compile', t0);   // [fix:core] было renderer.compile без цели — программы «под экран» в кадре не пригождались
+  t0 = performance.now(); WARM.initWarm({ renderer, scene, camera, post, lamps: [lantern, fireLight], hero: () => P && P.g }); WARM.boot(EV.warmRoots()); bmark('compile', t0);   // [fix:core] было renderer.compile без цели — программы «под экран» в кадре не пригождались
   $('progWrap').style.display = 'none'; bmark('menu');
   ['mContinue', 'mNew', 'mLoad'].forEach(id => $(id).disabled = false);
   renderMenu();
   document.addEventListener('pointerdown', startAudio, { once: true });
   clk.getDelta(); requestAnimationFrame(frame);
-  IN.load().then(() => { stylize(scene); unshareInstanced(scene); }).catch(() => {});   // дом изнутри грузится в фоне, меню уже доступно
+  IN.load().then(() => { stylize(scene); unshareInstanced(scene); WARM.warmInside(); /* [fix:core] шейдеры дома заранее */ }).catch(() => {});   // дом изнутри грузится в фоне, меню уже доступно
 }
 boot().catch(e => { console.error(e); $('mContinue').style.display = ''; $('mContinue').textContent = 'Ошибка загрузки: ' + e.message; });
 
