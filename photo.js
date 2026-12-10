@@ -5,9 +5,11 @@ import * as THREE from 'three';
    можно выбрать время суток для кадра и приближение, спрятать героя —
    и сохранить снимок файлом PNG.
 
-   Время на время съёмки стоит (часы и солнце замирают); выбранный для
-   кадра час — только предпросмотр: при выходе всё возвращается, и в
-   сохранение он не попадает.
+   Время на время съёмки стоит целиком (game.js: gdt = 0 — часы, грядки,
+   животные, дождь); выбранный для кадра час — только предпросмотр: при
+   выходе всё возвращается, и в сохранение он не попадает. Тени и густота
+   травы/деревьев считаются вокруг того места, куда смотрит камера
+   (focus), растворение вещей у камеры выключено.
 
    Управление: WASD — лететь, мышь — смотреть, Q/E — ниже/выше,
    Shift — быстрее, колесо — приближение, Пробел — снимок, H — спрятать
@@ -18,6 +20,7 @@ import * as THREE from 'three';
 
 let G = null, on = false, inside = false;
 const pos = new THREE.Vector3(), vel = new THREE.Vector3(), fwd = new THREE.Vector3(), right = new THREE.Vector3();
+const _want = new THREE.Vector3(), focusV = new THREE.Vector3();   // без аллокаций в кадре
 let yaw = 0, pitch = 0, fov = 45, fov0 = 45, realMin = 0, photoMin = 0, heroHidden = false, panelMin = false;
 const held = new Set();
 let look = null, joy = null, vert = 0;
@@ -25,6 +28,14 @@ let panel, flash, joyEl;
 const $ = id => document.getElementById(id);
 
 export const active = () => on;
+// центр карты теней и густоты травы/деревьев на время съёмки (game.js); в доме — как обычно, от героя
+export const focus = () => (on && !inside ? focusV : null);
+// куда смотрит камера: точка на земле под взглядом, но не дальше 14 м вперёд (тень мира — ±24 м вокруг неё)
+function aim() {
+  const gy = G.groundY(pos.x, pos.z), d = pitch < -0.08 ? Math.min(14, Math.max(0, pos.y - gy) / Math.tan(-pitch)) : 14;
+  focusV.set(pos.x - Math.sin(yaw) * d, 0, pos.z - Math.cos(yaw) * d);
+  focusV.y = G.groundY(focusV.x, focusV.z);
+}
 export function init(ctx) { G = ctx; buildUI(); bind(); }
 
 export function toggle() { if (on) exit(); else enter(); }
@@ -35,7 +46,7 @@ export function enter() {
   G.keys.clear(); G.input.x = G.input.z = 0; held.clear(); vel.set(0, 0, 0); vert = 0;
   const cam = G.camera; pos.copy(cam.position);
   cam.getWorldDirection(fwd); yaw = Math.atan2(-fwd.x, -fwd.z); pitch = Math.asin(THREE.MathUtils.clamp(fwd.y, -1, 1));
-  fov0 = cam.fov; fov = cam.fov;
+  fov0 = cam.fov; fov = cam.fov; if (!inside) aim();
   realMin = G.S.min; photoMin = realMin;
   // в сохранение попадает настоящее время, а не выбранное для кадра
   Object.defineProperty(G.S, 'toJSON', { value: function () { const o = Object.assign({}, this); o.min = realMin; return o; }, configurable: true, enumerable: false, writable: true });
@@ -76,7 +87,7 @@ export function camera(dt) {
   if (held.has('KeyE')) u += 1; if (held.has('KeyQ')) u -= 1;
   if (joy) { f += -joy.dy; s += joy.dx; }
   const sp = (held.has('ShiftLeft') || held.has('ShiftRight') ? 11 : 4) * (fov / 45);
-  const want = new THREE.Vector3().addScaledVector(fwd, f).addScaledVector(right, s).add(new THREE.Vector3(0, u, 0));
+  const want = _want.set(0, u, 0).addScaledVector(fwd, f).addScaledVector(right, s);
   if (want.lengthSq() > 1) want.normalize();
   vel.lerp(want.multiplyScalar(sp), 1 - Math.exp(-dt * 6));
   pos.addScaledVector(vel, dt);
@@ -84,6 +95,7 @@ export function camera(dt) {
   const r = Math.hypot(pos.x, pos.z); if (r > 140) { pos.x *= 140 / r; pos.z *= 140 / r; }
   const gy = G.groundY(pos.x, pos.z) + 0.35; if (pos.y < gy) pos.y = gy; if (pos.y > 70) pos.y = 70;
   cam.position.copy(pos); cam.rotation.order = 'YXZ'; cam.rotation.set(pitch, yaw, 0);
+  aim();
   if (Math.abs(cam.fov - fov) > 0.01) { cam.fov += (fov - cam.fov) * Math.min(1, dt * 10); cam.updateProjectionMatrix(); }
   return true;
 }

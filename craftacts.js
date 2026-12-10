@@ -50,10 +50,12 @@ const poleR = r => r.W(0.6, 0.4, -0.2), poleL = r => r.W(-0.6, 0.4, -0.2);
 /* =================================================================
    ПОДОБРАТЬ: присесть, взять двумя пальцами, поднять к глазам, в карман
    ================================================================= */
-CAN.gather = () => !!(job && job.kind === 'gather' && job.obj);
+// job.obj — готовая горсть, или job.make() — собрать её только сейчас, когда герой уже подошёл (кучка на земле прячется)
+CAN.gather = () => !!(job && job.kind === 'gather' && (job.obj || job.make));
 SCRIPTS.gather = (act, opts, r) => {
-  const j = job; job = null; if (!j || !j.obj) return null;
-  const D = act.D, it = j.obj, p0 = it.position.clone();
+  const j = job; job = null; if (!j) return null;
+  const it = j.obj || (j.make && j.make()); if (!it) return null;
+  const D = act.D, p0 = it.position.clone();
   const T = { reach: 0.6, grab: 0.72, up: 1.25, look: 1.7, end: D - 0.15 };
   const K = {
     w: [[0, 0], [0.22, 1, 'out'], [T.look + 0.1, 1], [T.end, 0, 'io']],

@@ -1046,7 +1046,7 @@ function updateLight(hOverride) {
   sd.normalize(); skyU.sunDir.value.copy(elev > -0.05 ? sd : new THREE.Vector3(Math.cos(ang) * 0.9, elev, 0.45).normalize());
   // свет стоит ступеньками: центр — пока герой не отошёл на 4 м, направление — пока солнце не сдвинулось на ~0,6°,
   // и не дольше 2 с. Между ступеньками запечённая тень мира (shadowcache.js) остаётся верной
-  const center = P ? P.g.position : new THREE.Vector3(), now = performance.now();
+  const center = CR.focus() || (P ? P.g.position : new THREE.Vector3()), now = performance.now();   // CR.focus — фото-режим: тени там, куда смотрит камера (crafts.js)
   // Шаг направления — 0,002 рад: сдвиг тени меньше точки карты, глазу это плавное движение.
   // Центр привязан к сетке точек карты теней, поэтому при переносе края теней не «переливаются»
   if (!SUNREF.t || Math.hypot(center.x - SUNREF.c.x, center.z - SUNREF.c.z) > 4 || SUNREF.sd.angleTo(sd) > 0.002 || now - SUNREF.t > 1500 || Math.abs(center.y - SUNREF.c.y) > 0.5) {
@@ -1372,8 +1372,8 @@ const audioState = () => {
 function setOutdoorLights(on) { if (lantern.visible !== on) lantern.visible = fireLight.visible = on; }   // всегда парой: меньше вариантов шейдеров
 function frameInner() {
   hudFrame(stepDt ?? 0.016);
-  if (treeLod) treeLod.update(P && mode !== 'menu' ? P.g.position : camera.position);
-  if (detailLod) detailLod.update(P && mode !== 'menu' ? P.g.position : camera.position);   // от героя, не от камеры: при вращении камеры трава не меняется
+  if (treeLod) treeLod.update(CR.focus() || (P && mode !== 'menu' ? P.g.position : camera.position));   // CR.focus — фото-режим (crafts.js)
+  if (detailLod) detailLod.update(CR.focus() || (P && mode !== 'menu' ? P.g.position : camera.position));   // от героя, не от камеры: при вращении камеры трава не меняется
   qualityFrame();   // карта теней не каждый кадр на слабых уровнях, адаптивное разрешение
   const dt = stepDt ?? Math.min(0.05, clk.getDelta());
   if (mode !== 'play') {
@@ -1389,7 +1389,7 @@ function frameInner() {
     updateAudio(dt, audioState()); post.render(dt); return;
   }
   const speed = sitting ? 8 : 1;
-  const gdt = dt * speed;
+  const gdt = CR.frozen() ? 0 : dt * speed;   // фото-режим: игровое время стоит (crafts.js)
   S.min += gdt * MIN_PER_SEC;
   if (S.min >= 26 * 60) { toast(IN.inside ? 'Глаза слипаются — пора спать…' : 'Ты задремал(а) прямо на улице…'); sleep(); S.min = 26 * 60 - 1; }
   windU.value += dt;
@@ -1411,7 +1411,7 @@ function frameInner() {
   sky.position.copy(camera.position); stars.position.copy(camera.position);
   updateLight(); updateWorld(dt, ENV); decor.update(dt, ENV);
   IN.frame(dt);   // в доме: свой свет, срез стен, камин, печь
-  { const on = !firstPerson && !IN.inside && !milkGame; NEAR_FADE.set(on ? 2.6 : 0, on ? 1.1 : 0, 0, 0); }   // кроны и стены у самой камеры растворяются
+  { const on = !firstPerson && !IN.inside && !milkGame && !CR.frozen(); NEAR_FADE.set(on ? 2.6 : 0, on ? 1.1 : 0, 0, 0); }   // кроны и стены у самой камеры растворяются (в фото-режиме — нет, crafts.js)
   updateStyle(dt, ENV); amb.update(dt, ENV);   // туман, окна, пылинки, листья, дым, лучи…
   styleT -= dt; if (styleT < 0) { styleT = 3; stylize(scene); }   // новые предметы (урожай, мебель) — в общий стиль
   // костёр
@@ -1585,7 +1585,7 @@ const HELP_HTML = `<p>Подходи к вещам и жми <b>E</b>, проб�
   <p><b>Дары леса.</b> Каждое утро у опушки вырастают грибы, ягоды и цветы. После дождя грибов больше.</p>
   <p><b>Улучшения.</b> В лавке можно удобрить грядки, провести капельный полив, поставить парники, дождеватель, кормушку и купить удочку получше.</p>
   <p><b>Мастерская</b> (между домом и костром). Сыроварня: 2 молока — в сырницу, закрути пресс, головка зреет на полке до утра. Коптильня: 2 рыбы попроще и полено — к утру копчёная рыба. Верстак: поделки из шишек, камешков и перьев. Варенье варится дома в печи (в том же окне, что и блюда) — банки встают на полку у окна. Сыр, варенье и копчёная рыба в лавке дороже сырья.</p>
-  <p><b>Красивые мелочи и двор.</b> Каждое утро у опушки поблёскивают шишки, гладкие камешки и перья. В лавке на вкладке «Двор» — горшки с цветами, клумба, скворечник, лавочка, фонарик, пугало, гирлянда: купи и поставь сам (колесо мыши или R — повернуть, клик — поставить; на телефоне — коснись земли и «Поставить»). Не ставится на тропинки, грядки и вплотную к постройкам. Переставить или убрать — там же. <b>Фото-режим</b> — кнопка с фотоаппаратом или P: свободная камера, время для кадра, «Снимок» сохраняет картинку.</p>
+  <p><b>Красивые мелочи и двор.</b> Каждое утро у опушки поблёскивают шишки, гладкие камешки и перья. В лавке на вкладке «Двор» — горшки с цветами, клумба, скворечник, лавочка, фонарик, пугало, гирлянда: купи и поставь сам (колесо мыши или R — повернуть, клик — поставить; на телефоне — коснись земли и «Поставить»). Не ставится на тропинки, грядки и вплотную к постройкам. Переставить или убрать — там же. <b>Фото-режим</b> — кнопка с фотоаппаратом или P: свободная камера, время для кадра, «Снимок» сохраняет картинку. Пока снимаешь, время на хуторе стоит.</p>
   <p><b>Сохранение.</b> Игра сохраняется сама каждые несколько секунд и когда ложишься спать. Сохранить вручную и выйти в меню — через Esc или кнопку меню.</p>`;
 const CREDITS_HTML = `<p>Игра сделана для отдыха. Все готовые ресурсы — под лицензией CC0 (общественное достояние).</p>
   <p><b>3D-модели:</b> Quaternius — паки Crops (с апельсином и ягодным кустом), Medieval Village, Survival, Stylized Nature MegaKit, Farm Animals, Ultimate Animated Characters, Ultimate House Interior, Fantasy Props MegaKit, Ultimate Food Pack. Пруд, мостки, рыбы, удочка, парники и дождеватель собраны в коде игры.</p>

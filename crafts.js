@@ -7,6 +7,7 @@ import * as CM from './craftmodels.js';
 import * as CA from './craftacts.js';
 import * as Y from './yard.js';
 import * as PH from './photo.js';
+import { TREES } from './orchard.js';
 
 /* =================================================================
    Новые занятия: ремёсла, украшение двора, красивые мелочи, фото.
@@ -126,7 +127,7 @@ function closeShop() { document.getElementById('shop').classList.remove('show');
 
 /* ---------------- мир ---------------- */
 const objs = {};   // press, bench, smoke — группы мастерской
-let shelf = null, shelfJars = 0, pendingJars = 0, bitsMesh = null, glints = null, stovePatched = false;
+let shelf = null, shelfJars = 0, pendingJars = 0, bitsMesh = null, bitsRoot = null, glints = null, stovePatched = false;
 export function build() {
   const add = (k, model) => {
     const s = ST[k], g = model(); g.position.set(s.x, 0, s.z); g.rotation.y = s.r; G.scene.add(g); g.updateMatrixWorld(true);
@@ -141,11 +142,14 @@ export function build() {
   // фонарик и пара мелочей у мастерской
   const lamp = CM.lantern(); lamp.name = 'cr_lamp'; lamp.position.set(-8.45, 0, 3.95); lamp.rotation.y = Math.PI; G.scene.add(lamp); lampHalo = lamp.userData.halo; G.colliders.push({ x: -8.45, z: 3.95, r: 0.12 });
   // красивые мелочи у опушки: по одному инстанс-мешу на вид и деталь
+  // своя группа, а не прямо в сцене: LOD травы и деревьев (lod.js) берёт только прямых детей сцены — он запомнил бы
+  // кучки по снимку и потом показывал бы уже подобранные. Отсечение по видимости остаётся (рамку пересчитывает rebuildSpots)
+  bitsRoot = new THREE.Group(); bitsRoot.name = 'cr_bitsroot'; G.scene.add(bitsRoot);
   bitsMesh = {};
   for (const k in BITS) {
     const proto = CM.bake(CM.BIT[k](3)), parts = [];
     proto.updateMatrixWorld(true);
-    proto.traverse(o => { if (o.isMesh) { const im = new THREE.InstancedMesh(o.geometry, o.material, 40); im.count = 0; im.name = 'cr_bits_' + k; im.castShadow = false; im.receiveShadow = true; im.userData.local = o.matrixWorld.clone(); im.frustumCulled = false; G.scene.add(im); parts.push(im); } });
+    proto.traverse(o => { if (o.isMesh) { const im = new THREE.InstancedMesh(o.geometry, o.material, 40); im.count = 0; im.name = 'cr_bits_' + k; im.castShadow = false; im.receiveShadow = true; im.userData.local = o.matrixWorld.clone(); bitsRoot.add(im); parts.push(im); } });
     bitsMesh[k] = parts;
   }
   const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
@@ -153,7 +157,7 @@ export function build() {
   x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
   const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(30 * 3), 3)); gg.setDrawRange(0, 0);
   glints = new THREE.Points(gg, new THREE.PointsMaterial({ map: new THREE.CanvasTexture(c), size: 0.7, transparent: true, opacity: 0.7, depthWrite: false, blending: THREE.AdditiveBlending }));
-  glints.frustumCulled = false; glints.name = 'cr_glints'; G.scene.add(glints);
+  glints.name = 'cr_glints'; bitsRoot.add(glints);   // рамку для отсечения пересчитывает rebuildSpots
   // полка для банок в доме (западная стена, у окна)
   shelf = new THREE.Group(); shelf.name = 'cr_shelfroot'; shelf.position.set(ROOM.x - 3.88, 1.35, ROOM.z + 2.62); shelf.visible = false; G.scene.add(shelf);
   Y.build();
@@ -391,25 +395,28 @@ function rebuildSpots() {
     G.inter.push(it); spotInter.push(it);
   });
   for (const k in bitsMesh) for (const im of bitsMesh[k]) { im.count = Math.min(40, cnt[k]); im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere(); }
-  glints.geometry.setDrawRange(0, gn); glints.geometry.attributes.position.needsUpdate = true;
+  glints.geometry.setDrawRange(0, gn); glints.geometry.attributes.position.needsUpdate = true; glints.geometry.computeBoundingSphere();
 }
 function gather(idx) {
   const f = C().spots[idx]; if (!f || f.taken) return;
   const d = BITS[f.k];
+  // make() зовёт сценарий подбора (craftacts.js), когда герой уже подошёл и присел
   CA.setJob({ kind: 'gather', make: () => {
+    if (f.taken) return null;
     // горсть в руку: те же мелочи, что лежали; на земле их прячем
     const g = new THREE.Group(); g.position.set(f.x, G.groundY(f.x, f.z) + 0.01, f.z);
     spotItems(f).forEach((p, i) => { const m = CM.BIT[f.k](f.s + i); m.position.set(p.x - f.x, 0, p.z - f.z); m.rotation.y = p.ry; m.scale.setScalar(p.s); g.add(m); });
-    KIT.world.add(g); f.hidden = true; hideSpot(idx);
+    KIT.world.add(g); hideSpot(idx);
     return g;
   } });
-  G.actAnim('gather', CHD('gather'), () => {
+  const D = G.actAnim('gather', CHD('gather'), () => {
     if (f.taken) return;
     f.taken = true; C().bits[f.k] = (C().bits[f.k] || 0) + f.n;
     G.popAt(f.x, 1.2, f.z, `+${G.ru ? G.ru(f.n, d.f) : f.n + ' ' + G.plural(f.n, d.f[0], d.f[1], d.f[2])}`);
     G.progress('cr_bits', 1); rebuildSpots(); G.updateBar();
     if (!C().gathered) { C().gathered = true; setTimeout(() => G.toast('Из шишек, камешков и перьев на верстаке во дворе собираются поделки'), 900); }
   });
+  if (!D) CA.setJob(null);   // герой занят — задание не должно ждать следующего раза
 }
 function hideSpot(idx) { const f = C().spots[idx]; const was = f.taken; f.taken = true; rebuildSpots(); f.taken = was; }
 
@@ -419,6 +426,7 @@ export function update(dt, gdt) {
   void gdt;
   patchStove();
   updateSmoke(dt); updateShelf(dt);
+  if (bitsRoot) bitsRoot.visible = !(G.IN && G.IN.inside);   // в доме мелочей у опушки не видно — не рисуем
   // мелочи поблёскивают
   if (glints) { const t = G.windU.value; glints.material.opacity = 0.4 + Math.sin(t * 2.6 + 1) * 0.25; glints.material.size = 0.6 + Math.sin(t * 3.7) * 0.12; }
   const night = 1 - G.dayF; if (lampHalo) for (const h of lampHalo) { h.material.opacity = night * 0.6; h.visible = night > 0.04; }
@@ -431,6 +439,10 @@ export function update(dt, gdt) {
 }
 // камера фото-режима (game.js: если вернула true — своя камера не нужна)
 export const camera = dt => PH.camera(dt);
+// фото-режим: игровое время стоит (game.js: gdt = 0) и вещи у камеры не растворяются
+export const frozen = () => PH.active();
+// фото-режим: точка перед камерой — центр карты теней и густоты травы/деревьев (null — как обычно, от героя)
+export const focus = () => PH.focus();
 
 /* ---------------- утро ---------------- */
 export function newDay() {
@@ -443,13 +455,23 @@ export function newDay() {
 }
 
 /* ---------------- дела дня ---------------- */
+// сколько этого можно набрать сегодня: запас + мелочи у опушки + дары леса + спелые плоды в саду
+function todayHave(k) {
+  const S = G.S, c = C();
+  let n = BITS[k] ? (c.bits[k] || 0) : (S.prod[k] || 0);
+  if (BITS[k] && c.spotsDay === S.day) for (const f of c.spots) if (!f.taken && f.k === k) n += f.n || 0;
+  if ((k === 'berry' || k === 'flower') && S.forageDay === S.day && Array.isArray(S.forage)) for (const f of S.forage) if (!f.taken && f.k === k) n += f.n || 0;
+  if (TREES[k] && Array.isArray(S.orchard)) for (const t of S.orchard) if (t && t.k === k && t.fr) n += TREES[k].n[0];   // дерево даёт не меньше n[0]
+  return n;
+}
+const doable = need => Object.entries(need).every(([k, n]) => todayHave(k) >= n);
 export function taskPool() {
   const S = G.S, c = S.craft; if (!c) return [];
   const pool = ['cr_bits'];
   if (S.animals.some(a => a.k === 'cow')) pool.push('cr_cheese');
-  if (S.day >= 2) pool.push('cr_jam');
+  if (S.day >= 2 && Object.values(JAMS).some(j => doable(j.need))) pool.push('cr_jam');   // только если есть из чего
   if (smokable().total >= 2) pool.push('cr_smoke');
-  if (c.bits.cone + c.bits.pebble + c.bits.feather >= 5) pool.push('cr_craft');
+  if (Object.values(CRAFTS).some(r => doable(r.need))) pool.push('cr_craft');   // хватит на какую-нибудь поделку
   if (S.coins >= 30 || Y.invCount() > 0) pool.push('cr_decor');
   if (Math.random() < 0.35) pool.push('cr_photo');
   return pool;
@@ -476,14 +498,14 @@ function injectUI() {
   if (btns && !document.getElementById('bPhoto')) {
     const b = document.createElement('button'); b.className = 'ib'; b.id = 'bPhoto'; b.title = 'Фото-режим (P)'; b.setAttribute('aria-label', 'Фото-режим');
     b.innerHTML = '<svg viewBox="0 0 24 24"><path d="M4 8h3.2l1.6-2.2h6.4L16.8 8H20v11H4z"/><circle cx="12" cy="13.2" r="3.4"/></svg>';
-    b.onclick = () => { G.sfx('click', 0.3); if (Y.active()) Y.cancel(true); PH.enter(); };
+    b.onclick = () => { G.sfx('click', 0.3); if (Y.active()) Y.stop(); PH.enter(); };
     btns.insertBefore(b, document.getElementById('bHelp'));
   }
   const pm = document.getElementById('pMenu'); if (pm) pm.addEventListener('click', () => Y.stop(), true);   // в главное меню — без призрака на экране
   const bar = document.getElementById('bar');
   if (bar) bar.addEventListener('click', e => { if (e.target.closest('[data-crinv]')) { G.sfx('click', 0.3); Y.openInventory(); } });
   const st = document.createElement('style'); st.textContent = `
-#ui.cr-placing #bar,#ui.cr-placing #prompt,#ui.cr-placing #act,#ui.cr-placing #skillUI{display:none!important}
+#ui.cr-placing #bar,#ui.cr-placing #prompt,#ui.cr-placing #act,#ui.cr-placing #skillUI,#ui.cr-placing #bPhoto{display:none!important}
 #ui.cr-photo{display:none!important}
 .cr-panel{position:fixed;left:50%;transform:translateX(-50%);bottom:max(12px,env(safe-area-inset-bottom));z-index:4;padding:10px 14px;display:none;width:min(560px,calc(100vw - 24px));font-size:14px}
 .cr-panel.show{display:block}
