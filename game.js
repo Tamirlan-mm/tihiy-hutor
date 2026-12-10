@@ -25,6 +25,7 @@ import * as LIFE from './alive.js';   // [gfx] живой хутор: трава
 import * as CR from './crafts.js';   // ремёсла, украшения двора, красивые мелочи, фото-режим
 import * as EV from './events.js';   // гости и события: соседи, ярмарка, коробейник, посылки, ночные чудеса
 import * as CO from './coop.js';   // игра вместе по сети: комнаты по коду, аватары, общий хутор (coop.js)
+import * as WARM from './warm.js';   // [fix:core] шейдеры заранее: в HDR-буфер post.js, с лампами и без
 
 /* =================================================================
    Тихий хутор — спокойная 3D-игра про домик и огород.
@@ -1800,7 +1801,7 @@ async function boot() {
   treeLod = initTreeLod(scene, { radius: TREE_R[getQuality().level] || 26, onChange: () => shadowCache.invalidate() }); treeLod.update(camera.position, true);   // дальние деревья — упрощёнными копиями
   unshareInstanced(scene);   // [perf] у InstancedMesh с общей геометрией — свой VAO (иначе ~880 перенастроек атрибутов на кадр)
   // шейдеры заранее в обоих вариантах — с уличными лампами и без, чтобы в сумерках и у костра не было подвисания
-  t0 = performance.now(); setOutdoorLights(true); renderer.compile(scene, camera); setOutdoorLights(false); renderer.compile(scene, camera); bmark('compile', t0);
+  t0 = performance.now(); WARM.initWarm({ renderer, scene, camera, post, lamps: [lantern, fireLight] }); WARM.boot(EV.warmRoots()); bmark('compile', t0);   // [fix:core] было renderer.compile без цели — программы «под экран» в кадре не пригождались
   $('progWrap').style.display = 'none'; bmark('menu');
   ['mContinue', 'mNew', 'mLoad'].forEach(id => $(id).disabled = false);
   renderMenu();

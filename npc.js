@@ -83,11 +83,21 @@ function bakeColors(inst, key) {
     for (const gr of src.groups) { const c = mats[gr.materialIndex].color; for (let i = gr.start, e = Math.min(idx.length, gr.start + gr.count); i < e; i++) { const v = idx[i] * 3; col[v] = c.r; col[v + 1] = c.g; col[v + 2] = c.b; } }
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     geo.addGroup(0, idx.length, 0);
-    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.9, metalness: 0, name: 'npc' });
+    const mat = npcMat();
     b = baked[key] = { geo, mat };
   }
   mesh.material.forEach(m => m.dispose());
   mesh.geometry = b.geo; mesh.material = [b.mat];
+}
+// [fix:core] материал человека и образец для прекомпайла шейдеров (warm.js): крошечный SkinnedMesh с тем же материалом —
+// программа «сосед» собирается при загрузке, а не в момент прихода гостя
+const npcMat = () => new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.9, metalness: 0, name: 'npc' });
+export function shaderSample() {
+  const g = new THREE.BufferGeometry(), f = (a, n) => new THREE.Float32BufferAttribute(a, n);
+  g.setAttribute('position', f([0, 0, 0, 0.01, 0, 0, 0, 0.01, 0], 3)); g.setAttribute('normal', f([0, 0, 1, 0, 0, 1, 0, 0, 1], 3)); g.setAttribute('color', f([1, 1, 1, 1, 1, 1, 1, 1, 1], 3));
+  g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(new Array(12).fill(0), 4)); g.setAttribute('skinWeight', f([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0], 4)); g.addGroup(0, 3, 0);
+  const m = new THREE.SkinnedMesh(g, [npcMat()]), b = new THREE.Bone(); m.add(b); m.bind(new THREE.Skeleton([b])); m.visible = false; m.userData.dyn = true;
+  return m;
 }
 export function removeAll() { while (LIST.length) remove(LIST[0]); }
 

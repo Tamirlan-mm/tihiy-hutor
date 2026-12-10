@@ -327,6 +327,8 @@ function fairBuild() {
   f.g.visible = false;
   fair = f; return f;
 }
+// [fix:core] скрытые образцы для прекомпайла шейдеров при загрузке (warm.js): реквизит ярмарки, вещи купца, сосед
+export function warmRoots() { fairBuild(); packEnsure(); return [fair.g, fair.acc.g, P.pack.back, P.pack.ground, NPC.shaderSample()]; }
 function fairShow(on) {
   if (!on && !fair) return;
   const f = fairBuild();
