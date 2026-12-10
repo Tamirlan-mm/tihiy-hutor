@@ -147,17 +147,20 @@ function drake() {
   return finish(x, 0.75, 4200);
 }
 
-/* ---------- пчёлы: петля жужжания ---------- */
-function bees() {
+/* ---------- пчёлы: петля жужжания ----------
+   Генератор: по одному голосу за вызов (synthAll делит работу на несколько простоев — без рывка) */
+const HARM = Float32Array.from({ length: 11 }, (_, k) => k ? Math.pow(k, -1.1) : 0);   // 1/k^1.1 — заранее, не в цикле
+function* bees() {
   const d = 3.2, N = Math.ceil(d * SR), x = new Float32Array(N);
   for (let b = 0; b < 6; b++) {
     let f = rnd(200, 248), ph = Math.random() * 4096, drift = 0, amp = rnd(0.5, 1), am = 0, amT = rnd(0.4, 1.8);
     for (let i = 0; i < N; i++) {
       if ((i & 63) === 0) { drift += (Math.random() - 0.5) * 0.9 - drift * 0.01; am = 0.55 + 0.45 * Math.sin(i / SR * amT * 6.283 + b); }
       ph += 4096 * (f + drift) / SR;
-      let s = 0; for (let k = 1; k <= 10; k++) s += TAB[(ph * k) & 4095] / Math.pow(k, 1.1);
+      let s = 0; for (let k = 1; k <= 10; k++) s += TAB[(ph * k) & 4095] * HARM[k];
       x[i] += s * amp * am;
     }
+    yield;
   }
   biquad(x, 'lp', 2400, 0.7); biquad(x, 'bp', 700, 0.4);
   return finish(x, 0.7);
@@ -209,15 +212,21 @@ let started = false;
 export function synthAll() {
   if (started) return; started = true;
   const idle = window.requestIdleCallback || (f => setTimeout(f, 60));
-  let i = 0;
+  let i = 0, gen = null;   // gen — долгий рецепт-генератор (жужжание): шаг за простой
   const next = () => {
     const ctx = getCtx(); if (!ctx) { setTimeout(next, 1000); return; }
-    if (i >= RECIPES.length) return;
-    const [name, fn] = RECIPES[i++];
-    try { const data = fn(), b = ctx.createBuffer(1, data.length, SR); b.getChannelData(0).set(data); addSynth(name, b); } catch (e) { console.warn('synth', name, e); }
+    if (!gen && i >= RECIPES.length) return;
+    const [name, fn] = RECIPES[gen ? i - 1 : i++];
+    try {
+      let data = gen ? gen.next() : fn();
+      if (!gen && data && typeof data.next === 'function') { gen = data; data = gen.next(); }
+      if (gen) { if (!data.done) { idle(next, { timeout: 500 }); return; } gen = null; data = data.value; }
+      const b = ctx.createBuffer(1, data.length, SR); b.getChannelData(0).set(data); addSynth(name, b);
+    } catch (e) { gen = null; console.warn('synth', name, e); }
     idle(next, { timeout: 500 });
   };
   setTimeout(next, 1500);
 }
-// для проверки на слух вне игры (node): имя → Float32Array, частота SR
+// для проверки на слух вне игры (node): имя → Float32Array, частота SR; рецепт-генератор прогоняй через _run
 export const _recipes = RECIPES, _SR = SR;
+export const _run = fn => { const r = fn(); if (!r || typeof r.next !== 'function') return r; let s; while (!(s = r.next()).done); return s.value; };

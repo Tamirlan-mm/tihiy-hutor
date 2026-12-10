@@ -74,7 +74,7 @@ const grains = (() => {
       im = new THREE.InstancedMesh(new THREE.BoxGeometry(0.016, 0.01, 0.024), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 }), GN);
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); im.frustumCulled = false; im.castShadow = false; im.name = 'critter_grains';
       for (let i = 0; i < GN; i++) { im.setMatrixAt(i, ZERO); im.setColorAt(i, c.set('#e3c35c')); }
-      scene.add(im);
+      im.visible = false; scene.add(im);   // виден, только пока есть зёрна (update)
     },
     throwAt(from, cx, cz, n, spread, onWater, color) {
       for (let j = 0; j < n; j++) {
@@ -88,7 +88,7 @@ const grains = (() => {
       }
       im.instanceColor.needsUpdate = true;
     },
-    update(dt) {
+    update(dt, show = true) {
       if (!im) return;
       let any = false; ground = 0; water = 0;
       for (let i = 0; i < GN; i++) {
@@ -106,6 +106,7 @@ const grains = (() => {
         trs(m, g.x, g.y, g.z, 0, g.ry, 0); im.setMatrixAt(i, m);
       }
       if (any) im.instanceMatrix.needsUpdate = true;
+      im.visible = any && show;   // нет зерна или герой в доме — нет и вызова отрисовки
     },
     nearest(x, z, maxR, onWater) {
       let best = -1, bd = maxR * maxR;
@@ -223,7 +224,7 @@ function buildInter() {
       act: () => G.actAnim('feather', 2, () => {
         const L = S().cr.feathers; if (!L[i]) return;
         const f = L.splice(i, 1)[0]; S().prod.feather = (S().prod.feather || 0) + 1;
-        G.popAt(f.x, 1.2, f.z, '+1 перо'); G.progress('feather'); G.updateBar();
+        G.popAt(f.x, 1.2, f.z, '+1 утиное перо'); G.progress('feather'); G.updateBar();
       }) });
   }
   // ульи
@@ -269,7 +270,7 @@ export function update(dt, gdt) {
   Ducks.update(dt, P, dv, hear(POND.x, POND.z));
   const bv = near(Bees.APIARY.x, Bees.APIARY.z, 34, 6), bh = hear(Bees.APIARY.x, Bees.APIARY.z);
   Bees.update(dt, bv, active);
-  grains.update(dt); ripples.update(dt);
+  grains.update(dt, !inside); ripples.update(dt, !inside);
   Ducks.featherSway(G.windU ? G.windU.value : 0);
   // жужжание у пасеки
   if ((loopT -= dt) <= 0) {

@@ -188,13 +188,16 @@ export function build(root) {
   for (const c of G.colliders) if (Math.hypot(c.x - AREA.x, c.z - AREA.z) < AREA.r + 3 && !HCOL.some(h => Math.abs(h.x - c.x) < 0.01 && Math.abs(h.z - c.z) < 0.01) && c.r < 3) near.push(c);
 }
 const hourOf = () => (G.S.min / 60) % 24;
-const nightNow = () => { const h = G.mode === 'menu' ? 18.75 : hourOf(); return h >= 20.5 || h < 5.9; };
+const isNight = h => h >= 20.5 || h < 5.9;
+const nightNow = () => isNight(G.mode === 'menu' ? 18.75 : hourOf());
 
 // стая по сохранению: кто есть, кто внутри
 export function applyState() {
   hens.length = 0;
   const list = G.S.cr.hens;
-  list.forEach((rec, i) => spawn(rec, i, nightNow()));
+  // по часам сохранения: applyState зовётся ещё в меню (до mode = 'play'), там nightNow() — вечер меню
+  const inside = isNight(hourOf()) || G.S.rain > 0;
+  list.forEach((rec, i) => spawn(rec, i, inside));
   for (let i = list.length; i < MAX; i++) flock.hide(i);
   flock.commit(list.length);
   for (let i = 0; i < list.length; i++) paint(i, list[i]);

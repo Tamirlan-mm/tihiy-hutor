@@ -148,7 +148,7 @@ export function update(dt, vis, active) {
     const h = hives[i]; if (!h.on) continue;
     if (h.pop < 1) { h.pop = Math.min(1, h.pop + dt * 2.2); const k = h.pop, s = k < 1 ? 1 + 2.70158 * Math.pow(k - 1, 3) + 1.70158 * Math.pow(k - 1, 2) : 1; h.g.scale.set(s, s * (1 + 0.15 * Math.sin(k * Math.PI)), s); }
   }
-  if (!vis) { beesIM.count = 0; return; }
+  if (!vis) { beesIM.count = 0; beesIM.visible = false; return; }
   // мёд созрел — над ульем изредка золотые искорки
   if ((sparkT -= dt) <= 0) { sparkT = 1.4; for (const r of G.S.cr.hives || []) if (r.fill >= 3 && hives[r.slot]) K.sparkle(entrance(r.slot, _t).setY(1.05), '#ffd66b'); }
   let n = 0;
@@ -158,11 +158,12 @@ export function update(dt, vis, active) {
     b.t -= dt; b.ph += dt;
     if (b.st === 0) {                              // дома
       if (active && b.t <= 0) { if (b.guard) { b.st = 4; b.t = rand(4, 9); } else { route(b, ent, target(b, _e.set(0, 0, 0))); b.st = 1; } }
+      else if (!active && b.t <= 0) b.t = rand(0.5, 8);   // вечером и в дождь — ждут дома; утром вылетят вразнобой, а не все разом
       continue;
     }
     if (b.st === 1 || b.st === 3) {               // лёт туда / обратно
       b.u += dt * b.spd / b.len;
-      if (b.u >= 1) { if (b.st === 1) { b.st = 2; b.t = rand(1.5, 4); b.p.copy(b.b); } else { b.st = 0; b.t = active ? rand(1, 5) : 1e9; continue; } }
+      if (b.u >= 1) { if (b.st === 1) { b.st = 2; b.t = rand(1.5, 4); b.p.copy(b.b); } else { b.st = 0; b.t = rand(1, 5); continue; } }   // вылет и так закрыт условием active
       bez(b, Math.min(1, b.u), b.p);
       b.p.x += Math.sin(b.ph * 7.1) * 0.04; b.p.y += Math.sin(b.ph * 9.3) * 0.03; b.p.z += Math.cos(b.ph * 6.3) * 0.04;
     } else if (b.st === 2) {                      // у цветка: зависает, перелетает по цветку
@@ -171,7 +172,7 @@ export function update(dt, vis, active) {
     } else if (b.st === 4) {                      // сторож у летка: восьмёрки
       const r = 0.25 + Math.sin(b.ph * 0.7) * 0.08;
       b.p.set(ent.x + Math.sin(b.ph * 2.3) * r, ent.y + 0.12 + Math.sin(b.ph * 4.1) * 0.08, ent.z + Math.sin(b.ph * 4.6) * r * 0.6 + 0.12);
-      if (b.t <= 0 || !active) { b.st = 0; b.t = active ? rand(1, 4) : 1e9; continue; }
+      if (b.t <= 0 || !active) { b.st = 0; b.t = rand(1, 4); continue; }
     }
     // направление полёта — по касательной
     const dx = b.p.x - (b.px ?? b.p.x), dz = b.p.z - (b.pz ?? b.p.z), dy = b.p.y - (b.py ?? b.p.y);
@@ -180,7 +181,7 @@ export function update(dt, vis, active) {
     trs(_m, b.p.x, b.p.y, b.p.z, clamp(-dy / Math.max(1e-3, dt) * 0.3, -0.6, 0.6), b.yaw || 0, Math.sin(b.ph * 40) * 0.25, 1.6);
     beesIM.setMatrixAt(n++, _m);
   }
-  beesIM.count = n; beesIM.instanceMatrix.needsUpdate = true;
+  beesIM.count = n; beesIM.visible = n > 0; if (n) beesIM.instanceMatrix.needsUpdate = true;   // нет пчёл в воздухе — нет и вызова отрисовки
 }
 // сколько пчёл в воздухе (для громкости жужжания)
 export const flying = () => beesIM ? beesIM.count : 0;

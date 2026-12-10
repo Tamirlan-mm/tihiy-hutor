@@ -82,22 +82,23 @@ export function makeRipples(scene, n = 18, y = 0.105) {
   const im = new THREE.InstancedMesh(g, mat, n); im.frustumCulled = false; im.renderOrder = 3; im.name = 'critter_ripples';
   im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   for (let i = 0; i < n; i++) im.setMatrixAt(i, ZERO);
-  im.setColorAt(0, _c.set(0xffffff)); scene.add(im);
+  im.setColorAt(0, _c.set(0xffffff)); im.visible = false; scene.add(im);   // виден, только пока есть круги (update)
   const L = Array.from({ length: n }, () => ({ t: 9, life: 1, s: 1, x: 0, z: 0 }));
   let k = 0;
   const M = new THREE.Matrix4();
   return {
     mesh: im,
     add(x, z, size = 0.4, life = 1.4) { const r = L[k]; k = (k + 1) % n; r.t = 0; r.life = life; r.s = size; r.x = x; r.z = z; },
-    update(dt) {
-      let any = false;
+    update(dt, show = true) {
+      let any = false, live = false;
       for (let i = 0; i < n; i++) {
         const r = L[i]; if (r.t >= r.life) { if (r.t < 99) { im.setMatrixAt(i, ZERO); r.t = 99; any = true; } continue; }
         r.t += dt; const u = Math.min(1, r.t / r.life), s = r.s * (0.25 + u * 1.1);
         im.setMatrixAt(i, M.makeScale(s, 1, s).setPosition(r.x, y, r.z));
-        im.setColorAt(i, _c.setScalar(1 - u)); any = true;
+        im.setColorAt(i, _c.setScalar(1 - u)); any = live = true;
       }
       if (any) { im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true; }
+      im.visible = live && show;   // нет кругов — нет и вызова отрисовки
     },
   };
 }
