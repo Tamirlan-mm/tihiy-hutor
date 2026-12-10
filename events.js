@@ -199,7 +199,8 @@ export function build() {
   // почтовый ящик
   P.mail = PR.buildMailbox(); P.mail.g.position.set(MAIL.x, 0, MAIL.z); P.mail.g.rotation.y = MAIL.rot; root.add(P.mail.g);
   G.colliders.push({ x: MAIL.x, z: MAIL.z, r: 0.18 });
-  G.inter.push({ id: 'evMail', x: MAIL.x + 0.55, z: MAIL.z, r: 1.3, face: { x: MAIL.x, z: MAIL.z }, stand: 0.75, label: mailLabel, ok: mailOk, act: mailAct });
+  // точка у ящика — только когда с ним есть дело (просьба «в ящик», благодарность): пустой ящик на развилке не мешает лавке
+  P.mailIt = { id: 'evMail', x: MAIL.x + 0.55, z: MAIL.z, r: 1.3, face: { x: MAIL.x, z: MAIL.z }, stand: 0.75, label: mailLabel, ok: mailOk, act: mailAct }; P.mailOn = false;
   // посылка и кошелёк — у крыльца
   const HS = G.HOUSE, K = G.K;
   P.parcelAt = { x: HS.x - 1.05, z: HS.z + 1.09 * K + 0.85 };
@@ -455,6 +456,7 @@ export function update(dt, gdt) {
   // вещи
   const night = G.ENV ? (G.ENV.night || 0) : 0;
   P.mail.update(dt); P.parcel.update(dt);
+  const mOn = mailActive(); if (mOn !== P.mailOn) { P.mailOn = mOn; const i = G.inter.indexOf(P.mailIt); if (mOn && i < 0) G.inter.push(P.mailIt); else if (!mOn && i >= 0) G.inter.splice(i, 1); }
   if (fair && fair.g.visible) fair.update(dt, night);
   const pl = decorObj.porchlights; if (pl && pl.g.visible) pl.lights.update(night);
   const vane = decorObj.weathervane; if (vane && vane.g.visible) vane.g.userData.top && (vane.g.userData.top.rotation.y = 0.8 + Math.sin(G.windU.value * 0.13) * 0.9 + Math.sin(G.windU.value * 0.71) * 0.12);
@@ -1081,6 +1083,7 @@ function mailLabel() {
   if (r && r.delivered) return `Почтовый ящик: ${PEOPLE[r.who].short} заберёт посылку вечером`;
   return 'Почтовый ящик · пусто';
 }
+function mailActive() { const ev = EV(), r = ev.req; return !!ev.box || !!(r && r.where === 'box'); }
 function mailOk() { const ev = EV(), r = ev.req; return !!ev.box || !!(r && r.where === 'box' && !r.delivered && have(r.id) >= r.n); }
 function mailAct() {
   const ev = EV();
