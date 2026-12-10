@@ -79,7 +79,7 @@ export const onFps = fn => { fpsSubs.add(fn); return () => fpsSubs.delete(fn); }
 
 // Рисуем каждый k-й вызов браузера, а не «раз в N мс»: на 144 Гц и цели 60 — ровные 72 к/с, на 120 — 60.
 // Отсчёт по времени на таких экранах давал неровный шаг (2-3-2-3 обновления) — картинка дёргалась
-const gate = { div: 1, n: 0, last: 0, est: [], hz: 60 };
+const gate = { div: 1, n: 0, last: 0, est: [], hz: 60, drawn: -1e9 };
 // окно игры не в фокусе (игрок в другой программе, а хутор виден рядом) — хватит и 30 кадров
 let focused = typeof document === 'undefined' || document.hasFocus();
 if (typeof addEventListener === 'function') {
@@ -115,7 +115,13 @@ export function frameGate(now) {
     gate.est.push(d);
     if (gate.est.length >= 45) { gate.est.sort((x, y) => x - y); gate.hz = 1000 / gate.est[gate.est.length >> 1]; gate.div = divFor(gate.hz); gate.est.length = 0; }
   }
-  return ++gate.n % gate.div === 0;
+  if (++gate.n % gate.div !== 0) return false;
+  // Делитель считается по частоте вызовов браузера. Если видеокарта не успевает (кадр рисуется 25 мс на 60 Гц),
+  // вызовы реже, делитель = 1, и выбранные 30 кадров превращаются в 40 — телефон греется как раньше.
+  // Поэтому ещё и по времени: с прошлого рисования должно пройти не меньше шага выбранной частоты (−4 мс запас)
+  const cap = capNow();
+  if (cap > 0 && now - gate.drawn < 1000 / cap - 4) { gate.n--; return false; }
+  gate.drawn = now; return true;
 }
 export const gateInfo = () => ({ hz: Math.round(gate.hz), div: gate.div, fps: getFps(), cap: capNow(), focused, idle, calm });
 if (typeof window !== 'undefined') window.__hutorPerf = { DEVICE, gateInfo, getFps, setFps, autoLevel };
