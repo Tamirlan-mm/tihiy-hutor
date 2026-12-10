@@ -530,6 +530,7 @@ function legIK(an) {
     if (ang > 1e-4) { _ln.crossVectors(ac, at).normalize(); rotBoneW(up, _ln, ang); }
   }
 }
+const PRE_BONES = ['Body', 'FrontUpLegL', 'FrontLowLegL', 'FrontUpLegR', 'FrontLowLegR', 'BackUpLegL', 'BackLowLegL', 'BackUpLegR', 'BackLowLegR'];   // [gfx]
 export const TUNE = { graze: { cow: 1.6, sheep: 1.3, pig: 0.9, horse: 1.6 }, parts: [0.35, 0.45, 0.2] };
 const ANIM_LOOK = { cow: 1, sheep: 1, pig: 0.8, horse: 1 };
 export function animalPost(an, dt, walking) {
@@ -537,6 +538,7 @@ export function animalPost(an, dt, walking) {
   const x = an._x || (an._x = { tail: Math.random() * 6, flick: rand(2, 6), flickA: 0, graze: 0, grazeW: 0, grazeT: rand(4, 14), look: 0, lookYaw: 0, pet: 0, eat: 0, chew: 0, ear: 0 });
   const g = an.a.g, P = G && G.P && G.P.g;
   const neck = bone(an, 'Neck'), head = bone(an, 'Head'), shoulders = bone(an, 'Shoulders'), tails = [1, 2, 3, 4].map(i => bone(an, 'Tail' + i));
+  for (const n of PRE_BONES) bone(an, n);   // [gfx] корпус и ноги — тоже до мировых матриц, иначе IK ног считает от позы прошлого кадра и подгиб лёжа копится
   g.updateMatrixWorld(true);
   const ry = g.rotation.y, F = V(Math.sin(ry), 0, Math.cos(ry)), pitchAx = V().crossVectors(_up, F).normalize();
   // --- ноги: двухзвенный IK до кости-копыта (в исходной анимации копыта ведут «цели», а голени до них

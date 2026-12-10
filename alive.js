@@ -11,8 +11,8 @@ import { isTouch } from './quality.js';
    • трава и цветы приминаются под героем и животными и потом
      выпрямляются (позиции идут в шейдер ветра — см. addWind в game.js);
    • пыль из-под ног на бегу и на огороде, брызги по мокрой земле после дождя;
-   • герой: позы ожидания (потянуться, поправить шляпу, посмотреть на
-     небо, оглянуться), наклон корпуса на поворотах и при разгоне,
+   • герой: позы ожидания (потянуться, почесать в затылке, посмотреть на
+     небо — днём ладонь козырьком, оглянуться), наклон корпуса на поворотах и при разгоне,
      голова заранее смотрит туда, куда поворачиваем;
    • животные: ложатся отдохнуть (ночью — поспать) и встают, когда
      подходишь; овца подпрыгивает, свинья роется пятачком, головой
@@ -20,7 +20,8 @@ import { isTouch } from './quality.js';
    • птицы: стайки пролетают над поляной, над лесом кружат хищные птицы,
      в сумерках у дома носятся летучие мыши;
    • пруд: рыба выпрыгивает и плещется, по воде расходятся круги;
-   • ночью вокруг окон дома мягкий ореол и тёплый отсвет на земле;
+   • ночью вокруг окон дома мягкий ореол и тёплый отсвет на земле
+     (камин топится — ярче и чуть мерцает, нет — тусклее);
    • облака разной формы, медленно «дышат».
    Дёшево: новых ламп нет, повторяющееся — одним вызовом отрисовки
    (InstancedMesh / Points), в кадре без выделения памяти.
@@ -57,33 +58,43 @@ let time = 0;
    1. ТРАВА ПРИМИНАЕТСЯ: до PN точек «давления» (x, z, радиус, сила).
    Пучок наклоняется от точки на угол до ~65°, длина травинки сохраняется.
    ================================================================= */
-const PN = isTouch ? 5 : 8;
-const PUSH = { value: Array.from({ length: PN }, () => new THREE.Vector4(0, 0, 1, 0)) };
-const pushSrc = inst => `{
-  mat4 gpM = modelMatrix${inst ? ' * instanceMatrix' : ''};
-  vec3 gpB = (gpM * vec4(0., 0., 0., 1.)).xyz;
-  vec2 gpD = vec2(0.);
-  for (int i = 0; i < ${PN}; i++) {
-    vec4 q = uPush[i]; vec2 d = gpB.xz - q.xy; float l = length(d) + 1e-4;
-    gpD += d / l * (q.w * (1. - smoothstep(q.z * .35, q.z, l)));
-  }
-  float gpL = length(gpD);
-  if (gpL > .002) {
-    float gpY = clamp((gpM * vec4(transformed, 1.)).y, 0., 1.4), gpA = min(gpL, 1.) * 1.15;
-    vec3 gpO = vec3(gpD.x / gpL * gpY * sin(gpA), gpY * (cos(gpA) - 1.), gpD.y / gpL * gpY * sin(gpA));
-    mat3 gpR = mat3(gpM);
-    transformed += transpose(gpR) * gpO / dot(gpR[0], gpR[0]);
+// Цена — в вершинном шейдере всей мелкой зелени карты. Поэтому сначала одна проверка «пучок внутри рамки
+// вокруг действующих точек» (uPushBox: minX, minZ, maxX, maxZ; пустая рамка — точек нет), и только в рамке
+// цикл, где каждая точка отсекается по квадрату расстояния. Телефон: 3 точки (герой, след, ближнее животное).
+const PN = isTouch ? 3 : 8;
+const PUSH = { value: Array.from({ length: PN }, () => new THREE.Vector4(0, 0, 0, 0)) };
+const PUSH_BOX = { value: new THREE.Vector4(1e9, 1e9, -1e9, -1e9) };
+const pushSrc = (inst, base) => `{
+  vec3 gpB = ${base};
+  if (all(greaterThan(gpB.xz, uPushBox.xy)) && all(lessThan(gpB.xz, uPushBox.zw))) {
+    vec2 gpD = vec2(0.);
+    for (int i = 0; i < ${PN}; i++) {
+      vec4 q = uPush[i]; vec2 d = gpB.xz - q.xy; float l2 = dot(d, d);
+      if (l2 < q.z * q.z) { float l = sqrt(l2) + 1e-4; gpD += d / l * (q.w * (1. - smoothstep(q.z * .35, q.z, l))); }
+    }
+    float gpL = length(gpD);
+    if (gpL > .002) {
+      mat4 gpM = modelMatrix${inst ? ' * instanceMatrix' : ''};
+      float gpY = clamp((gpM * vec4(transformed, 1.)).y, 0., 1.4), gpA = min(gpL, 1.) * 1.15;
+      vec3 gpO = vec3(gpD.x / gpL * gpY * sin(gpA), gpY * (cos(gpA) - 1.), gpD.y / gpL * gpY * sin(gpA));
+      mat3 gpR = mat3(gpM);
+      transformed += transpose(gpR) * gpO / dot(gpR[0], gpR[0]);
+    }
   }
 }`;
-// вызывается из onBeforeCompile материалов с ветром: только мелочь (трава, цветы, папоротник — сила ветра ≥ 0.04)
+// вызывается из onBeforeCompile материалов с ветром: только мелочь — трава, цветы, папоротник и низкие
+// наземные кустики с листвой (сила ветра ≥ 0.04); деревья не трогает
 export function grassPush(sh, strength, instanced) {
   if (!(strength >= 0.04) || /[?&](push|alive)=0/.test(Q) || !sh.vertexShader.includes('#include <project_vertex>')) return;
-  sh.uniforms.uPush = PUSH;
-  sh.vertexShader = `uniform vec4 uPush[${PN}];\n` + sh.vertexShader.replace('#include <project_vertex>', pushSrc(instanced) + '\n#include <project_vertex>');
+  sh.uniforms.uPush = PUSH; sh.uniforms.uPushBox = PUSH_BOX;
+  // основание пучка уже посчитано кодом ветра (wp в addWind) — берём его, иначе считаем сами
+  const base = sh.vertexShader.includes('vec3 wp = (modelMatrix') ? 'wp' : `(modelMatrix * ${instanced ? 'instanceMatrix[3]' : 'vec4(0., 0., 0., 1.)'}).xyz`;
+  sh.vertexShader = `uniform vec4 uPush[${PN}];\nuniform vec4 uPushBox;\n` + sh.vertexShader.replace('#include <project_vertex>', pushSrc(instanced, base) + '\n#include <project_vertex>');
 }
 const trail = Array.from({ length: 3 }, () => ({ x: 0, z: 0, age: 99 }));
 let trailT = 0, trailI = 0;
-const _near = [];
+const _near = [], byD2 = (a, b) => a._d2 - b._d2;
+const ANIMAL_FAR2 = 32 * 32;   // дальше от камеры примятая трава не видна — точку не тратим
 function updatePush(dt) {
   const P = C.player(), U = PUSH.value, play = C.mode === 'play' && P && P.g.visible;
   let k = 0;
@@ -100,10 +111,17 @@ function updatePush(dt) {
   if (T.on) {
     const cam = C.camera.position; _near.length = 0;
     for (const an of C.animals) { const p = an.a.g.position; an._d2 = (p.x - cam.x) ** 2 + (p.z - cam.z) ** 2; _near.push(an); }
-    _near.sort((a, b) => a._d2 - b._d2);
-    for (const an of _near) { if (k >= PN) break; const p = an.a.g.position, L = an._lf || 0; U[k++].set(p.x, p.z, Math.max(an.hw, an.hl) * T.push.animal * (1 + L * 0.25) + 0.15, 1); }
+    _near.sort(byD2);
+    for (const an of _near) { if (k >= PN || an._d2 > ANIMAL_FAR2) break; const p = an.a.g.position, L = an._lf || 0; U[k++].set(p.x, p.z, Math.max(an.hw, an.hl) * T.push.animal * (1 + L * 0.25) + 0.15, 1); }
   }
-  for (; k < PN; k++) U[k].w = 0;
+  for (; k < PN; k++) U[k].set(0, 0, 0, 0);
+  // рамка вокруг действующих точек; у выключенной точки радиус 0 — в шейдере она отсекается сразу
+  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+  for (let i = 0; i < PN; i++) {
+    const q = U[i]; if (!(q.w > 0)) { q.z = 0; continue; }
+    x0 = Math.min(x0, q.x - q.z); z0 = Math.min(z0, q.y - q.z); x1 = Math.max(x1, q.x + q.z); z1 = Math.max(z1, q.y + q.z);
+  }
+  if (x0 > x1) PUSH_BOX.value.set(1e9, 1e9, -1e9, -1e9); else PUSH_BOX.value.set(x0, z0, x1, z1);
 }
 
 /* =================================================================
@@ -225,14 +243,18 @@ function poseHook(dt, r, PL) {
     if (!idle) g.fade = Math.max(0, (g.fade ?? 1) - dt * 5);   // пошли — поза быстро тает
     const w = gestW(g.t, g.D, 0.6, 0.7) * (g.fade ?? 1);
     if (w > 0.001) GEST[g.k].run(g.t, w, r, g);
-    PL.nextVar = Math.max(PL.nextVar, PL.idleT + 3);           // клип-вариант не начнётся посреди позы
-    if (g.t >= g.D || (g.fade ?? 1) <= 0) { GS.gest = null; GS.next = rand(...T.idle.next); }
+    PL.nextVar = Math.max(g.nv, PL.idleT + 3);                 // клип-вариант не начнётся посреди позы
+    if (g.t >= g.D || (g.fade ?? 1) <= 0) {
+      // поза кончилась: стоим — вариант не раньше чем через 3 с; пошли — вернуть порог character.js как был
+      PL.nextVar = idle ? Math.max(g.nv, PL.idleT + 3) : g.nv;
+      GS.gest = null; GS.next = rand(...T.idle.next);
+    }
   } else if (idle) {
     GS.next -= dt;
     if (GS.next <= 0) {
       const k = pickGest(); GS.last = k;
       const e = ENV || {}, sun = (e.dayF ?? 1) > 0.6 && !(e.rainK > 0);
-      GS.gest = { k, t: 0, D: GEST[k].D, skySide: Math.random() < 0.5 ? -1 : 1, visor: sun && Math.random() < 0.75, skyPt: k === 'sky' ? birdLookPoint(r) : null };
+      GS.gest = { k, t: 0, D: GEST[k].D, nv: PL.nextVar, skySide: Math.random() < 0.5 ? -1 : 1, visor: sun && Math.random() < 0.75, skyPt: k === 'sky' ? birdLookPoint(r) : null };
     }
   } else if (GS.next < 4) GS.next = rand(...T.idle.first);
 }
@@ -246,11 +268,12 @@ const PM = [1, -1], LEGN = ['L', 'R'].map(s => ['FrontUpLeg' + s, 'FrontLowLeg' 
 // кость из кэша animalPost (уже взята в этом кадре) или, если её там нет, — через bone()
 const boneOf = (an, bone, n) => { const B = an._b; return B && B[n] !== undefined ? B[n] : bone(an, n); };
 function nightNow() { return ENV ? (ENV.night || 0) : 0; }
-// Кости: animalPost уже «взял» шею, голову, плечи, хвост и ноги в этом кадре — повторный bone() испортил бы
-// их запомненное значение микшера (поворот копился бы). Их берём из кэша; Body — сами, ровно раз в кадр.
+// Кости: animalPost уже «взял» шею, голову, плечи, хвост, корпус и ноги в этом кадре (до мировых матриц) —
+// повторный bone() после наших поворотов испортил бы запомненное значение микшера (поворот копился бы). Их берём
+// из кэша. Body до хука никто не поворачивает, поэтому bone() для него — безопасно и не зависит от вставки в animalPost.
 function animalHook(an, dt, walking, x, F, pitchAx, bone, rotBoneW) {
   const body = bone(an, 'Body'), g = an.a.g;
-  if (body) body.updateMatrixWorld(true);   // bone() вернул значение микшера, а мировая матрица ещё прошлого кадра
+  if (body) body.updateMatrixWorld(true);   // мировые матрицы корпуса и ног — от текущего значения корпуса
   if (!T.on) { if (g.position.y) g.position.y = 0; return; }
   const k = an.rec.k;
   const st = an._life || (an._life = { lie: 0, lieT: 0, want: 0, next: rand(...T.lie.dayEvery) * (0.5 + Math.random()), side: 1, hop: -1, hops: 0, hopNext: rand(8, 25), swat: -1, swatNext: rand(4, 12), swatK: 0, swatS: 1, root: 0, rootT: 0, legH: 0 });
@@ -592,15 +615,17 @@ function buildWindows(scene) {
     }));
     pool.frustumCulled = false; pool.renderOrder = 2; pool.name = 'alive_winpool'; scene.add(pool);
   }
-  wins = { halo, pool, U };
+  wins = { halo, pool, U, hk: 0 };
 }
 function updateWindows(dt, env) {
   if (!wins) return;
   const n = smooth(0.15, 0.8, env.night || 0) * (T.on ? 1 : 0), on = n > 0.01 && !env.inside;
   wins.halo.visible = on; if (wins.pool) wins.pool.visible = on;
   if (!on) return;
-  const fl = 1 + Math.sin(time * 2.3) * 0.04 + Math.sin(time * 5.1) * 0.025;   // огонь в печи чуть мерцает
-  wins.U.uOp.value = n * 0.42 * fl * (env.rainK > 0 ? 1.15 : 1);
+  // камин топится (ENV.hearth) — окна ярче и чуть мерцают; не топится — ровный тусклый свет
+  wins.hk += ((env.hearth ? 1 : 0) - wins.hk) * Math.min(1, dt * 1.5);
+  const fl = 1 + (Math.sin(time * 2.3) * 0.04 + Math.sin(time * 5.1) * 0.025) * wins.hk;
+  wins.U.uOp.value = n * 0.42 * (0.55 + 0.45 * wins.hk) * fl * (env.rainK > 0 ? 1.15 : 1);
   wins.U.uScale.value = C.renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(C.camera.fov) / 2));
 }
 
@@ -650,7 +675,7 @@ export function initAlive(ctx) {
   const PL = CH.playerInternals(), prev = PL.onStep;
   CH.onFootstep((foot, gait) => { if (prev) prev(foot, gait); footstep(foot, gait); });
   buildBirds(ctx.scene); buildPond(ctx.scene); buildWindows(ctx.scene); buildClouds(ctx.scene);
-  if (typeof window !== 'undefined') window.__alive = { T, get birds() { return birds; }, get pond() { return pond; }, get wins() { return wins; }, HS, GS, PUSH, get wet() { return wet; }, set wet(v) { wet = v; }, footstep,
+  if (typeof window !== 'undefined') window.__alive = { T, get birds() { return birds; }, get pond() { return pond; }, get wins() { return wins; }, HS, GS, PUSH, PUSH_BOX, get wet() { return wet; }, set wet(v) { wet = v; }, footstep,
     bench(n = 600) { const t0 = performance.now(); for (let i = 0; i < n; i++) update(1 / 60, ENV); return (performance.now() - t0) / n; },   // мс на кадр (птицы, рыба, окна, трава)
     flock() { if (birds) { birds.flock.next = 0; birds.flock.on = false; } }, jump() { if (pond) pond.next = 0; }, gest(k) { GS.next = 0; GS.last = ''; forceGest = k; }, lie(on = true) { for (const an of C.animals) if (an._life) { const s = an._life; s.want = on ? 1 : 0; s.lieT = on ? 60 : 0; s.side = s.side || 1; s.next = on ? 999 : rand(...T.lie.dayEvery); } } };
 }
