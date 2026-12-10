@@ -328,7 +328,9 @@ function fairBuild() {
   fair = f; return f;
 }
 // [fix:core] скрытые образцы для прекомпайла шейдеров при загрузке (warm.js): реквизит ярмарки, вещи купца, сосед
-export function warmRoots() { fairBuild(); packEnsure(); return [fair.g, fair.acc.g, P.pack.back, P.pack.ground, NPC.shaderSample()]; }
+export function warmRoots() { fairBuild(); packEnsure(); return [fair.g, fair.acc.g, P.pack.back, P.pack.ground, NPC.shaderSample(), ...decorSamples()]; }
+// [fix:core] образцы украшений-подарков (как в decorBuild, но не в сцене): бочка с цветами и пугало иначе собирали шейдеры в момент подарка и ещё раз в сумерках
+const decorSamples = () => [PR.buildFlowerBarrel(G.make, G.T), PR.buildScarecrow(), PR.buildBirdhouse(), PR.buildWeathervane()].map(g => { if (!g.userData.baked) PR.bakeStatic(g); g.visible = false; return g; });
 function fairShow(on) {
   if (!on && !fair) return;
   const f = fairBuild();

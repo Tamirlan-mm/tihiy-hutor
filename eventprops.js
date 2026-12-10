@@ -61,7 +61,7 @@ export function bakeStatic(root, keep = [], opt = {}) {
     M.multiplyMatrices(inv, o.matrixWorld); N3.getNormalMatrix(M);
     const flip = M.determinant() < 0;
     for (const gr of groups) {
-      let mat = mats[gr.materialIndex]; if (!mat || !mat.visible) continue;
+      let mat = mats[gr.materialIndex]; if (!mat || (!mat.visible && !(opt.still && ownShader(mat)))) continue;   // [fix:core] цветы, спрятанные сезоном (бочку дарят зимой), — всё равно в склейку: копия видна вместе с оригиналом
       if (ownShader(mat)) mat = stillMat(mat);
       const end = Math.min(gr.start + gr.count, idx ? idx.count : P.count), n = end - gr.start; if (n < 3) continue;
       const plain = isPlain(mat);
