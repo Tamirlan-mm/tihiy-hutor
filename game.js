@@ -111,7 +111,7 @@ const shadowCache = initShadowCache(renderer, scene, sun, { dynamic: () => {
   for (const o of scene.children) if (o.userData.dyn) out.push(o);
   return out;   // всё прочее, что двигается, кэш находит сам
 } });
-const sunlight = initSunlight({ sun, shadowCache, getQuality, fpsCap: () => capNow() || 60 });   // [perf] солнце/луна, шаг перезапекания тени — sunlight.js
+const sunlight = initSunlight({ sun, shadowCache, fpsCap: () => capNow() || 60 });   // [perf] солнце/луна, шаг перезапекания тени — sunlight.js
 scene.fog = new THREE.Fog(0xcfe8f5, 35, 470);   // радиальный (см. world.js): лес и горы уходят в дымку
 
 // небо: купол с градиентом
@@ -1340,6 +1340,7 @@ function frame(now) {
   try { frameInner(); } catch (e) { window.__err = String(e.stack || e); console.error(e); }
 }
 let menuAng = 0.4, pauseT = 0;
+const QF_PAUSE = { noAdapt: true };   // [perf] пауза: кадры почти не рисуются — адаптацию качества по ним не кормим (quality.js)
 const MENU_HOUR = 18.75;   // в меню — золотой час
 let stepDt = null;     // для отладки: шаг с фиксированным dt
 // что нужно звуку каждый кадр
@@ -1353,7 +1354,7 @@ function frameInner() {
   hudFrame(stepDt ?? 0.016);
   if (treeLod) treeLod.update(P && mode !== 'menu' ? P.g.position : camera.position);
   if (detailLod) detailLod.update(P && mode !== 'menu' ? P.g.position : camera.position);   // от героя, не от камеры: при вращении камеры трава не меняется
-  qualityFrame();   // карта теней не каждый кадр на слабых уровнях, адаптивное разрешение
+  qualityFrame(mode === 'pause' ? QF_PAUSE : undefined);   // карта теней не каждый кадр на слабых уровнях, адаптивное разрешение ([perf] на паузе не мерим)
   const dt = stepDt ?? Math.min(0.05, clk.getDelta());
   if (mode !== 'play') {
     windU.value += dt;

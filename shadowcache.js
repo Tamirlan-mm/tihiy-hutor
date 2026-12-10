@@ -53,11 +53,32 @@ export function initShadowCache(renderer, scene, light, opt = {}) {
      Прямоугольник подвижного — его проекция на карту с запасом: для скелетных мешей — по положениям
      костей (+ толщина тела), для обычных — по сфере геометрии. Рисуем подвижные с ножницами по общему
      прямоугольнику: всё, что вылезло бы за него, просто не рисуется (а не остаётся «следом»).
+     Одинаковые и сильно перекрытые прямоугольники склеиваются (addRect): у мельницы 4 меша с одной сферой,
+     у героя 3 скелетных меша с общим скелетом, а «сейчас» и «в прошлый раз» почти совпадают — без склейки
+     одна и та же область копировалась по 3–8 раз. Копируем часть, только если склеенное «сейчас + прошлый раз»
+     меньше COPY_MAX карты; больше — одна копия всей карты дешевле десятков blit.
      Раз в FULL_EVERY обновлений и когда прямоугольников слишком много — копия всей карты (страховка). */
-  const MAXR = 48, FULL_EVERY = 240;
-  const rr = { prev: new Int32Array(MAXR * 4), prevN: -1, now: new Int32Array(MAXR * 4), nowN: 0, both: new Int32Array(MAXR * 8), n: 0 };
+  const MAXR = 48, FULL_EVERY = 240, COPY_MAX = 0.4;
+  const rr = { prev: new Int32Array(MAXR * 4), prevN: -1, now: new Int32Array(MAXR * 4), nowN: 0, both: new Int32Array(MAXR * 8), n: 0, frac: 0, bothN: -1 };
   const _pv = new THREE.Matrix4(), _c = new THREE.Vector3(), _bb = new THREE.Box3(), _u = [0, 0, 0, 0];
-  let rw = 0, rh = 0, wpt = 1, area = 0;
+  let rw = 0, rh = 0, wpt = 1;
+  // добавить прямоугольник в список buf (n штук, не больше cap) со склейкой: если охватывающий двух не больше
+  // их суммы (один внутри другого, совпадают, сильно перекрыты) — вместо двух один охватывающий, и проверяем
+  // его со всеми снова. Возвращает новое число прямоугольников, -1 — не поместилось
+  function addRect(buf, n, cap, x0, y0, x1, y1) {
+    for (let i = 0; i < n * 4;) {
+      const a0 = buf[i], b0 = buf[i + 1], a1 = buf[i + 2], b1 = buf[i + 3];
+      const ux0 = a0 < x0 ? a0 : x0, uy0 = b0 < y0 ? b0 : y0, ux1 = a1 > x1 ? a1 : x1, uy1 = b1 > y1 ? b1 : y1;
+      if ((ux1 - ux0) * (uy1 - uy0) <= (a1 - a0) * (b1 - b0) + (x1 - x0) * (y1 - y0)) {
+        n--; const j = n * 4; buf[i] = buf[j]; buf[i + 1] = buf[j + 1]; buf[i + 2] = buf[j + 2]; buf[i + 3] = buf[j + 3];
+        x0 = ux0; y0 = uy0; x1 = ux1; y1 = uy1; i = 0; continue;
+      }
+      i += 4;
+    }
+    if (n >= cap) return -1;
+    const j = n * 4; buf[j] = x0; buf[j + 1] = y0; buf[j + 2] = x1; buf[j + 3] = y1;
+    return n + 1;
+  }
   function addSphere(x, y, z, r) {
     if (rr.nowN < 0) return;
     _c.set(x, y, z).applyMatrix4(_pv);
@@ -65,9 +86,8 @@ export function initShadowCache(renderer, scene, light, opt = {}) {
     if (!(cx === cx && cy === cy && k === k)) { rr.nowN = -1; stats.why = stats.why || 'nan ' + (cur && (cur.name || cur.type)) + (cur && cur.parent ? '<' + (cur.parent.name || cur.parent.type) : ''); return; }   // NaN — считать нечего, копируем всю карту
     const x0 = Math.max(0, Math.floor(cx - k)), y0 = Math.max(0, Math.floor(cy - k)), x1 = Math.min(rw, Math.ceil(cx + k)), y1 = Math.min(rh, Math.ceil(cy + k));
     if (x1 <= x0 || y1 <= y0) return;   // целиком за краем карты
-    if (rr.nowN >= MAXR) { rr.nowN = -1; stats.why = stats.why || 'много'; return; }
-    const i = rr.nowN++ * 4; rr.now[i] = x0; rr.now[i + 1] = y0; rr.now[i + 2] = x1; rr.now[i + 3] = y1;
-    area += (x1 - x0) * (y1 - y0);
+    rr.nowN = addRect(rr.now, rr.nowN, MAXR, x0, y0, x1, y1);
+    if (rr.nowN < 0) { stats.why = stats.why || 'много'; return; }
     if (x0 < _u[0]) _u[0] = x0; if (y0 < _u[1]) _u[1] = y0; if (x1 > _u[2]) _u[2] = x1; if (y1 > _u[3]) _u[3] = y1;
   }
   let cur = null;
@@ -113,12 +133,22 @@ export function initShadowCache(renderer, scene, light, opt = {}) {
   // прямоугольники подвижных на карте теней сейчас; false — считать не получилось, копируем всю карту
   function moverRects(roots) {
     const sh = light.shadow, map = sh.map, cam = sh.camera;
-    rw = map.width; rh = map.height; wpt = (cam.right - cam.left) / cam.zoom / rw; area = 0;
+    rw = map.width; rh = map.height; wpt = (cam.right - cam.left) / cam.zoom / rw;
     _pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     rr.nowN = 0; _u[0] = rw; _u[1] = rh; _u[2] = 0; _u[3] = 0;
     for (let i = 0; i < roots.length && rr.nowN >= 0; i++) addObject(roots[i]);
-    if (rr.nowN >= 0 && area >= rw * rh * 0.5) stats.why = stats.why || 'площадь';
-    return rr.nowN >= 0 && area < rw * rh * 0.5;
+    return rr.nowN >= 0;
+  }
+  // что копировать: «прошлый раз» + «сейчас», склеенные; -1 — выгоднее (или надёжнее) скопировать всю карту
+  function copyRects() {
+    rr.both.set(rr.prev.subarray(0, rr.prevN * 4), 0);
+    let n = rr.prevN;
+    for (let i = 0; i < rr.nowN * 4 && n >= 0; i += 4) n = addRect(rr.both, n, MAXR * 2, rr.now[i], rr.now[i + 1], rr.now[i + 2], rr.now[i + 3]);
+    if (n < 0) { stats.why = stats.why || 'много'; return -1; }
+    let a = 0; for (let i = 0; i < n * 4; i += 4) a += (rr.both[i + 2] - rr.both[i]) * (rr.both[i + 3] - rr.both[i + 1]);
+    rr.frac = a / (rw * rh);
+    if (rr.frac >= COPY_MAX) { stats.why = stats.why || 'площадь'; return -1; }
+    return n;
   }
   function ensureCache(map) {
     if (cache && cache.width === map.width && cache.height === map.height) return;
@@ -133,10 +163,8 @@ export function initShadowCache(renderer, scene, light, opt = {}) {
     const clear = renderer.clear, map = light.shadow.map;
     const part = partial && moverRects(roots);   // [perf] где подвижные сейчас
     let n = -1;   // -1 — копировать всю карту
-    if (from && part && rr.prevN >= 0 && ++rr.n % FULL_EVERY !== 0) {
-      rr.both.set(rr.prev.subarray(0, rr.prevN * 4), 0); rr.both.set(rr.now.subarray(0, rr.nowN * 4), rr.prevN * 4);
-      n = rr.prevN + rr.nowN;
-    }
+    if (from && part && rr.prevN >= 0 && ++rr.n % FULL_EVERY !== 0) n = copyRects();
+    rr.bothN = n;
     if (from) { if (n < 0) stats.full++; else stats.partial++; }
     renderer.clear = from ? function () { if (n < 0) copy(from, map); else if (n > 0) copy(from, map, rr.both, n); } : function () {};
     // ножницы — общий прямоугольник подвижных: вылезшее за него не рисуется, значит и стирать его потом не нужно
@@ -211,7 +239,7 @@ export function initShadowCache(renderer, scene, light, opt = {}) {
     // [perf] частичная копия статики (false — всегда всю карту; для замеров и на случай сбоев)
     get partial() { return partial; }, set partial(v) { partial = !!v; rr.prevN = -1; },
     get cacheTarget() { return cache; },   // для проверок
-    get rects() { return { prev: Array.from(rr.prev.subarray(0, Math.max(0, rr.prevN) * 4)), now: Array.from(rr.now.subarray(0, Math.max(0, rr.nowN) * 4)), union: _u.slice() }; },
+    get rects() { return { prev: Array.from(rr.prev.subarray(0, Math.max(0, rr.prevN) * 4)), now: Array.from(rr.now.subarray(0, Math.max(0, rr.nowN) * 4)), union: _u.slice(), copied: Array.from(rr.both.subarray(0, Math.max(0, rr.bothN) * 4)), frac: rr.frac }; },
     stats, movers,
   };
 }

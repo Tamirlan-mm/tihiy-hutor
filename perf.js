@@ -79,7 +79,7 @@ export const onFps = fn => { fpsSubs.add(fn); return () => fpsSubs.delete(fn); }
 
 // Рисуем каждый k-й вызов браузера, а не «раз в N мс»: на 144 Гц и цели 60 — ровные 72 к/с, на 120 — 60.
 // Отсчёт по времени на таких экранах давал неровный шаг (2-3-2-3 обновления) — картинка дёргалась
-const gate = { div: 1, n: 0, last: 0, est: [], hz: 60, drawn: -1e9 };
+const gate = { div: 1, n: 0, last: 0, est: [], hz: 60, drawn: -1e9, carry: 0 };
 // окно игры не в фокусе (игрок в другой программе, а хутор виден рядом) — хватит и 30 кадров
 let focused = typeof document === 'undefined' || document.hasFocus();
 if (typeof addEventListener === 'function') {
@@ -118,9 +118,16 @@ export function frameGate(now) {
   if (++gate.n % gate.div !== 0) return false;
   // Делитель считается по частоте вызовов браузера. Если видеокарта не успевает (кадр рисуется 25 мс на 60 Гц),
   // вызовы реже, делитель = 1, и выбранные 30 кадров превращаются в 40 — телефон греется как раньше.
-  // Поэтому ещё и по времени: с прошлого рисования должно пройти не меньше шага выбранной частоты (−4 мс запас)
+  // Поэтому ещё и по времени: с прошлого рисования должно пройти не меньше шага выбранной частоты (−4 мс запас).
+  // При делителе 1 — с накопителем: лишек сверх шага переносится на следующий кадр (не больше полшага).
+  // Без него на экране 90 Гц и цели 60 каждый второй вызов (11,1 мс) отбрасывался — выходило ровно 45 к/с;
+  // с ним — 2 кадра из 3, 60 к/с. На 60 и 75 Гц ничего не меняется (кадр не короче шага − 4 мс)
   const cap = capNow();
-  if (cap > 0 && now - gate.drawn < 1000 / cap - 4) { gate.n--; return false; }
+  if (cap > 0) {
+    const step = 1000 / cap, acc = gate.div === 1, el = now - gate.drawn + (acc ? gate.carry : 0);
+    if (el < step - 4) { gate.n--; return false; }
+    gate.carry = acc ? Math.min(step * 0.5, Math.max(0, el - step)) : 0;
+  }
   gate.drawn = now; return true;
 }
 export const gateInfo = () => ({ hz: Math.round(gate.hz), div: gate.div, fps: getFps(), cap: capNow(), focused, idle, calm });

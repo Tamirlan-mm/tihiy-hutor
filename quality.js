@@ -38,6 +38,9 @@ let R = null, SUN = null, frameNo = 0;
 const subs = new Set();
 
 export function getQuality() { return { level, ...PRESETS[level], isTouch, live: { ...live } }; }
+// [perf] для вызова каждый кадр: getQuality() каждый раз создаёт новые объекты, а эти — нет (live только читать)
+export const qualityLevel = () => level;
+export const liveQuality = live;
 export function onQuality(fn) { subs.add(fn); return () => subs.delete(fn); }
 const emit = () => { const q = getQuality(); subs.forEach(f => { try { f(q); } catch (e) { console.warn(e); } }); };
 
@@ -97,11 +100,14 @@ function stepUp() {
 }
 
 /** Раз в кадр, до renderer.render: решает, обновлять ли карту теней, и подстраивает качество. */
-export function qualityFrame(opts = {}) {
+export function qualityFrame(opts) {   // [perf] без «= {}» — иначе новый объект каждый кадр
   if (!R) return;
   frameNo++;
   if (R.shadowMap.enabled && frameNo % live.shadowEvery === 0) R.shadowMap.needsUpdate = true;
-  if (opts.forceShadow) R.shadowMap.needsUpdate = true;
+  if (opts && opts.forceShadow) R.shadowMap.needsUpdate = true;
+  // [perf] noAdapt — кадр почти ничего не рисует (пауза): по таким кадрам не мерим, иначе на пустых кадрах
+  // качество «поднимется» и после паузы игра несколько секунд пойдёт на завышенных настройках
+  if (opts && opts.noAdapt) { adapt.last = 0; adapt.acc = 0; adapt.n = 0; adapt.good = 0; return; }
   const now = performance.now(), dt = now - (adapt.last || now); adapt.last = now;
   if (dt <= 0 || dt > 120 || document.hidden || now < adapt.cool || DBG.frozen) return;   // вкладка спала, загрузка, только что меняли
   adapt.acc += dt; adapt.n++;
