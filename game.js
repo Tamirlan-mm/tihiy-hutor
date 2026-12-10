@@ -4,6 +4,7 @@ import * as SkeletonUtils from './lib/addons/utils/SkeletonUtils.js';
 import * as CH from './character.js';
 import * as X from './content.js';   // пруд и рыбалка, сад, дары леса, улучшения
 import * as SEA from './seasons.js';   // времена года и погода
+import * as BY from './critters.js';   // куры, утки, пчёлы: птичий двор и пасека
 import { SND, setLoop, initAudio, loadAudio, startAudio, sfx, onFootstep, animalCall, updateAudio, paintAudio, bindAudioUI } from './audio.js';
 import { heightAt, buildTerrain, buildForest, buildClouds, updateWorld, spinMill, pathMaterial, pathGeometry, isReserved, RESERVED } from './world.js';
 import { createFire } from './fire.js';
@@ -1080,6 +1081,7 @@ const TASKS = {
 };
 function newTasks() {
   const pool = ['water', 'plant', 'harvest', 'wood', 'sell', 'pet', ...X.taskPool()];
+  pool.push(...BY.taskPool());   // куры, утки, пчёлы
   if (S.animals.some(a => ANIMALS[a.k].product)) pool.push('feed', 'collect');
   if (S.day >= 2) pool.push('cook');
   const pick = new Set(['water']);
@@ -1152,7 +1154,7 @@ function sleep() {
     for (const b of S.bed) { if (b.c && b.w && b.st < 3) { b.st++; b.w = X.stageUp(b); b.t = 0; } else b.w = false; }
     for (const a of S.animals) { a.fed = false; a.ready = 0; a.petted = false; a.milks = 0; }
     SEA.newDay(S);   // погода на день: дождь, гроза, туман, снег (seasons.js)
-    const note = (X.newDay() || '') + noteIn;
+    const note = (X.newDay() || '') + BY.newDay() + noteIn;
     newTasks(); renderTasks(); for (let i = 0; i < MAX_BEDS; i++) refreshBed(i);
     const w = IN.inside ? IN.wakeSpot() : null;   // в доме просыпаемся у кровати
     const lying = CH.playerMode() === 'lie';      // легли в кровать — утром встаём с неё
@@ -1198,6 +1200,7 @@ function renderShop() {
   }
   X.shopRows(shopTab, rows, row, reg);
   SEA.shopRows(shopTab, rows);   // сезонные цены и подсказки
+  BY.shopRows(shopTab, rows, row, reg);
   body.innerHTML = rows.map(r => r.html).join('');
   body.querySelectorAll('[data-fn]').forEach(b => b.onclick = () => { shopFns[b.dataset.fn](); updateBar(); updateHud(); renderShop(); save(); });
 }
@@ -1216,6 +1219,7 @@ function updateBar() {
   h += `<div class="chip static">Дрова <small>${S.prod.wood || 0}</small></div>`;
   if (S.feed) h += `<div class="chip static">Сено <small>${S.feed}</small></div>`;
   h += X.barChips();
+  h += BY.barChips();
   const goods = Object.values(S.crops).reduce((a, b) => a + b, 0) + Object.keys(S.prod).reduce((a, k) => a + (k !== 'wood' && PRODUCTS[k] ? S.prod[k] || 0 : 0), 0);
   if (goods) h += `<div class="chip static">В корзине <small>${goods}</small></div>`;
   h += IN.barChips();
@@ -1368,6 +1372,7 @@ function frameInner() {
       menuCamera(dt);
       sky.position.copy(camera.position); stars.position.copy(camera.position);
       updateLight(MENU_HOUR); updateWorld(dt, ENV); decor.update(dt, ENV); updateAnimals(dt, 0); updateMenuPreview(dt);
+      BY.update(dt, 0);
       updateStyle(dt, ENV); amb.update(dt, ENV);
       LIFE.update(dt, ENV);   // [gfx]
       SEA.frame(dt, ENV, true);   // сезон (seasons.js)
@@ -1392,6 +1397,7 @@ function frameInner() {
   }
   if (S.rain > 0) S.rain -= gdt;
   updatePlayer(dt); updateAnimals(dt, gdt); X.update(dt, gdt);
+  BY.update(dt, gdt);   // куры, утки, пчёлы
   currentTarget = findTarget(); updatePrompt();
   // камера
   const pp = P.g.position;
@@ -1576,11 +1582,14 @@ const HELP_HTML = `<p>Подходи к вещам и жми <b>E</b>, проб�
   <p><b>Хутор живёт сам.</b> Трава приминается под ногами, на бегу из-под ног летит пыль, а после дождя — брызги. Постой без дела — герой потянется или посмотрит на небо. Корова и овца ложатся отдохнуть, а ночью спят; подойдёшь — встанут. Над поляной пролетают птицы, в сумерках у дома носятся летучие мыши, в пруду плещется рыба, бабочки садятся на цветы.</p>
   <p><b>Времена года.</b> Каждые 7 дней — новый сезон: весна, лето, осень, зима (сезон виден у часов). Весной сады цветут и грядки растут чуть быстрее. Летом много бабочек и бывают грозы. Осенью листва желтеет и опадает, а урожай с грядок на ярмарке дороже на четверть. Зимой лежит снег, у берегов пруда лёд (середина открыта — рыба клюёт): обычные грядки растут вдвое медленнее, в парнике — как летом; шерсть и молоко дороже.</p>
   <p><b>Погода.</b> Прогноз на сегодня и завтра — в утренней сводке. Дождь и гроза сами поливают грядки; после дождя бывает радуга. По утрам случаются густые туманы, зимой — снегопады.</p>
+  <p><b>Куры.</b> Курятник — у загона. Насыпь курам зерна в кормушку (зерно продаётся в лавке, подойдёт и пшеница): днём каждая покормленная курица уйдёт в курятник и снесёт яйцо, а выйдет с песней. Яйца собирай в гнезде сбоку курятника — продавай или готовь из них омлет, блины и медовик. Не бегай среди кур — разбегутся с криком. Вечером куры сами уходят на насест. В лавке есть и петух: поёт на рассвете, и с ним куры несутся с утра.</p>
+  <p><b>Утки.</b> Живут на пруду: плавают, ныряют «свечкой», выходят погреться на берег. Покорми их с северного берега зерном, пшеницей или хлебом из печи. Сытая утка, чистя перья на берегу, иногда роняет перо — подними его, утиные перья берут в лавке.</p>
+  <p><b>Пчёлы.</b> Улей покупается в лавке («Хозяйство») и встаёт на пасеке за садом. Раз в три дня в нём созревает мёд: окури улей дымарём, достань рамку — получишь две-три банки. Если в саду есть взрослые деревья, мёда больше. Из мёда — блины, медовик и сбитень.</p>
   <p><b>Улучшения.</b> В лавке можно удобрить грядки, провести капельный полив, поставить парники, дождеватель, кормушку и купить удочку получше.</p>
   <p><b>Сохранение.</b> Игра сохраняется сама каждые несколько секунд и когда ложишься спать. Сохранить вручную и выйти в меню — через Esc или кнопку меню.</p>
   <p><b>Графика и нагрев.</b> Игра сама подбирает графику под устройство («авто»): на телефоне — экономный режим и 30 кадров. Если телефон или ноутбук греется — в паузе выбери «Кадры: 30» или графику пониже; выбор запоминается. Пока открыта лавка или другое окно, игра сама рисует не чаще 30 кадров.</p>`;
 const CREDITS_HTML = `<p>Игра сделана для отдыха. Все готовые ресурсы — под лицензией CC0 (общественное достояние).</p>
-  <p><b>3D-модели:</b> Quaternius — паки Crops (с апельсином и ягодным кустом), Medieval Village, Survival, Stylized Nature MegaKit, Farm Animals, Ultimate Animated Characters, Ultimate House Interior, Fantasy Props MegaKit, Ultimate Food Pack. Пруд, мостки, рыбы, удочка, парники и дождеватель собраны в коде игры.</p>
+  <p><b>3D-модели:</b> Quaternius — паки Crops (с апельсином и ягодным кустом), Medieval Village, Survival, Stylized Nature MegaKit, Farm Animals, Ultimate Animated Characters, Ultimate House Interior, Fantasy Props MegaKit, Ultimate Food Pack. Пруд, мостки, рыбы, удочка, парники и дождеватель собраны в коде игры. Куры, утки, пчёлы, курятник, ульи и подсолнухи — тоже, а их голоса (кудахтанье, кряканье, жужжание) синтезированы прямо в игре.</p>
   <p><b>Анимации героев:</b> Quaternius — Universal Animation Library 1 и 2.</p>
   <p><b>Музыка:</b> «Meadow Thoughts» — écrivain; «Wooden Inn» — indieteur; «Sunset Plains» и «First Light Particles» — yoiyami; «A Small Fire Will Do» — Trex0n (OpenGameArt).</p>
   <p><b>Звуки:</b> Freesound (CC0) — bruno.auzet, Felix Blume, Defelozedd94, HECKFRICKER, Bricklover, aUREa, Breviceps, dhallcomposer, xkeril, gibarroule, Nox_Sound, Fission9, Jofae, el_boss, qubodup, satoristudios3, michaelperfect, Gerent, urupin и другие; OpenGameArt (CC0) — Kenney, qubodup, Fantozzi, isaiah658, kresiek-the-furry. Полный список — CREDITS.md.</p>
@@ -1592,6 +1601,7 @@ if (isTouch) $('keys').textContent = 'Слева — джойстик, спра�
 
 function applyState(d) {
   S = IN.normalize(d); X.migrate(S); IN.leaveInstant();
+  BY.migrate(S);   // птичий двор и пасека: значения по умолчанию для старых сохранений
   SEA.apply(S);   // сезон: значения по умолчанию для старых сохранений, вид мира
   for (const an of animals) scene.remove(an.a.g);
   animals.length = 0;
@@ -1603,6 +1613,7 @@ function applyState(d) {
   makePlayer(); sitting = false; busy = 0; busyFn = null;
   camPos.set(P.g.position.x + Math.sin(camYaw) * 10, 7, P.g.position.z + Math.cos(camYaw) * 10); camLook.copy(P.g.position);
   X.applyState();
+  BY.applyState();
   lastPrompt = ''; updateBar(); renderTasks(); updateHud(); IN.refresh();
 }
 async function startGame(n, d, isNew) {
@@ -1664,6 +1675,13 @@ SEA.init({
   get S() { return S; }, get mode() { return mode; }, get P() { return P; },
 });
 
+// птичий двор и пасека (critters.js)
+BY.init({
+  THREE, scene, camera, inter, colliders, avoid, make, addWind, makeSoilTexture, windU, PRODUCTS, TASKS, PEN, isTouch,
+  actAnim, sfx, toast, popAt, progress, done, updateBar, info, rand, plural, coinsW,
+  get S() { return S; }, get P() { return P; }, get mode() { return mode; }, get dayF() { return dayF; },
+});
+
 /* ---------------- дом изнутри (interior.js) ---------------- */
 const IN = initInterior({
   scene, camera, T, make, loadPack, inter, CROPS, PRODUCTS, SND, coinsW, plural, clockStr, $, fade: $('fade'),
@@ -1694,6 +1712,7 @@ async function boot() {
   await Promise.all(jobs); loaded = TOTAL - 1; tick(); bmark('assets');
   borrowWalk('cow', 'sheep', 'WalkSlow'); borrowWalk('cow', 'pig', 'WalkSlow');
   let t0 = performance.now(); buildWorld(); bmark('buildWorld', t0); t0 = performance.now(); annotateInter(); X.build(); bmark('contentBuild', t0);
+  BY.build();   // курятник, утки, пасека
   SEA.build();   // разметка материалов под сезоны, частицы, радуга, молнии (seasons.js)
   // единый стиль, тёплые окна, живой воздух (style.js, ambient.js)
   scene.traverse(o => { const c = o.children && o.children[0], k = c && { House_1: 1, Mill: 0.6, Stable: 0.55 }[c.name]; if (o.isGroup && k) lightWindows(o, k); });

@@ -24,8 +24,9 @@ const CHAIR = { x: 0.15, z: -1.55, r: -2.3 };   // кресло у камина 
 const ING = {
   carrot: 'морковь', wheat: 'пшеница', lettuce: 'салат', tomato: 'помидоры', corn: 'кукуруза', pumpkin: 'тыква', watermelon: 'арбуз',
   fish: 'рыба', apple: 'яблоки', orange: 'апельсины', mushroom: 'грибы', berry: 'ягоды', milk: 'молоко',
+  egg: 'яйца', honey: 'мёд',   // critters.js
 };
-const ING_PRICE = { fish: 30, apple: 15, orange: 18, mushroom: 22, berry: 9, milk: 40 };   // если цены нет в PRODUCTS
+const ING_PRICE = { fish: 30, apple: 15, orange: 18, mushroom: 22, berry: 9, milk: 40, egg: 9, honey: 48 };   // если цены нет в PRODUCTS
 export const RECIPES = {
   bread:    { name: 'Хлеб',           need: { wheat: 3 } },
   salad:    { name: 'Летний салат',   need: { lettuce: 1, tomato: 1, carrot: 1 } },
@@ -35,6 +36,11 @@ export const RECIPES = {
   mushsoup: { name: 'Грибной суп',    need: { mushroom: 3, milk: 1 } },
   pie:      { name: 'Яблочный пирог', need: { apple: 3, wheat: 2, milk: 1 } },
   mors:     { name: 'Ягодный морс',   need: { berry: 4 } },
+  // птичий двор и пасека (critters.js): яйца и мёд
+  omelet:   { name: 'Омлет',          need: { egg: 3, milk: 1 } },
+  bliny:    { name: 'Блины с мёдом',  need: { egg: 2, milk: 1, wheat: 2, honey: 1 } },
+  medovik:  { name: 'Медовик',        need: { honey: 2, egg: 2, wheat: 2 } },
+  sbiten:   { name: 'Сбитень',        need: { honey: 1, berry: 3 } },
 };
 
 /* ---------------- письма ---------------- */

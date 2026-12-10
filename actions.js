@@ -237,6 +237,9 @@ export function initActions(ctx) {
 }
 export function resize(h) { if (G) FX.setPixelScale(h / (2 * Math.tan(THREE.MathUtils.degToRad(G.camera.fov / 2)))); }
 const world = new THREE.Group(); world.name = 'actions';
+// внешние сценарии (critters.js: куры, утки, пчёлы): addScript(kind, (act, opts, r, H) => сценарий, can(opts)) — как SCRIPTS выше; H — помощники слоя
+const HELP = { key, EASE, mixClip, clearMixes, world, after, FX, PR };
+export function addScript(kind, fn, can) { SCRIPTS[kind] = (act, opts, r) => fn(act, opts, r, HELP); if (can) CAN[kind] = can; }
 
 /* =================================================================
    ДРОВА: топор в колоде → вынуть → поставить полено → замах над
