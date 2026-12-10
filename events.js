@@ -10,6 +10,7 @@ import { DISHES } from './meals.js';
 import { season, wxNow } from './seasons.js';   // [fix:content] сезон и погода: светлячки, гости, купец и ярмарка
 import * as Y from './yard.js';   // [fix:content] подарки-украшения ставит сам игрок (yard.js), а места событий закрыты для расстановки
 import { isGuest, keepRunning, claim } from './coop.js';   // [fix:coop] игра вместе: план дня, приход и уход людей, просьбы и товар решает хозяин; гость показывает по S.ev
+import { claimTurn } from './coop.js';   // [fix4:coop2] покупка у купца и знакомство — по очереди
 
 /* =================================================================
    Гости и события — чтобы дни отличались.
@@ -503,6 +504,7 @@ export function newDay() {
   if (ev.req) addAskTask();
   boost(!!p.fair); fairShow(!!p.fair); propsSync();
   needRestore = true;
+  ev.morn = { d: S.day, t: notes.map(s => String(s).replace(/<[^>]*>/g, '').replace(/[<>"'`\\]/g, '').slice(0, 160)) };   // [fix4:coop2] новости дня простым текстом — и гостю в утреннюю сводку (coop.js morning)
   return notes.length ? `<p>${notes.join(' ')}</p>` : '';
 }
 // люди — по плану и часам (после загрузки или в первом кадре)
@@ -603,7 +605,7 @@ function follow(p, dt) {
     let n = actors.visit;
     if (n && n.def.id !== v.who) { untalk(n); NPC.remove(n); actors.visit = n = null; }   // план переписан (запись та же, другой сосед) — прежнего убираем
     if (ON_VISIT.includes(v.st)) { if (!n && !spawning.visit) spawnVisitor(v, v.st !== 'loading' && v.st !== 'come'); }
-    else if (n && !n._away) leaveVisit(v, '');
+    else if (n && !n._away) byeVisit(v);   // [fix4:coop2] с теми же словами, что у хозяина
     visitLogic(v, dt, m);
   }
   if (mc) {
@@ -656,16 +658,24 @@ function visitLogic(v, dt, m) {
     if (d < 7 && (n._ch = (n._ch ?? 8) - dt) <= 0) { n._ch = rand(14, 22); if (!talking) NPC.say(n, v.accepted ? pick(['Я тут посижу, подожду', 'Хорошо у тебя, тихо', 'Не торопись, я не спешу']) : pick(['Иди сюда, разговор есть!', 'Подойди-ка, соседушка', 'Есть к тебе просьба небольшая']), 3.2); }
     const wet = !v.welcome && !v.gift && wetNow();   // [fix:content] под дождём на лавке не сидят (кто пришёл с подарком — дождётся)
     if ((m >= visitEnd(v) || wet) && !isGuest()) {   // [fix:coop] уходит по часам и погоде хозяина
-      if (v.accepted && EV().req && EV().req.who === v.who) {
-        const r = EV().req; r.where = 'box'; r.until = G.S.day + 1; updateAskTask();
-        leaveVisit(v, wet ? 'Ой, дождь! Побегу домой. Если что — оставь в почтовом ящике у дороги' : 'Пора мне! Если что — оставь в почтовом ящике у дороги', true);
-        G.toast(`${def.short} ушл${def.f ? 'а' : 'ёл'} домой${wet ? ' от дождя' : ''}. Просьбу можно оставить в почтовом ящике у дороги до завтрашнего вечера`);
-      } else leaveVisit(v, wet ? 'Ой, дождь собирается! Побегу-ка домой, загляну в другой раз' : def.f ? 'Не дождалась… Загляну в другой раз!' : 'Не дождался… Загляну в другой раз!');
+      v.bye = wet ? 'rain' : 'late';   // [fix4:coop2] почему ушёл — в плане: гость скажет и покажет то же (follow → byeVisit)
+      if (v.accepted && EV().req && EV().req.who === v.who) { const r = EV().req; r.where = 'box'; r.until = G.S.day + 1; updateAskTask(); }
+      byeVisit(v);
     }
   } else if ((v.st === 'thanked' || v.st === 'declined') && !isGuest()) {   // [fix:coop]
     n._lt = (n._lt ?? v.leaveT ?? 4) - dt;
-    if (n._lt <= 0 && !talking) leaveVisit(v, v.st === 'thanked' ? 'Ну, пойду. Спасибо тебе!' : 'Ну, бывай!');
+    if (n._lt <= 0 && !talking) { v.bye = v.st; byeVisit(v); }   // [fix4:coop2]
   }
+}
+// [fix4:coop2] прощание соседа — одни слова у хозяина и у гостя (причину v.bye пишет хозяин). Ушёл с принятой просьбой — подсказка про ящик
+function byeVisit(v) {
+  const def = PEOPLE[v.who], b = v.bye, wet = b === 'rain', r = EV().req;
+  if (b === 'thanked' || b === 'declined') return leaveVisit(v, b === 'thanked' ? 'Ну, пойду. Спасибо тебе!' : 'Ну, бывай!');
+  if (b !== 'rain' && b !== 'late') return leaveVisit(v, '');
+  if (v.accepted && r && r.who === v.who) {
+    leaveVisit(v, wet ? 'Ой, дождь! Побегу домой. Если что — оставь в почтовом ящике у дороги' : 'Пора мне! Если что — оставь в почтовом ящике у дороги');
+    G.toast(`${def.short} ${def.f ? 'ушла' : 'ушёл'} домой${wet ? ' от дождя' : ''}. Просьбу можно оставить в почтовом ящике у дороги до завтрашнего вечера`);
+  } else leaveVisit(v, wet ? 'Ой, дождь собирается! Побегу-ка домой, загляну в другой раз' : def.f ? 'Не дождалась… Загляну в другой раз!' : 'Не дождался… Загляну в другой раз!');
 }
 // уйти назад по своему пути: от ближайшей к человеку точки — к началу дороги
 function retreat(n, path, then) {
@@ -911,7 +921,7 @@ function talkVisitor(v) {
   const n = actors.visit; if (!n) return;
   const p = PEOPLE[v.who], ev = EV();
   talkPose(n);
-  if (!ev.met.includes(v.who)) { ev.met.push(v.who); ev.stats.guests++; }
+  if (!ev.met.includes(v.who)) claimTurn('met', () => { if (!ev.met.includes(v.who)) { ev.met.push(v.who); ev.stats.guests++; } });   // [fix4:coop2] знакомство считаем один раз, даже если разговор открыли оба
   // знакомство или подарок по желанию
   if ((v.welcome || v.gift) && !v.given) {
     const gift = v.welcome ? { seeds: { lettuce: 2, tomato: 1 }, coins: 15 } : (v.gv || (v.gv = wishGift(v.who)));   // [fix:coop] подарок решён заранее (spawnVisitor у хозяина) — один на всех
@@ -988,7 +998,7 @@ function talkCast(k) {
       [{ t: 'Дать монетку (5)', cls: 'honey', dis: G.S.coins < 5, fn: () => { G.S.coins -= 5; G.sfx('coins', 0.4); G.popAt(n.g.position.x, 2.1, n.g.position.z, '♥'); NPC.say(n, 'Благодарствую! Эх, раз!', 3); G.updateHud(); } }, { t: 'Пока!', cls: 'ghost' }]);
     return;
   }
-  if (!ev.met.includes(k)) ev.met.push(k);
+  if (!ev.met.includes(k)) claimTurn('met', () => { if (!ev.met.includes(k)) ev.met.push(k); });   // [fix4:coop2] список знакомых пополняют по очереди (по сети он идёт целиком)
   // просьба этого соседа ещё не выполнена — можно отдать прямо на ярмарке
   const r = ev.req;
   if (r && r.who === k && !r.delivered) {
@@ -1055,7 +1065,10 @@ function openTrade(kind, keepIntro) {
 function owned(it) { const ev = EV(); return (it.k === 'decor' && ev.decor.includes(it.id)) || (it.k === 'recipe' && ev.recipes.includes(it.id)); }
 function buy(it, n, then) {
   const S = G.S; if (!it || it.n <= 0 || owned(it) || S.coins < it.price) return;
-  claim('buy' + it.k + (it.id || ''), () => { buyNow(it, n); if (then) then(); }, then);   // [fix:coop] последний товар берёт кто-то один
+  claimTurn('shop', () => {   // [fix4:coop2] по очереди (как лавка): второй покупает, если товар ещё остался, — без ложного «успел раньше»
+    if (it.n <= 0 || owned(it)) G.toast('Этот товар уже купили'); else if (G.S.coins < it.price) G.toast('Монет уже не хватает'); else buyNow(it, n);
+    if (then) then();
+  }, then);
 }
 function buyNow(it, n) {
   const S = G.S; if (it.n <= 0 || owned(it) || S.coins < it.price) return;

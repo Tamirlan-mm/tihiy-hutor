@@ -68,6 +68,7 @@ const C = {
   allDay: 0,              // день, за который уже показали «все дела сделаны»
   // [fix:coop] «кто первый» (claim): хозяин — замки key -> { who, until }; гость — ждущие ответа n -> { fn, no, t }
   locks: new Map(), clWait: new Map(), clSeq: 0,
+  turnDone: new Set(),        // [fix4:coop2] ключи «по очереди» (claimTurn), сделанное по которым ещё не разослано
   clkNext: null, clkDay: 0,   // часы нового дня, пришедшие раньше изменений (гость); день последних разосланных часов (хозяин)
 };
 
@@ -165,6 +166,59 @@ export function claim(key, fn, no) {
   send(C.host, { t: 'cl', n, k: key });
 }
 function claimTimeouts(now) { for (const [n, w] of C.clWait) if (now - w.t > 4000) { C.clWait.delete(n); claimNo(-1, w.no); } }
+/* [fix4:coop2] «по очереди» (claimTurn): то, что могут сделать оба, но не в один и тот же миг, — купить или продать в лавке и у купца,
+   поставить или убрать вещь во дворе, собрать урожай, покормить, подоить. Списки (утки, животные, двор) по сети идут целиком,
+   а монеты и запасы — приращениями: сделай двое это одновременно — вещь одного пропадёт, а заплатят оба (или урожай достанется дважды).
+   Поэтому второй ждёт, пока изменение первого дойдёт до него (обычно доли секунды), и делает своё уже по новому состоянию:
+   fn сама проверяет, хватает ли монет, мест и запаса, не собрали ли уже. Замок тот же, что у claim (у хозяина), только держится
+   не 3 с, а пока изменения взявшего не разосланы: хозяин снимает свой после ближайшей рассылки (tick), гость шлёт «cu» следом
+   за своими изменениями. Не дождались за TURN_MS — no() и подсказка. Один, без комнаты, — сразу, как раньше. */
+const TURN_MS = 6000, TURN_RETRY = 120;
+export function claimTurn(key, fn, no) {
+  if (!C.role) { fn(); return; }
+  key = String(key);
+  const t0 = performance.now();
+  const run = () => { C.turnDone.add(key); fn(); };
+  const again = w => { if (!C.role) return; if (performance.now() - t0 < TURN_MS) setTimeout(attempt, TURN_RETRY); else claimNo(w, no); };
+  const attempt = () => {
+    if (!C.role) return;   // пока ждали, комната закрылась — в своём хуторе чужое не делаем
+    if (C.role === 'host') { const w = lockFor(key, 0); if (w < 0) run(); else again(w); return; }
+    if (!C.ready || !C.host) { claimNo(-1, no); return; }
+    const n = ++C.clSeq; C.clWait.set(n, { fn: run, no, t: performance.now(), k: key, turn: again });
+    send(C.host, { t: 'cl', n, k: key });
+  };
+  attempt();
+}
+// сделанное по очереди уже разослано (tick, сразу после flushOps) — замок свободен
+function turnRelease() {
+  if (C.role === 'host') { for (const k of C.turnDone) { const L = C.locks.get(k); if (L && L.who === 0) C.locks.delete(k); } C.turnDone.clear(); return; }
+  const wait = new Set(); for (const w of C.clWait.values()) if (w.k) wait.add(w.k);   // по этому ключу ещё ждём ответа (двойной щелчок) — замок пока держим
+  const ks = [...C.turnDone].filter(k => !wait.has(k)); if (!ks.length) return;
+  for (const k of ks) C.turnDone.delete(k);
+  send(C.host, { t: 'cu', k: ks });
+}
+/* [fix4:coop2] кнопка лавки в игре вместе: покупки и продажи — по очереди (claimTurn 'shop'). Пока ждали очереди, другой игрок мог купить
+   или продать то же самое, а сам игрок — щёлкнуть дважды. Поэтому, если ждали, лавку рисуем заново по нынешнему S и жмём ту же кнопку
+   свежей лавки (в ней числа и цены — на сейчас), если это тот же товар с той же ценой и кнопка не погасла; иначе — подсказка.
+   Без ожидания (один, или хозяину никто не мешает) — сразу, как раньше. */
+const btnSig = b => {
+  const r = b && b.closest('.row'), n = r && r.querySelector('.n b'); let s = '';
+  if (n) for (const x of n.childNodes) if (x.nodeType === 3) s += x.textContent;   // имя без мелкой приписки («есть 3»)
+  return s.trim() + '|' + (b ? b.textContent.trim() : '');
+};
+export function shopClick(b, run, rerender) {
+  const id = b.dataset.fn;
+  if (!C.role) { run(id); return; }
+  const sig = btnSig(b); let now = true;
+  claimTurn('shop', () => {
+    if (now) { run(id); return; }
+    rerender();
+    const nb = document.querySelector(`#shopBody [data-fn="${id}"]`);
+    if (nb && !nb.disabled && btnSig(nb) === sig) run(id);
+    else G.toast(`Пока ты ${verb(G.S.look, 'выбирала', 'выбирал')}, в лавке всё поменялось — глянь ещё раз`);
+  });
+  now = false;
+}
 
 // пока шли к грядке или животному и делали дело, его мог сделать другой игрок: тогда второй раз не делаем
 const GONE = { plant: 'Тут уже посадили — или семена этого вида кончились', water: 'Эту грядку уже полили', harvest: 'Урожай с этой грядки уже собрали',
@@ -185,7 +239,9 @@ function stillOk(kind, t) {
 }
 export function guardAct(fn, kind, t) {
   if (!C.role || !fn || !t || !GONE[kind] || (t.bed === undefined && !t.animal)) return fn;
-  return () => { if (stillOk(kind, t)) fn(); else G.toast(GONE[kind]); };
+  // [fix4:coop2] по очереди: двое у одной грядки или коровы в один миг — второй проверяет уже после первого (урожай и молоко не дважды)
+  const key = t.bed !== undefined ? 'bed' + t.bed : 'an' + t.animal.idx;
+  return () => claimTurn(key, () => { if (stillOk(kind, t)) fn(); else G.toast(GONE[kind]); });
 }
 
 /* ---------------- состояние: снимок, разница, применение ---------------- */
@@ -507,6 +563,7 @@ function onGuestData(conn, m) {
   g.heard = performance.now();
   if (m.t === 'p') { m.i = g.id; pushPose(g.R, m); bcast(m, g.id); }
   else if (m.t === 'cl') { if (Number.isInteger(m.n) && typeof m.k === 'string' && CLAIM_RE.test(m.k)) { const w = lockFor(m.k, g.id); send(conn, { t: 'clr', n: m.n, ok: w < 0, w }); } }   // [fix:coop] «кто первый»
+  else if (m.t === 'cu') { if (Array.isArray(m.k)) for (const k of m.k.slice(0, 20)) { const L = typeof k === 'string' ? C.locks.get(k) : null; if (L && L.who === g.id) C.locks.delete(k); } }   // [fix4:coop2] гость разослал сделанное по очереди — замок свободен (его ops пришли раньше)
   else if (m.t === 'ops' && Array.isArray(m.ops)) {
     const ops = m.ops.slice(0, 600).filter(o => validOp(o) && !HOST_ONLY.has(o[0][0])); if (!ops.length) return;   // [fix:coop] день и погоду ведёт только хозяин
     applyOps(ops, g.id);
@@ -612,7 +669,7 @@ function onHostData(m) {
     case 'p': if (m.i !== C.myId) { const R = C.remotes.get(m.i); if (R) pushPose(R, m); } break;
     case 'ops': if (Array.isArray(m.ops)) applyOps(m.ops, m.f); break;
     case 'clk': onClock(m); break;
-    case 'clr': { const w = C.clWait.get(m.n); if (w) { C.clWait.delete(m.n); if (m.ok === true) w.fn(); else claimNo(Number.isInteger(m.w) ? m.w : -1, w.no); } break; }   // [fix:coop]
+    case 'clr': { const w = C.clWait.get(m.n); if (w) { C.clWait.delete(m.n); if (m.ok === true) w.fn(); else if (w.turn && Number.isInteger(m.w) && m.w >= 0) w.turn(m.w); else claimNo(Number.isInteger(m.w) ? m.w : -1, w.no); } break; }   // [fix:coop]; [fix4:coop2] «по очереди» — ждём и спрашиваем снова
     case 'an': if (Array.isArray(m.a) && m.a.length <= 500 && m.a.every(Number.isFinite)) C.anim = m.a; break;
     case 'join': if (m.i !== C.myId) { const look = cleanLook(m.look), R = addRemote(m.i | 0, cleanName(m.name) || defName(look, false), look); G.toast(`${R.name} ${verb(look, 'пришла', 'пришёл')} на хутор`); renderBadge(); renderPause(); } break;
     case 'leave': { const R = C.remotes.get(m.i); if (R) { G.toast(m.why === 'lost' ? `${R.name}: связь прервалась` : `${R.name} ${verb(R.look, 'ушла', 'ушёл')} с хутора`); removeRemote(m.i); renderBadge(); renderPause(); } break; }
@@ -645,7 +702,10 @@ function morning() {
   setTimeout(() => {   // [fix:coop] время нового дня уже стоит (applyOps) — здесь только затемнение и сводка с погодой
     f.style.opacity = '0';
     let wx = ''; try { wx = G.SEA.morningNote(); } catch (e) { /* без прогноза */ }
-    G.info(`Утро, день ${G.S.day}`, `<p>${esc(C.hostName)} ${verb(C.remotes.get(0) && C.remotes.get(0).look, 'легла', 'лёг')} спать — на хуторе наступило утро. Политые грядки за ночь подросли, дела на день — новые.</p>${wx}`);
+    // [fix4:coop2] новости дня, как у хозяина: письмо в доме (S.house.mail) и события (ярмарка, посылка, гость, ящик — S.ev.morn, events.js newDay)
+    const S = G.S, mo = S.ev && S.ev.morn, news = isObj(mo) && mo.d === S.day && Array.isArray(mo.t) ? mo.t.filter(x => typeof x === 'string').map(esc).join(' ') : '';
+    const mail = S.house && S.house.mail ? '<p>На столе в доме ждёт письмо.</p>' : '';
+    G.info(`Утро, день ${G.S.day}`, `<p>${esc(C.hostName)} ${verb(C.remotes.get(0) && C.remotes.get(0).look, 'легла', 'лёг')} спать — на хуторе наступило утро. Политые грядки за ночь подросли, дела на день — новые.</p>${mail}${wx}${news ? `<p>${news}</p>` : ''}`);
   }, 900);
 }
 // связь потеряна или хозяин закрыл комнату: гость — в главное меню
@@ -662,7 +722,7 @@ export function leave(why) {
   if (role === 'guest' && C.host) send(C.host, { t: 'bye' });
   for (const id of [...C.remotes.keys()]) removeRemote(id);
   C.role = null; C.peer = null; C.host = null; C.guests.clear(); C.base = null; C.ready = false; C.queue = []; C.anim = null; C.code = ''; C.hostSpeed = 1; C.joining = null;
-  C.locks.clear(); C.clWait.clear(); C.clkNext = null;   // [fix:coop]
+  C.locks.clear(); C.clWait.clear(); C.clkNext = null; C.turnDone.clear();   // [fix:coop], [fix4:coop2]
   if (peer) setTimeout(() => { try { peer.destroy(); } catch (e) { /* уже */ } }, 400);   // «до свидания» успеет уйти
   renderBadge(); renderPause();
   return role;
@@ -718,6 +778,7 @@ function tick() {
       if (C.tickN % 10 === 0) sendClock();
     }
   }   // хозяин один: ничего не шлём (базу освежит приход гостя)
+  if (C.turnDone.size) turnRelease();   // [fix4:coop2] после рассылки: сделанное по очереди у всех — замок свободен
   if (C.clWait.size) claimTimeouts(now);   // [fix:coop]
   // молчание — связь потеряна
   if (C.role === 'host') { for (const g of [...C.guests.values()]) if (now - g.heard > LOST_MS) dropGuest(g.id, 'lost'); }
@@ -1068,6 +1129,6 @@ export function init(ctx) {
     get role() { return C.role; }, get code() { return C.code; }, get ready() { return C.ready; }, C,
     players: () => [...C.remotes.values()].map(R => ({ id: R.id, name: R.name, loaded: !!R.inst, visible: !!(R.inst && R.inst.g.visible), key: R.key, x: R.inst ? r2(R.inst.g.position.x) : null, z: R.inst ? r2(R.inst.g.position.z) : null })),
     openRoom, leave, tick, diff: () => (C.base ? diffS() : null), normCode,
-    fingerprint, validState, validOp, applyOps, payTasks: () => payTasks(), claim,
+    fingerprint, validState, validOp, applyOps, payTasks: () => payTasks(), claim, claimTurn,   // [fix4:coop2] claimTurn
   };
 }

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import * as CM from './craftmodels.js';
+import { claimTurn } from './coop.js';   // [fix4:coop2] игра вместе: двор меняют по очереди
 
 /* =================================================================
    Украшения двора: покупаешь в лавке (вкладка «Двор») или делаешь на
@@ -156,6 +157,17 @@ export function startPlace(id, opt = {}) {
 function confirm() {
   if (!place) return;
   if (!place.ok) { G.sfx('click', 0.3); G.toast(`Здесь нельзя: ${place.why}`); return; }
+  const p0 = place, at = [p0.x, p0.z, p0.r];
+  claimTurn('yard', () => { if (place === p0 && yardStill(p0)) { [p0.x, p0.z, p0.r] = at; confirmNow(); } });   // [fix4:coop2] по очереди: второй ставит, когда вещь первого уже в его S.craft.yard
+}
+// [fix4:coop2] пока ждали очереди, другой игрок мог поставить последнюю такую вещь из запаса или переставить / убрать эту
+function yardStill(p) {
+  if (p.moving ? st().yard.includes(p.moving.rec) && keyOf(p.moving.rec) === p.moving.key : (st().inv[p.id] || 0) > 0) return true;
+  p.g.removeFromParent(); place = null; closePanel();
+  G.toast(p.moving ? 'Это украшение уже переставили или убрали' : `${YARD[p.id].name}: в запасе больше нет — уже поставили`);
+  G.updateBar(); return false;
+}
+function confirmNow() {
   const p = place, rec = p.moving ? p.moving.rec : { id: p.id, x: 0, z: 0, r: 0, s: p.seed };
   rec.x = +p.x.toFixed(2); rec.z = +p.z.toFixed(2); rec.r = +p.r.toFixed(3);
   if (!p.moving) { st().yard.push(rec); st().inv[p.id] = Math.max(0, (st().inv[p.id] || 0) - 1); }
@@ -179,6 +191,9 @@ export function cancel(silent) {
 }
 function store() {   // убрать переставляемое в запас
   if (!place || !place.moving) return;
+  const p0 = place; claimTurn('yard', () => { if (place === p0 && yardStill(p0)) storeNow(); });   // [fix4:coop2] по очереди, как и «Поставить»
+}
+function storeNow() {
   const rec = place.moving.rec, i = st().yard.indexOf(rec); if (i >= 0) st().yard.splice(i, 1);
   st().inv[rec.id] = (st().inv[rec.id] || 0) + 1;
   place.g.removeFromParent(); place = null; closePanel();

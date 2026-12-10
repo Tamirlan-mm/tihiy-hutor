@@ -731,7 +731,7 @@ export function initInterior(G) {
   /* ---------------- лавка и пояс ---------------- */
   function dishItems() {
     const s = S(), a = [];
-    for (const id in s.dishes) if (s.dishes[id] > 0 && RECIPES[id]) a.push([RECIPES[id].name, s.dishes[id], dishPrice(id), () => { delete s.dishes[id]; }]);
+    for (const id in s.dishes) if (s.dishes[id] > 0 && RECIPES[id]) a.push([RECIPES[id].name, s.dishes[id], dishPrice(id), () => { const d = S().dishes, n = Math.max(0, d[id] || 0); delete d[id]; return n; }]);   // [fix4:coop2] продаём, сколько есть сейчас, и возвращаем это число (game.js sellItems)
     return a;
   }
   const dishesValue = () => { const s = S(); let v = 0; for (const id in s.dishes) if (RECIPES[id]) v += (s.dishes[id] || 0) * dishPrice(id); return v; };

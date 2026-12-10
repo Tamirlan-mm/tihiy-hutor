@@ -770,7 +770,8 @@ function startAction(kind, dur, fn, t, sp) {
   // ловкость: часть действия игрок ведёт сам (держит E или попадает в зелёную зону)
   const pre = t && t.bed !== undefined ? S.bed[t.bed].c : null;
   skill = SKILLS[kind] ? { ...SKILLS[kind], kind, D, t, on: false, done: false, perfect: false, wasHeld: false, flash: 0 } : null;
-  busyFn = () => { if (fn) fn(); if (skill && skill.perfect) perfectBonus(kind, t, pre); };
+  const sk = skill;   // [fix4:coop2] в игре вместе fn может выполниться чуть позже (по очереди, coop.js guardAct) — «в самый раз» не теряем
+  busyFn = () => { if (fn) fn(); if (sk && sk.perfect) perfectBonus(kind, t, pre); };
   busyFn = CO.guardAct(busyFn, kind, t);   // coop: пока шли и делали, грядку или животное мог опередить другой игрок — тогда не делаем второй раз (coop.js)
 }
 /* ---------------- ловкость в обычных делах (как на рыбалке, только проще и без проигрыша) ----------------
@@ -1202,18 +1203,24 @@ function sellValue() {
   let v = 0; for (const id in S.crops) v += (S.crops[id] || 0) * SEA.sell(id, CROPS[id].sell);
   for (const id in S.prod) v += (S.prod[id] || 0) * SEA.sell(id, PRODUCTS[id].sell); return v + IN.dishesValue();
 }
+// [fix4:coop2] что продать — по нынешнему запасу; take() вычитает из запаса столько, сколько есть сейчас (не меньше 0), и возвращает это число
+const take = (k, id) => () => { const o = S[k], n = Math.max(0, (o && o[id]) || 0); if (n) o[id] -= n; return n; };
+function sellItems() {
+  const items = [];
+  for (const id in S.crops) if (S.crops[id] > 0) items.push([CROPS[id].name, S.crops[id], SEA.sell(id, CROPS[id].sell), take('crops', id)]);
+  for (const id in S.prod) if (S.prod[id] > 0) items.push([PRODUCTS[id].name, S.prod[id], SEA.sell(id, PRODUCTS[id].sell), take('prod', id)]);
+  for (const it of IN.dishItems()) items.push(it);
+  return items;
+}
 function row(name, sub, btn, dis, fn) { return { html: `<div class="row"><div class="n"><b>${name}</b><small>${sub}</small></div><button class="btn${dis ? '' : ' honey'}" ${dis ? 'disabled' : ''} data-fn="${fn}">${btn}</button></div>` }; }
 const shopFns = {};
 function renderShop() {
   const body = $('shopBody'); const rows = []; let k = 0; const reg = (fn) => { const id = 'f' + (k++); shopFns[id] = fn; return id; };
   if (shopTab === 'sell') {
-    const items = [];
-    for (const id in S.crops) if (S.crops[id] > 0) items.push([CROPS[id].name, S.crops[id], SEA.sell(id, CROPS[id].sell), () => { S.crops[id] = 0; }]);
-    for (const id in S.prod) if (S.prod[id] > 0) items.push([PRODUCTS[id].name, S.prod[id], SEA.sell(id, PRODUCTS[id].sell), () => { S.prod[id] = 0; }]);
-    for (const it of IN.dishItems()) items.push(it);
+    const items = sellItems();   // [fix4:coop2]
     if (!items.length) rows.push({ html: '<p>Пока нечего продать. Урожай, молоко, шерсть, дрова, рыбу, фрукты, грибы, ягоды и блюда из печи принимают здесь.</p>' });
-    items.forEach(([n, c, p, clear]) => rows.push(row(`${n} × ${c}`, `по ${coinsW(p)}`, `+${c * p}`, false, reg(() => { S.coins += c * p; S.earned += c * p; clear(); sfx('coins', 0.6); progress('sell'); }))));
-    if (items.length > 1) rows.push(row('Продать всё', '', `+${sellValue()}`, false, reg(() => { const v = sellValue(); S.coins += v; S.earned += v; S.crops = {}; S.prod = { wood: 0 }; S.dishes = {}; sfx('coins', 0.6); progress('sell'); })));
+    items.forEach(([n, c, p, take]) => rows.push(row(`${n} × ${c}`, `по ${coinsW(p)}`, `+${c * p}`, false, reg(() => { const got = take(); if (!(got > 0)) return; S.coins += got * p; S.earned += got * p; sfx('coins', 0.6); progress('sell'); }))));
+    if (items.length > 1) rows.push(row('Продать всё', '', `+${sellValue()}`, false, reg(() => { let v = 0; for (const it of sellItems()) v += it[3]() * it[2]; if (!(v > 0)) return; S.coins += v; S.earned += v; sfx('coins', 0.6); progress('sell'); })));   // [fix4:coop2] вычитанием, без обнуления словарей
   } else if (shopTab === 'seeds') {
     rows.push({ html: '<p>Пакетик — 1 грядка. Полить можно раз в стадию; спелое собирай.</p>' });
     for (const id of CROP_IDS) { const c = CROPS[id]; if (c.rare) continue;   /* редкие семена — у купца и от соседей (events.js) */ rows.push(row(`${c.name} <small style="font-weight:600;color:#6c7560">есть ${S.seeds[id] || 0}</small>`, `продаётся по ${c.sell} · растёт ${Math.round(c.grow * 3 / 60 * 10) / 10} мин`, `${c.seed} ×1`, S.coins < c.seed, reg(() => { S.coins -= c.seed; S.seeds[id] = (S.seeds[id] || 0) + 1; sfx('click', 0.4); }))); }
@@ -1231,7 +1238,7 @@ function renderShop() {
   CR.shopRows(shopTab, rows, row, reg);   // вкладка «Двор» (crafts.js → yard.js)
   EV.shopRows(shopTab, rows, row, reg);   // ярмарка: цены выше
   body.innerHTML = rows.map(r => r.html).join('');
-  body.querySelectorAll('[data-fn]').forEach(b => b.onclick = () => { shopFns[b.dataset.fn](); updateBar(); updateHud(); renderShop(); save(); });
+  body.querySelectorAll('[data-fn]').forEach(b => b.onclick = () => CO.shopClick(b, id => { shopFns[id](); updateBar(); updateHud(); renderShop(); save(); }, renderShop));   // [fix4:coop2] в игре вместе — по очереди и по свежей лавке (coop.js)
 }
 function info(title, html) { $('infoT').textContent = title; $('infoB').innerHTML = html; $('info').classList.add('show'); }
 $('infoOk').onclick = () => $('info').classList.remove('show');
