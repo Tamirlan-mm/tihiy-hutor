@@ -190,11 +190,15 @@ export const layer = {
     if (cur && PL.mode === 'action') { cur.t += dt; cur.update(dt, r, cur.t); }
     else if (meal && PL.mode === 'sit') { meal.t += dt; meal.s.update(dt, r, meal.t); }
     else idleLook(dt, r, PL);
+    if (POSE_HOOK) POSE_HOOK(dt, r, PL);   // [gfx] позы ожидания и наклоны на ходу (alive.js)
     r.seal();
     FX.update(dt, G && G.camera);
     for (let i = loose.length - 1; i >= 0; i--) if (loose[i](dt) === false) loose.splice(i, 1);
   },
 };
+// [gfx] крючки живости (alive.js): движения героя и животных поверх готовых
+let POSE_HOOK = null, ANIMAL_HOOK = null;
+export function setLifeHooks(pose, animal) { POSE_HOOK = pose; ANIMAL_HOOK = animal; }
 // ужин за столом (meals.js): идёт, пока герой сидит
 let meal = null;
 export function startMeal(id, at, face, onEnd) { endMeal(); meal = { s: makeMeal(id, at, face, world), t: 0, onEnd }; }
@@ -526,6 +530,7 @@ function legIK(an) {
     if (ang > 1e-4) { _ln.crossVectors(ac, at).normalize(); rotBoneW(up, _ln, ang); }
   }
 }
+const PRE_BONES = ['Body', 'FrontUpLegL', 'FrontLowLegL', 'FrontUpLegR', 'FrontLowLegR', 'BackUpLegL', 'BackLowLegL', 'BackUpLegR', 'BackLowLegR'];   // [gfx]
 export const TUNE = { graze: { cow: 1.6, sheep: 1.3, pig: 0.9, horse: 1.6 }, parts: [0.35, 0.45, 0.2] };
 const ANIM_LOOK = { cow: 1, sheep: 1, pig: 0.8, horse: 1 };
 export function animalPost(an, dt, walking) {
@@ -533,6 +538,7 @@ export function animalPost(an, dt, walking) {
   const x = an._x || (an._x = { tail: Math.random() * 6, flick: rand(2, 6), flickA: 0, graze: 0, grazeW: 0, grazeT: rand(4, 14), look: 0, lookYaw: 0, pet: 0, eat: 0, chew: 0, ear: 0 });
   const g = an.a.g, P = G && G.P && G.P.g;
   const neck = bone(an, 'Neck'), head = bone(an, 'Head'), shoulders = bone(an, 'Shoulders'), tails = [1, 2, 3, 4].map(i => bone(an, 'Tail' + i));
+  for (const n of PRE_BONES) bone(an, n);   // [gfx] корпус и ноги — тоже до мировых матриц, иначе IK ног считает от позы прошлого кадра и подгиб лёжа копится
   g.updateMatrixWorld(true);
   const ry = g.rotation.y, F = V(Math.sin(ry), 0, Math.cos(ry)), pitchAx = V().crossVectors(_up, F).normalize();
   // --- ноги: двухзвенный IK до кости-копыта (в исходной анимации копыта ведут «цели», а голени до них
@@ -584,6 +590,7 @@ export function animalPost(an, dt, walking) {
     h.scale.setScalar(Math.max(0.05, 1 - k * 0.92));
     if (k >= 1) { h.removeFromParent(); x.hay = null; }
   }
+  if (ANIMAL_HOOK) ANIMAL_HOOK(an, dt, walking, x, F, pitchAx, bone, rotBoneW);   // [gfx] лечь, подпрыгнуть, порыться, отогнать мух (alive.js)
   sealTouched();
 }
 

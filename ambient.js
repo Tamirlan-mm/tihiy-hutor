@@ -241,16 +241,20 @@ export function initAmbient(ctx) {
   }
 
   /* ---------- бабочки: два крыла машут в шейдере, летают по лугу ---------- */
+  // [gfx] садятся на цветы: летят к цветку, сидят, медленно раскрывая и складывая крылья, перелетают к соседнему
   function buildButterflies(n) {
     const geo = new THREE.BufferGeometry();
     // два крыла: x<0 и x>0, вершины на оси (x=0) неподвижны
     geo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0.05, -0.11, 0, 0.07, -0.09, 0, -0.06, 0, 0, -0.03, 0, 0, 0.05, 0.11, 0, 0.07, 0.09, 0, -0.06, 0, 0, -0.03], 3));
     geo.setIndex([0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6]); geo.computeVertexNormals();
+    const rest = new THREE.InstancedBufferAttribute(new Float32Array(n), 1); rest.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('aRest', rest);   // 0 — летит, 1 — сидит на цветке
     const mat = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
     mat.onBeforeCompile = sh => {
       sh.uniforms.uTime = U.uTime;
-      sh.vertexShader = 'uniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
-        float ph = uTime * 16. + float(gl_InstanceID) * 2.1; float fl = sin(ph) * .9 + .25;
+      sh.vertexShader = 'uniform float uTime;\nattribute float aRest;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+        float id = float(gl_InstanceID);
+        float fl = mix(sin(uTime * 16. + id * 2.1) * .9 + .25, 1.05 + sin(uTime * 1.6 + id * 2.1) * .5, aRest);
         float side = sign(transformed.x); float ax = abs(transformed.x);
         transformed.y = ax * sin(fl); transformed.x = side * ax * cos(fl);`);
     };
@@ -260,26 +264,63 @@ export function initAmbient(ctx) {
     const B = [];
     for (let i = 0; i < n; i++) {
       const a = Math.random() * 6.28, r = rand(4, 27);
-      B.push({ x: Math.cos(a) * r, z: Math.sin(a) * r, y: rand(0.5, 1.4), h: Math.random() * 6.28, sp: rand(0.8, 1.4), t: Math.random() * 10, tx: 0, tz: 0 });
+      B.push({ x: Math.cos(a) * r, z: Math.sin(a) * r, y: rand(0.5, 1.4), h: Math.random() * 6.28, sp: rand(0.8, 1.4), t: Math.random() * 10, f: -1, sit: 0, rest: 0, seek: rand(2, 8) });
       im.setColorAt(i, cols[i % cols.length]);
     }
     root.add(im);
+    // ближний к точке цветок (случайный из нескольких ближних)
+    const pickFlower = (x, z, far) => { if (!flowers.length) return -1; let best = -1, bd = 1e9; for (let k = 0; k < 6; k++) { const j = Math.random() * flowers.length | 0, f = flowers[j], d = Math.hypot(f.x - x, f.z - z); if (d > 0.5 && d < far && d < bd) { bd = d; best = j; } } return best; };
     const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(), S = new THREE.Vector3(), P = new THREE.Vector3();
     function update(dt, on) {
       im.visible = on > 0.02; if (!im.visible) return;
       for (let i = 0; i < n; i++) {
         const b = B[i]; b.t += dt;
-        b.h += (Math.sin(b.t * 0.9 + i) * 1.6 + Math.sin(b.t * 2.3 + i * 3) * 0.8) * dt;
-        const r = Math.hypot(b.x, b.z); if (r > 27) b.h = Math.atan2(-b.x, -b.z) + Math.sin(b.t) * 0.5;   // назад на луг
-        b.x += Math.sin(b.h) * b.sp * dt; b.z += Math.cos(b.h) * b.sp * dt;
-        b.y = 0.55 + Math.sin(b.t * 1.7 + i) * 0.35 + Math.abs(Math.sin(b.t * 6 + i)) * 0.12;
-        E.set(0.25, b.h, Math.sin(b.t * 3 + i) * 0.2);
+        const f = b.f >= 0 ? flowers[b.f] : null;
+        if (b.sit > 0) {
+          // сидит: чуть покачивается вместе с цветком, иногда поворачивается
+          b.sit -= dt; b.rest = Math.min(1, b.rest + dt * 3);
+          b.x += (f.x - b.x) * Math.min(1, dt * 6); b.z += (f.z - b.z) * Math.min(1, dt * 6); b.y += (f.y + 0.02 - b.y) * Math.min(1, dt * 6);
+          b.h += Math.sin(b.t * 0.7 + i) * 0.4 * dt;
+          if (b.sit <= 0) { b.f = pickFlower(b.x, b.z, 9); b.seek = rand(1.5, 5); }
+        } else {
+          b.rest = Math.max(0, b.rest - dt * 5);
+          b.h += (Math.sin(b.t * 0.9 + i) * 1.6 + Math.sin(b.t * 2.3 + i * 3) * 0.8) * dt;
+          let yWant = 0.55 + Math.sin(b.t * 1.7 + i) * 0.35;
+          if (!f) { b.seek -= dt; if (b.seek <= 0) { b.f = pickFlower(b.x, b.z, 12); b.seek = rand(4, 9); } }
+          else {
+            // к цветку: курс плавно на него, у цели — снижаемся и садимся
+            const dx = f.x - b.x, dz = f.z - b.z, d = Math.hypot(dx, dz), want = Math.atan2(dx, dz);
+            b.h += Math.atan2(Math.sin(want - b.h), Math.cos(want - b.h)) * Math.min(1, dt * (d < 1.5 ? 6 : 2.2));
+            if (d < 1.2) yWant = f.y + 0.05 + d * 0.3;
+            if (d < 0.12) { b.sit = rand(3, 9); }
+          }
+          const r = Math.hypot(b.x, b.z); if (r > 27) b.h = Math.atan2(-b.x, -b.z) + Math.sin(b.t) * 0.5;   // назад на луг
+          const sp = b.sp * (f && Math.hypot(f.x - b.x, f.z - b.z) < 1 ? 0.55 : 1);
+          b.x += Math.sin(b.h) * sp * dt; b.z += Math.cos(b.h) * sp * dt;
+          b.y += (yWant + Math.abs(Math.sin(b.t * 6 + i)) * 0.12 * (1 - b.rest) - b.y) * Math.min(1, dt * 4);
+        }
+        rest.array[i] = b.rest;
+        E.set(0.25 * (1 - b.rest), b.h, Math.sin(b.t * 3 + i) * 0.2 * (1 - b.rest));
         M.compose(P.set(b.x, b.y, b.z), Q.setFromEuler(E), S.setScalar(on * 0.85 + 1e-4)); im.setMatrixAt(i, M);
       }
-      im.instanceMatrix.needsUpdate = true;
+      im.instanceMatrix.needsUpdate = true; rest.needsUpdate = true;
     }
     return { im, update };
   }
+  // [gfx] верхушки цветов на поляне (куда садиться бабочкам) — по экземплярам цветочных моделей
+  function findFlowers() {
+    const out = [], m = new THREE.Matrix4(), v = new THREE.Vector3();
+    scene.traverse(o => {
+      if (!o.isInstancedMesh || ![].concat(o.material).some(x => /Flower/i.test(x.name))) return;
+      const g = o.geometry; if (!g.boundingBox) g.computeBoundingBox(); const bb = g.boundingBox;
+      for (let i = 0; i < o.count && out.length < 160; i++) {
+        o.getMatrixAt(i, m); v.set((bb.min.x + bb.max.x) / 2, bb.max.y * 0.9, (bb.min.z + bb.max.z) / 2).applyMatrix4(m).applyMatrix4(o.matrixWorld);
+        if (Math.hypot(v.x, v.z) < 27 && v.y > 0.08 && v.y < 1.2) out.push({ x: v.x, y: v.y, z: v.z });
+      }
+    });
+    return out;
+  }
+  let flowers = [];
 
   /* ---------- сборка по уровню качества ---------- */
   function findTrees() {
@@ -298,6 +339,7 @@ export function initAmbient(ctx) {
     if (built) { root.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); root.clear(); }
     const C = COUNTS[q] || COUNTS.medium;
     if (!trees.length) trees = findTrees();
+    if (!flowers.length) flowers = findFlowers();   // [gfx]
     built = {
       dust: buildDust(C.dust), flies: buildFlies(C.flies), leaves: buildLeaves(C.leaves, () => near.length ? near : trees),
       chimney: ctx.chimney ? buildChimney(ctx.chimney) : null, mist: ctx.pond ? buildMist(ctx.pond) : null,
@@ -330,7 +372,8 @@ export function initAmbient(ctx) {
     // дым из трубы: всегда лёгкий, гуще утром и вечером и когда топится камин или печь
     if (B.chimney) {
       const lit = env.hearth ? 1 : 0;
-      const op = (0.16 + lit * 0.32 + (smooth(5, 7, h) * (1 - smooth(9, 11, h)) + smooth(17.5, 19.5, h)) * 0.14) * (1 - rain * 0.4);
+      // [gfx] вечером топят печь к ужину — дым заметно гуще до поздней ночи
+      const op = (0.16 + lit * 0.32 + smooth(5, 7, h) * (1 - smooth(9, 11, h)) * 0.16 + smooth(17, 19, h) * (1 - smooth(23, 24.5, h)) * 0.32) * (1 - rain * 0.4);
       const lum = 0.22 + 0.42 * day; tmpC.setRGB(lum, lum * 0.98, lum * 0.97).lerp(env.hor, 0.35);
       B.chimney.update(dt, wind + 0.2, op, tmpC);
     }

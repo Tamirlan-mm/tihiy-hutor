@@ -19,6 +19,7 @@ import { initDetailLod, initTreeLod } from './lod.js';
 import { initQuality, qualityFrame, getQuality, setQuality as setPerfQuality } from './quality.js';
 import { initSunlight } from './sunlight.js';   // [perf] солнце/луна и тени без рывков
 import { frameGate, getFps, capNow, setFps, FPS_CHOICES, unshareInstanced, autoLevel } from './perf.js';   // [perf] частота кадров, устройство
+import * as LIFE from './alive.js';   // [gfx] живой хутор: трава под ногами, позы, животные, птицы, рыба, окна ночью
 
 /* =================================================================
    Тихий хутор — спокойная 3D-игра про домик и огород.
@@ -153,6 +154,7 @@ function addWind(mat, strength, instanced) {
       float k = max(position.y, 0.) * ${strength.toFixed(3)};
       transformed.x += sin(uWind * 1.7 + wp.x * .35 + wp.z * .2) * k;
       transformed.z += cos(uWind * 1.3 + wp.z * .3) * k * .6;`);
+    LIFE.grassPush(sh, strength, instanced);   // [gfx] трава приминается под героем и животными
   };
   mat.customProgramCacheKey = () => 'wind' + strength + instanced;
 }
@@ -1364,6 +1366,7 @@ function frameInner() {
       sky.position.copy(camera.position); stars.position.copy(camera.position);
       updateLight(MENU_HOUR); updateWorld(dt, ENV); decor.update(dt, ENV); updateAnimals(dt, 0); updateMenuPreview(dt);
       updateStyle(dt, ENV); amb.update(dt, ENV);
+      LIFE.update(dt, ENV);   // [gfx]
       fireMesh.visible = false; fireUnlit.visible = true; fireLight.intensity = 0; fire.update(dt, false); rain.material.opacity = 0;
     }
     updateAudio(dt, audioState());
@@ -1394,6 +1397,7 @@ function frameInner() {
   IN.frame(dt);   // в доме: свой свет, срез стен, камин, печь
   { const on = !firstPerson && !IN.inside && !milkGame; NEAR_FADE.set(on ? 2.6 : 0, on ? 1.1 : 0, 0, 0); }   // кроны и стены у самой камеры растворяются
   updateStyle(dt, ENV); amb.update(dt, ENV);   // туман, окна, пылинки, листья, дым, лучи…
+  LIFE.update(dt, ENV);   // [gfx] птицы, рыба, окна ночью, трава под ногами (alive.js)
   styleT -= dt; if (styleT < 0) { styleT = 3; stylize(scene); }   // новые предметы (урожай, мебель) — в общий стиль
   // костёр
   fireMesh.visible = S.fire; fireUnlit.visible = !S.fire;
@@ -1564,6 +1568,7 @@ const HELP_HTML = `<p>Подходи к вещам и жми <b>E</b>, проб�
   <p><b>Пруд.</b> Встань на край мостков и закинь удочку. Поплавок нырнул — жми сразу. Потом держи кнопку, чтобы тянуть, и отпускай, когда натяжение доходит до красного. Ночью и в дождь клюёт другая рыба.</p>
   <p><b>Сад.</b> Саженцы яблони и апельсина продаются в лавке. Сад — за поленницей. Посади и поливай: за пару дней вырастет дерево, потом оно даёт плоды. Полил — созреют быстрее.</p>
   <p><b>Дары леса.</b> Каждое утро у опушки вырастают грибы, ягоды и цветы. После дождя грибов больше.</p>
+  <p><b>Хутор живёт сам.</b> Трава приминается под ногами, на бегу из-под ног летит пыль, а после дождя — брызги. Постой без дела — герой потянется или посмотрит на небо. Корова и овца ложатся отдохнуть, а ночью спят; подойдёшь — встанут. Над поляной пролетают птицы, в сумерках у дома носятся летучие мыши, в пруду плещется рыба, бабочки садятся на цветы.</p>
   <p><b>Улучшения.</b> В лавке можно удобрить грядки, провести капельный полив, поставить парники, дождеватель, кормушку и купить удочку получше.</p>
   <p><b>Сохранение.</b> Игра сохраняется сама каждые несколько секунд и когда ложишься спать. Сохранить вручную и выйти в меню — через Esc или кнопку меню.</p>
   <p><b>Графика и нагрев.</b> Игра сама подбирает графику под устройство («авто»): на телефоне — экономный режим и 30 кадров. Если телефон или ноутбук греется — в паузе выбери «Кадры: 30» или графику пониже; выбор запоминается. Пока открыта лавка или другое окно, игра сама рисует не чаще 30 кадров.</p>`;
@@ -1680,6 +1685,7 @@ async function boot() {
   stylize(scene);
   amb = initAmbient({ scene, camera, renderer, chimney: new THREE.Vector3(HOUSE.x - 0.48, 10.5, HOUSE.z - 2.92), pond: { x: 12, z: 10 } });
   post.onQuality(q => { amb.setQuality(q); if (getQuality().level !== q) setPerfQuality(q); if (detailLod) detailLod.setRadius(LOD_R[q] || 40); if (treeLod) treeLod.setRadius(TREE_R[q] || 26); });   // один выбор «Графика» для пост-обработки и для теней/разрешения
+  LIFE.initAlive({ scene, camera, renderer, animals, sfx, surfaceAt, player: () => P, get mode() { return mode; } });   // [gfx] птицы, рыба, окна, позы, животные (alive.js)
   flies.visible = false;   // старые светлячки заменены светящимися из ambient.js
   const inAmb = o => { for (let p = o; p; p = p.parent) if (p === amb.root) return true; return false; };
   menuPath = buildMenuPath(scene, { skip: o => o.isSkinnedMesh || inAmb(o) });
