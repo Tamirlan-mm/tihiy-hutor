@@ -464,16 +464,18 @@ export function eventDishes() {
   const plate = (g, c = '#e9e2d0', r = 0.12) => mesh(g, new THREE.CylinderGeometry(r, r * 0.8, 0.012, 22), MAT(c, { flat: false }), 0, 0.006, 0);
   const smooth = c => MAT(c, { flat: false });
   return {
-    // блины стопкой со сметаной: берёт блин, сворачивает — стопка тает
+    // [fix:content] оладьи (id blini — ради сохранений): пышные кружочки горкой и розетка со сметаной, по одному в руку —
+    // не стопка тонких блинов, как у «Блинов с мёдом» (meals.js bliny)
     blini(g) {
       plate(g, '#e9e2d0', 0.125);
-      const stack = [];
-      for (let i = 0; i < 6; i++) { const b = mesh(g, new THREE.CylinderGeometry(0.083, 0.086, 0.006, 18), smooth(i % 2 ? '#e3aa55' : '#d69845'), ((i % 3) - 1) * 0.004, 0.016 + i * 0.0065, ((i * 7 % 3) - 1) * 0.004); b.rotation.y = i; stack.push(b); }
-      const cream = mesh(g, new THREE.SphereGeometry(0.022, 10, 6, 0, Math.PI * 2, 0, 1.7), smooth('#f6f1e2'), 0.012, 0.054, -0.004); cream.scale.y = 0.55;
+      const cakes = [];
+      [[0.025, 0], [-0.006, 0.043], [-0.056, 0.027], [-0.056, -0.027], [-0.006, -0.043], [-0.02, 0]].forEach(([x, z], i) => { const c = mesh(g, new THREE.SphereGeometry(0.031, 12, 6), smooth(i % 2 ? '#d99a44' : '#e2a852'), x, 0.017 + (i === 5 ? 0.015 : 0), z); c.scale.set(1, 0.36, 1); c.rotation.y = i; cakes.push(c); });
+      mesh(g, new THREE.CylinderGeometry(0.03, 0.023, 0.022, 14), smooth('#7b9bb5'), 0.068, 0.017, 0.055);
+      const cream = mesh(g, new THREE.SphereGeometry(0.026, 10, 6, 0, Math.PI * 2, 0, 1.6), smooth('#f6f1e2'), 0.068, 0.025, 0.055); cream.scale.y = 0.45;
       return {
-        tool: 'hand', crumbs: '#e3aa55', scoop: V(0.05, 0.05, 0),
-        piece: () => { const p = new THREE.Group(); const r = mesh(p, new THREE.CylinderGeometry(0.015, 0.015, 0.075, 8), smooth('#e3aa55'), 0, 0.03, 0); r.rotation.z = Math.PI / 2; return p; },
-        bite(k) { const left = Math.round(stack.length * (1 - k)); stack.forEach((b, i) => { b.visible = i < left; }); cream.visible = left > 0; cream.position.y = 0.014 + left * 0.0065 + 0.004; },
+        tool: 'hand', crumbs: '#e2a852', scoop: V(-0.02, 0.04, 0),
+        piece: () => { const p = new THREE.Group(); const c = mesh(p, new THREE.SphereGeometry(0.029, 10, 6), smooth('#e2a852'), 0, 0.03, 0); c.scale.set(1, 0.36, 1); return p; },
+        bite(k) { const left = Math.round(cakes.length * (1 - k)); cakes.forEach((c, i) => { c.visible = i < left; }); cream.scale.y = 0.45 * Math.max(0.25, 1 - k); },
       };
     },
     // пирожки горкой: по одному в руку

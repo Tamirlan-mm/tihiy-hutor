@@ -6,8 +6,10 @@ import * as THREE from 'three';
    и сохранить снимок файлом PNG.
 
    Время на время съёмки стоит целиком (game.js: gdt = 0 — часы, грядки,
-   животные, дождь); выбранный для кадра час — только предпросмотр: при
-   выходе всё возвращается, и в сохранение он не попадает. Тени и густота
+   животные, дождь), а в игре вместе идёт как обычно (общее время ведёт
+   хозяин). Выбранный для кадра час — только вид: свет, небо, тени
+   (game.js: updateLight(CR.viewHour())); игровые часы S.min, события и
+   погода его не видят и в сохранение он не попадает. Тени и густота
    травы/деревьев считаются вокруг того места, куда смотрит камера
    (focus), растворение вещей у камеры выключено.
 
@@ -21,13 +23,15 @@ import * as THREE from 'three';
 let G = null, on = false, inside = false;
 const pos = new THREE.Vector3(), vel = new THREE.Vector3(), fwd = new THREE.Vector3(), right = new THREE.Vector3();
 const _want = new THREE.Vector3(), focusV = new THREE.Vector3();   // без аллокаций в кадре
-let yaw = 0, pitch = 0, fov = 45, fov0 = 45, realMin = 0, photoMin = 0, heroHidden = false, panelMin = false;
+let yaw = 0, pitch = 0, fov = 45, fov0 = 45, photoMin = 0, heroHidden = false, panelMin = false;
 const held = new Set();
 let look = null, joy = null, vert = 0;
 let panel, flash, joyEl;
 const $ = id => document.getElementById(id);
 
 export const active = () => on;
+// [fix:content] час для вида кадра (свет, небо, тени) или null — S.min не трогаем: по нему живут события и погода
+export const viewHour = () => (on ? photoMin / 60 : null);
 // центр карты теней и густоты травы/деревьев на время съёмки (game.js); в доме — как обычно, от героя
 export const focus = () => (on && !inside ? focusV : null);
 // куда смотрит камера: точка на земле под взглядом, но не дальше 14 м вперёд (тень мира — ±24 м вокруг неё)
@@ -47,9 +51,7 @@ export function enter() {
   const cam = G.camera; pos.copy(cam.position);
   cam.getWorldDirection(fwd); yaw = Math.atan2(-fwd.x, -fwd.z); pitch = Math.asin(THREE.MathUtils.clamp(fwd.y, -1, 1));
   fov0 = cam.fov; fov = cam.fov; if (!inside) aim();
-  realMin = G.S.min; photoMin = realMin;
-  // в сохранение попадает настоящее время, а не выбранное для кадра
-  Object.defineProperty(G.S, 'toJSON', { value: function () { const o = Object.assign({}, this); o.min = realMin; return o; }, configurable: true, enumerable: false, writable: true });
+  photoMin = G.S.min;
   G.ui.classList.add('cr-photo'); panel.classList.add('show'); panel.classList.toggle('min', panelMin);
   $('crPhT').value = String(Math.round(Math.min(1410, Math.max(300, photoMin)))); $('crPhZ').value = String(Math.round(fov));
   paintTime(); paintHero();
@@ -60,7 +62,6 @@ export function enter() {
 export function exit() {
   if (!on) return;
   on = false; held.clear(); look = joy = null; joyEl.style.display = 'none';
-  G.S.min = realMin; delete G.S.toJSON;
   G.camera.fov = fov0; G.camera.updateProjectionMatrix(); G.camera.rotation.order = 'XYZ';
   if (heroHidden && G.P) G.P.g.visible = true;
   G.ui.classList.remove('cr-photo'); panel.classList.remove('show');
@@ -68,11 +69,10 @@ export function exit() {
 }
 
 /* ---------------- кадр ---------------- */
-// время стоит: часы и солнце — выбранные для снимка
+// время стоит (в игре вместе — идёт); свет и небо — по выбранному часу (viewHour), сами часы S.min не трогаем
 export function update() {
   if (!on) return;
   if (G.mode !== 'play') { exit(); return; }
-  G.S.min = photoMin;
   if (heroHidden && G.P) G.P.g.visible = false;
 }
 // камера (зовётся из game.js вместо обычной); false — пусть рулит game.js (в доме)
@@ -105,7 +105,7 @@ function snap() {
   try {
     G.post.render(0);
     const url = G.renderer.domElement.toDataURL('image/png');
-    const m = Math.floor(G.S.min) % 1440, hh = String(Math.floor(m / 60)).padStart(2, '0'), mm = String(m % 60).padStart(2, '0');
+    const m = Math.floor(photoMin) % 1440, hh = String(Math.floor(m / 60)).padStart(2, '0'), mm = String(m % 60).padStart(2, '0');
     const a = document.createElement('a'); a.href = url; a.download = `Тихий-хутор-день-${G.S.day}-${hh}-${mm}.png`;
     document.body.appendChild(a); a.click(); a.remove();
   } catch (e) { console.warn(e); notice('Не получилось сохранить снимок'); return; }
@@ -133,7 +133,7 @@ function notice(t) { const n = $('crPhN'); n.textContent = t; n.style.opacity = 
 
 /* ---------------- интерфейс ---------------- */
 const clock = m => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(Math.floor(m % 60 / 10) * 10).padStart(2, '0')}`;
-function paintTime() { $('crPhTime').textContent = clock(photoMin) + (Math.abs(photoMin - realMin) > 5 ? ' · только для снимка' : ''); }
+function paintTime() { $('crPhTime').textContent = clock(photoMin) + (Math.abs(photoMin - G.S.min) > 5 ? ' · только для снимка' : ''); }
 function paintHero() { panel.querySelector('[data-p=hero]').textContent = heroHidden ? 'Показать героя' : 'Спрятать героя'; }
 function buildUI() {
   panel = document.createElement('div'); panel.id = 'crPhoto'; panel.className = 'card cr-panel';

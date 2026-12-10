@@ -25,9 +25,12 @@ export const YARD = {
   garland:   { name: 'Гирлянда', sub: 'лампочки на двух столбиках; можно и над тропинкой', price: 140, make: CM.garland, foot: [[-1.2, 0, 0.18], [1.2, 0, 0.18]], col: [[-1.2, 0, 0.08], [1.2, 0, 0.08]] },
   wreath:    { name: 'Венок из шишек', sub: 'поделка с верстака', craft: true, make: CM.wreath, foot: [[0, 0, 0.3]], col: [[0, 0, 0.22]] },
   cairn:     { name: 'Горка из камешков', sub: 'поделка с верстака', craft: true, make: CM.cairn, foot: [[0, 0, 0.3]], col: [[0, 0, 0.24]] },
-  chime:     { name: 'Подвеска из перьев', sub: 'поделка с верстака, качается на ветру', craft: true, make: CM.chime, foot: [[0, 0, 0.2], [0, 0.34, 0.14]], col: [[0, 0, 0.1]] },
+  chime:     { name: 'Подвеска из пёрышек', sub: 'поделка с верстака, качается на ветру', craft: true, make: CM.chime, foot: [[0, 0, 0.2], [0, 0.34, 0.14]], col: [[0, 0, 0.1]] },
 };
 export const SHOP_IDS = ['pot', 'flowerbed', 'birdhouse', 'bench', 'lantern', 'scarecrow', 'garland'];
+// [fix:content] подарки соседей (events.js) тоже ставятся здесь: events.js добавляет в YARD свои виды (gift: true)
+// и в blockers — места, куда ставить нельзя (ярмарка, дорога, ящик, место коробейника): blockers(x, z, r) → причина или ''
+export const blockers = [];
 const MAX_PLACED = 40;
 const ROT_STEP = Math.PI / 12;
 
@@ -96,6 +99,7 @@ export function check(id, x, z, ry, ignore) {
     const p = W(x, z, ry, lx, lz);
     if (Math.hypot(p.x, p.z) > 28.5) return 'это уже край поляны';
     if (G.blocked && G.blocked(p.x, p.z, fr)) return 'здесь мастерская';
+    for (const f of blockers) { const w = f(p.x, p.z, fr); if (w) return w; }   // [fix:content]
     for (const it of G.inter) {
       if (it.animal || !(it.r > 0) || it._yard || it.x > 300 || /^(fg|crb)/.test(it.id)) continue;
       if (Math.hypot(it.x - p.x, it.z - p.z) < it.r * 0.7 + fr) return /^bed/.test(it.id) ? 'это грядка' : 'тут подходят к делу — не загораживай';
@@ -181,6 +185,27 @@ const rotate = s => { if (place) { place.r += s * ROT_STEP; G.sfx('click', 0.15)
 
 // выйти из обоих режимов без вопросов (уход в главное меню)
 export function stop() { cancel(true); endPick(true); }
+
+// [fix:content] для переноса старых сохранений (events.js): поставить вещь на первое подходящее место из списка
+// (без запаса: вещь новая) или вернуть false; убрать стоящую вещь в запас
+export function autoPlace(id, spots) {
+  if (!YARD[id]) return false;
+  for (const sp of spots) {
+    if (check(id, sp.x, sp.z, sp.r || 0)) continue;
+    const rec = { id, x: +sp.x.toFixed(2), z: +sp.z.toFixed(2), r: +(sp.r || 0).toFixed(3), s: 1 + (Math.random() * 9999 | 0) };
+    st().yard.push(rec); spawn(rec); G.shadowCache && G.shadowCache.invalidate();
+    return true;
+  }
+  return false;
+}
+export function unplace(rec) {
+  const o = objs.find(o => o.rec === rec); if (o) remove(o);
+  const i = st().yard.indexOf(rec); if (i >= 0) st().yard.splice(i, 1);
+  st().inv[rec.id] = (st().inv[rec.id] || 0) + 1;
+  G.shadowCache && G.shadowCache.invalidate();
+}
+export const footOf = id => (YARD[id] ? YARD[id].foot : []);
+export const placed = () => st().yard;
 
 /* ---------------- режим «переставить» ---------------- */
 export function startPick() {
@@ -315,7 +340,7 @@ export function update(dt) {
 /* ---------------- лавка: вкладка «Двор» ---------------- */
 export function shopRows(rows, row, reg) {
   const S = G.S, inv = st().inv;
-  rows.push({ html: '<p>Украшения для двора. Купи — и сразу поставь, куда хочешь: колесо мыши или R поворачивают, клик ставит. Венок, горку из камешков и подвеску из перьев можно сделать самому на верстаке.</p>' });
+  rows.push({ html: '<p>Украшения для двора. Купи — и сразу поставь, куда хочешь: колесо мыши или R поворачивают, клик ставит. Венок, горку из камешков и подвеску из пёрышек можно сделать самому на верстаке, а подарки соседей тоже ждут здесь своего места.</p>' });
   for (const id of SHOP_IDS) {
     const d = YARD[id], have = st().yard.filter(r => r.id === id).length + (inv[id] || 0);
     rows.push(row(`${d.name}${have ? ` <small style="font-weight:600;color:#6c7560">есть ${have}</small>` : ''}`, d.sub, `${d.price}`, S.coins < d.price, reg(() => {
@@ -327,7 +352,7 @@ export function shopRows(rows, row, reg) {
   const waiting = Object.keys(inv).filter(k => inv[k] > 0 && YARD[k]);
   if (waiting.length) {
     rows.push({ html: '<p style="margin-top:14px"><b>Ждут своего места</b></p>' });
-    for (const id of waiting) rows.push(row(`${YARD[id].name} × ${inv[id]}`, YARD[id].craft ? 'своими руками' : 'куплено', 'Поставить', false, reg(() => { G.closeShop(); setTimeout(() => startPlace(id), 60); })));
+    for (const id of waiting) rows.push(row(`${YARD[id].name} × ${inv[id]}`, YARD[id].craft ? 'своими руками' : YARD[id].gift ? 'подарок' : 'куплено', 'Поставить', false, reg(() => { G.closeShop(); setTimeout(() => startPlace(id), 60); })));
   }
   if (objs.length) rows.push(row('Переставить или убрать', `во дворе ${objs.length} ${G.plural(objs.length, 'украшение', 'украшения', 'украшений')}`, 'Выбрать', false, reg(() => { G.closeShop(); setTimeout(startPick, 60); })));
 }

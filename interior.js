@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from './lib/addons/utils/BufferGeometryUtils.js';
+import { viewHour } from './photo.js';   // [fix:content] фото-режим: свет в окна по часу кадра
 
 /* =================================================================
    Тихий хутор — дом изнутри.
@@ -676,7 +677,7 @@ export function initInterior(G) {
     frameRoom();
     updateCut(false);
     // свет: солнце светит в окна (утро — восток, полдень — север, вечер — запад)
-    const day = G.dayF, h = (s.min / 60) % 24, rainK = s.rain > 0 ? 1 : 0;
+    const day = G.dayF, h = (viewHour() ?? s.min / 60) % 24, rainK = s.rain > 0 ? 1 : 0;   // [fix:content] фото-режим: час кадра
     const t = clamp((h - 5.5) / 15, 0, 1), az = Math.PI * t;
     sunDir.set(Math.cos(az), 0.42 + Math.sin(az) * 0.35, -Math.sin(az) * 0.9).normalize();
     center.set(ROOM.x, 0, ROOM.z);

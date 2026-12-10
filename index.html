@@ -65,8 +65,25 @@ canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
 .ib.off{opacity:.5}
 .ib.on{background:#fff6df;box-shadow:inset 0 0 0 2px var(--honey),0 4px 16px rgba(20,30,10,.2)}
 #xhair{position:absolute;left:50%;top:50%;width:7px;height:7px;margin:-3.5px 0 0 -3.5px;border-radius:50%;background:rgba(255,255,255,.9);box-shadow:0 0 0 1.5px rgba(30,40,20,.45);display:none;pointer-events:none}
-#bar{position:absolute;left:50%;transform:translateX(-50%);bottom:max(12px,env(safe-area-inset-bottom));display:flex;gap:6px;padding:6px;max-width:calc(100vw - 150px);overflow-x:auto;scrollbar-width:none}
-#bar::-webkit-scrollbar{display:none}
+#bar{position:absolute;left:50%;transform:translateX(-50%);bottom:max(12px,env(safe-area-inset-bottom));padding:6px;max-width:calc(100vw - 150px)}
+/* [fix:content] пояс: ряд прокручивается колесом, пальцем и стрелками; семена (и на телефоне запасы) — ячейкой со списком */
+#barRow{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain;touch-action:pan-x}
+#barRow::-webkit-scrollbar{display:none}
+#barRow .res{display:contents}
+#bar .chip.more{display:none}
+#bar.mL #barRow{-webkit-mask-image:linear-gradient(90deg,transparent,#000 34px);mask-image:linear-gradient(90deg,transparent,#000 34px)}
+#bar.mR #barRow{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 34px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 34px),transparent)}
+#bar.mL.mR #barRow{-webkit-mask-image:linear-gradient(90deg,transparent,#000 34px,#000 calc(100% - 34px),transparent);mask-image:linear-gradient(90deg,transparent,#000 34px,#000 calc(100% - 34px),transparent)}
+.barArr{position:absolute;top:50%;transform:translateY(-50%);width:28px;height:28px;border-radius:50%;border:0;padding:0;background:#fff;color:var(--ink);font:inherit;font-weight:800;font-size:18px;line-height:28px;box-shadow:0 2px 10px rgba(20,30,10,.3);display:none;cursor:pointer;z-index:2}
+#barL{left:-10px}#barR{right:-10px}
+#bar.mL #barL,#bar.mR #barR{display:block}
+.chip .dd{font-style:normal;font-size:11px;color:var(--dim)}
+.chip.grp.open{border-color:var(--honey)}
+#barPop{position:absolute;left:0;bottom:calc(100% + 8px);display:none;flex-wrap:wrap;gap:6px;padding:8px;width:max-content;max-width:min(600px,calc(100vw - 24px))}
+#barPop.show{display:flex}
+#barPop .chip{background:rgba(255,255,255,.75)}
+.chip small.k{border:1.5px solid var(--line);border-radius:5px;padding:0 4px;font-size:11px;line-height:15px}
+@media (max-width:600px){#barRow{gap:3px}#barRow .chip{padding:4px 6px;gap:4px}#barRow .can{width:26px}#barRow .res{display:none}#bar .chip.more{display:flex}#barRow .chip .nm{max-width:64px;overflow:hidden;text-overflow:ellipsis}#barRow .chip .lbl{display:none}#barPop{max-width:calc(100vw - 124px)}}
 .chip{flex:none;border:2px solid transparent;background:rgba(255,255,255,.6);border-radius:12px;padding:5px 10px;font:inherit;font-size:14px;font-weight:700;color:var(--ink);cursor:pointer;display:flex;align-items:center;gap:6px;white-space:nowrap}
 .chip.sel{border-color:var(--honey);background:#fff6df}
 .chip .dot{width:10px;height:10px;border-radius:50%}
@@ -213,7 +230,7 @@ canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
   <div class="card" id="prompt"></div>
   <div class="card" id="fishUI"><div class="fh"><b id="fishT">Тянем…</b><span id="fishH"></span></div><div class="fbar"><i id="fishTen"></i></div><div class="fprog"><b id="fishProg"></b></div></div>
   <div class="card" id="skillUI"><div class="fh"><b id="skT"></b><span id="skH"></span></div><div class="sbar"><u id="skZ"></u><b id="skP"></b><i id="skM"></i></div></div>
-  <div class="card" id="bar"></div>
+  <div class="card" id="bar"><div id="barRow"></div><div class="card" id="barPop"></div><button id="barL" class="barArr" aria-label="Пояс влево">‹</button><button id="barR" class="barArr" aria-label="Пояс вправо">›</button></div>
   <button id="act"></button>
   <div id="joy"><b></b></div>
   <div id="xhair"></div>
