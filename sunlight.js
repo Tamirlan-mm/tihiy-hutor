@@ -52,9 +52,12 @@ export const SUN_OFF = -0.07;      // высота солнца, где прям
 //   телефон  3,8 / 14 см  0,8 / 5 см   3,8 / 8 см   3,8 / 16 см  ~820    (средняя, 30 к/с)
 // На ПК утром и вечером запеканий в ~3 раза больше, чем в main (за день — на ~35%): на ПК это дёшево, а тени плавные.
 // На телефоне вечером — почти как в main, за день — на треть меньше; шаг тени крупнее, чем на ПК, но в 3 раза мельче, чем в main
+// [fix:core] телефон (карта 1024, точка 4,7 см): пока солнце невысоко (elev < lowElev), шаг — полточки карты (lowK), а не целая точка:
+// иначе каждое перезапекание сдвигало края теней в 2–4 раза заметнее, чем в c4baa10. Бюджет средней поднят 4 → 6 в секунду
 export const TUNE = {
-  bps: DEVICE.cls === 'pc' ? { high: 10, medium: 6, low: 6 } : { high: 6, medium: 4, low: 3 },
+  bps: DEVICE.cls === 'pc' ? { high: 10, medium: 6, low: 6 } : { high: 6, medium: 6, low: 3 },
   step: 0.028,
+  lowK: DEVICE.cls === 'pc' ? 1 : 0.5, lowElev: 0.8,   // 0.8 — примерно до 9:30 и после 15:30
 };
 
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -67,7 +70,7 @@ export function initSunlight({ sun, shadowCache, fpsCap = () => 60 }) {
   const ref = { c: new THREE.Vector3(), d: new THREE.Vector3(), ok: false, moon: false, frame: 0 };
   const want = new THREE.Vector3(), sx = new THREE.Vector3(), sy = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
   const stats = { bakes: 0, recenters: 0, lastShift: 0 };
-  let frame = 0;
+  let frame = 0, curElev = 1;   // [fix:core] curElev — высота солнца для шага на телефоне
   const res = { k: 1, moon: false, dir: want };
 
   // смещение кончика тени предмета высотой HREF при смене направления света a → b, м
@@ -80,7 +83,7 @@ export function initSunlight({ sun, shadowCache, fpsCap = () => 60 }) {
     const far = !ref.ok || Math.hypot(center.x - ref.c.x, center.z - ref.c.z) > 4 || Math.abs(center.y - ref.c.y) > 0.5;
     // бюджет: тусклый свет — тень бледная, шаг можно крупнее; шаг не мельче точки карты; кадров между запеканиями —
     // по уровню графики (без getQuality(): он создаёт новые объекты, а stepTo зовётся каждый кадр)
-    const thr = Math.max(TUNE.step, texel) / Math.max(0.25, k);
+    const thr = Math.max(TUNE.step * (TUNE.lowK < 1 ? TUNE.lowK : 1), texel * (curElev < TUNE.lowElev ? TUNE.lowK : 1)) / Math.max(0.25, k);   // [fix:core] lowK
     const minFrames = Math.max(1, Math.round(fpsCap() / (TUNE.bps[qualityLevel()] || 6)), liveQuality.shadowEvery || 1);
     const due = shift > thr && frame - ref.frame >= minFrames;
     if (far || moon !== ref.moon || due) {
@@ -98,7 +101,7 @@ export function initSunlight({ sun, shadowCache, fpsCap = () => 60 }) {
 
   // place = false — светом сейчас распоряжается дом изнутри (см. place ниже), считаем только направление и яркость
   function update(ang, elev, center, moonDir, place = true) {
-    frame++;
+    frame++; curElev = elev;
     const moon = elev <= SUN_OFF;
     if (moon) want.copy(moonDir).normalize();
     else want.set(Math.cos(ang) * 0.9, smax(elev, EMIN, EK), 0.45).normalize();
