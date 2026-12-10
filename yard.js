@@ -162,7 +162,9 @@ function confirm() {
 }
 // [fix4:coop2] пока ждали очереди, другой игрок мог поставить последнюю такую вещь из запаса или переставить / убрать эту
 function yardStill(p) {
-  if (p.moving ? st().yard.includes(p.moving.rec) && keyOf(p.moving.rec) === p.moving.key : (st().inv[p.id] || 0) > 0) return true;
+  const cur = p.moving && st().yard.find(r => r && keyOf(r) === p.moving.key);   // [fix4:coop2] список мог прийти по сети целиком (другой поставил своё) — эту же вещь ищем по ключу
+  if (cur) p.moving.rec = cur;
+  if (p.moving ? !!cur : (st().inv[p.id] || 0) > 0) return true;
   p.g.removeFromParent(); place = null; closePanel();
   G.toast(p.moving ? 'Это украшение уже переставили или убрали' : `${YARD[p.id].name}: в запасе больше нет — уже поставили`);
   G.updateBar(); return false;

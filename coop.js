@@ -213,8 +213,8 @@ export function shopClick(b, run, rerender) {
   claimTurn('shop', () => {
     if (now) { run(id); return; }
     rerender();
-    const nb = document.querySelector(`#shopBody [data-fn="${id}"]`);
-    if (nb && !nb.disabled && btnSig(nb) === sig) run(id);
+    const bs = [...document.querySelectorAll('#shopBody [data-fn]')], nb = bs.find(x => x.dataset.fn === id && btnSig(x) === sig) || bs.find(x => btnSig(x) === sig);   // [fix4:coop2] строки могли сдвинуться (продана строка выше) — та же кнопка по имени и тексту
+    if (nb && !nb.disabled) run(nb.dataset.fn);
     else G.toast(`Пока ты ${verb(G.S.look, 'выбирала', 'выбирал')}, в лавке всё поменялось — глянь ещё раз`);
   });
   now = false;
