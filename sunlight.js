@@ -14,9 +14,9 @@ import * as THREE from 'three';
 
    Как сейчас:
    • шаг считается по тому, насколько сдвинется кончик тени предмета высотой
-     HREF (6 м: дом, дерево) — перезапекаем, как только сдвиг дошёл до ~точки
+     HREF (6 м: дом, дерево) — перезапекаем, как только сдвиг дошёл до TUNE.step точки
      карты теней. Низкое солнце → длинные тени → запекаем чаще, днём — редко,
-     ночью луна стоит — почти никогда. Бюджет: не чаще BAKES_PER_SEC[уровень];
+     ночью луна стоит — почти никогда. Бюджет: не чаще TUNE.bps[уровень] в секунду;
    • нижний предел высоты света — мягкий (smax), без излома: кончик тени
      у горизонта не разгоняется;
    • прямой свет солнца плавно гаснет к высоте SUN_OFF, ровно там свет
@@ -34,8 +34,12 @@ import * as THREE from 'three';
 const HREF = 6;                    // высота «типичного» предмета, по кончику тени которого меряем шаг, м
 const EMIN = 0.16, EK = 0.12;      // мягкий нижний предел высоты света: тени не длиннее ~6 высот, кончик не разгоняется у горизонта
 export const SUN_OFF = -0.07;      // высота солнца, где прямой свет гаснет совсем и переходит на луну
-const BAKES_PER_SEC = { high: 30, medium: 15, low: 10 };
-const STEP_TEXELS = 0.8;           // допустимый сдвиг кончика тени за одно перезапекание, в точках карты
+// TUNE.bps — бюджет перезапеканий в секунду по уровню; TUNE.step — допустимый сдвиг кончика тени за одно
+// перезапекание, в точках карты (window.__sunlight.TUNE — для замеров).
+// Замер 18:00–18:30 (разница соседних кадров в кадре с перезапеканием): каждое перезапекание само по себе
+// чуть «перерисовывает» края теней, поэтому шаг 1,2 точки почти так же плавен, как 0,8, а запеканий на ~30%
+// меньше (каждое — ~2,5 мс видеокарты и ~1,5 мс процессора на ПК). На телефоне — не чаще 10 раз в секунду
+export const TUNE = { bps: { high: 20, medium: 10, low: 6 }, step: 1.2 };
 
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 // гладкий максимум: при a ≫ b — a, при a ≪ b — b, между ними без излома
@@ -59,8 +63,8 @@ export function initSunlight({ sun, shadowCache, getQuality, fpsCap = () => 60 }
     const shift = ref.ok ? tipShift(ref.d, w) : Infinity;
     const far = !ref.ok || Math.hypot(center.x - ref.c.x, center.z - ref.c.z) > 4 || Math.abs(center.y - ref.c.y) > 0.5;
     // бюджет: тусклый свет — тень бледная, шаг можно крупнее; кадров между запеканиями — по уровню графики
-    const q = getQuality(), thr = texel * STEP_TEXELS / Math.max(0.25, k);
-    const minFrames = Math.max(1, Math.round(fpsCap() / (BAKES_PER_SEC[q.level] || 15)), q.live ? q.live.shadowEvery : 1);
+    const q = getQuality(), thr = texel * TUNE.step / Math.max(0.25, k);
+    const minFrames = Math.max(1, Math.round(fpsCap() / (TUNE.bps[q.level] || 15)), q.live ? q.live.shadowEvery : 1);
     const due = shift > thr && frame - ref.frame >= minFrames;
     if (far || moon !== ref.moon || due) {
       if (far) stats.recenters++;
@@ -93,5 +97,7 @@ export function initSunlight({ sun, shadowCache, getQuality, fpsCap = () => 60 }
   function place(dir, center, dist = 30) { stepTo(want2.copy(dir).normalize(), center, 1, false, dist); sun.shadow.intensity = 1; }
   // настоящее положение солнца — для неба (диск садится за горизонт, а не «висит» на нижнем пределе света)
   function skyDir(ang, elev, out) { return out.set(Math.cos(ang) * 0.9, elev, 0.45).normalize(); }
-  return { update, place, skyDir, stats, get ref() { return ref; } };
+  const api = { update, place, skyDir, stats, get ref() { return ref; } };
+  if (typeof window !== 'undefined') window.__sunlight = { ...api, TUNE };
+  return api;
 }

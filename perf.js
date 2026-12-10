@@ -11,7 +11,8 @@ import * as THREE from 'three';
         телефон и слабое → «средняя», совсем слабое → «низкая», ПК → «высокая».
    2) Частота кадров: 30 или 60 (пауза → «Кадры»), запоминается.
       По умолчанию на телефоне и планшете — 30 (меньше греется), на ПК — 60.
-      Окно без фокуса или полторы минуты без касаний/клавиш/мыши — не чаще 30.
+      Окно без фокуса, полторы минуты без касаний/клавиш/мыши или открыто окно
+      поверх игры (лавка, письмо, справка) — не чаще 30.
       ?fps=N в адресе — принудительно (для отладки, 0 — без ограничения).
       frameGate(now) — рисовать ли этот вызов requestAnimationFrame: рисуем
       каждый k-й, k = частота экрана / цель (на 120 Гц и цели 30 — каждый 4-й).
@@ -44,7 +45,7 @@ export const DEVICE = (() => {
   // видеокарта: мобильные и встроенные попроще, дискретные — сильные
   let tier = 'mid';
   if (/SwiftShader|llvmpipe|Software|Basic Render/i.test(gpu)) tier = 'weak';
-  else if (/Adreno \(TM\) [1-5]\d\d|Adreno [1-5]\d\d|Mali-[GT]?[1-7]\d\b|Mali-4|PowerVR|Intel\(R\) (HD|UHD) Graphics( \d+)?\b|GMA/i.test(gpu)) tier = 'weak';
+  else if (/Adreno \(TM\) [1-5]\d\d|Adreno [1-5]\d\d|Mali-(T\d+|G[1-6]\d\b|G7[12]\b|4\d\d)|PowerVR|Intel\(R\) (HD|UHD) Graphics( \d+)?\b|GMA/i.test(gpu)) tier = 'weak';   // Mali-G76…G78 и новее — средние
   else if (/NVIDIA|GeForce|RTX|Radeon RX|Radeon Pro|Arc|Apple M\d/i.test(gpu)) tier = 'strong';
   if ((mem && mem <= 3) || cores <= 3) tier = 'weak';
   return { cls, tier, gpu, cores, mem, touch: isTouch, screen: sw };
@@ -96,11 +97,19 @@ if (typeof addEventListener === 'function') {
   for (const ev of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart']) addEventListener(ev, poke, { passive: true, capture: true });
 }
 /** цель кадров сейчас: выбранная, но не больше 30, если окно не в фокусе или игрок давно ничего не трогал */
-export const capNow = () => { const f = getFps(); return f > 0 && (!focused || idle) ? Math.min(f, 30) : f; };
+// открыто окно поверх игры (лавка, письмо, справка, пауза) — мир за ним только фон, 30 кадров хватит.
+// Проверяем не каждый кадр, а раз в ~0,4 с
+let calm = false, calmT = 0;
+function checkCalm(now) {
+  if (now - calmT < 400 || typeof document === 'undefined') return; calmT = now;
+  const v = !!document.querySelector('.modal.show'); if (v !== calm) { calm = v; notify(); }
+}
+export const capNow = () => { const f = getFps(); return f > 0 && (!focused || idle || calm) ? Math.min(f, 30) : f; };
 function divFor(hz) { const cap = capNow(); return cap > 0 && hz >= cap * 1.6 ? Math.round(hz / cap) : 1; }
 export function frameGate(now) {
   if (getFps() <= 0) return true;
   if (!idle && now - lastInput > IDLE_MS) { idle = true; notify(); }
+  checkCalm(now);
   const d = now - gate.last; gate.last = now;
   if (d > 2 && d < 50) {
     gate.est.push(d);
@@ -108,7 +117,7 @@ export function frameGate(now) {
   }
   return ++gate.n % gate.div === 0;
 }
-export const gateInfo = () => ({ hz: Math.round(gate.hz), div: gate.div, fps: getFps(), cap: capNow(), focused, idle });
+export const gateInfo = () => ({ hz: Math.round(gate.hz), div: gate.div, fps: getFps(), cap: capNow(), focused, idle, calm });
 if (typeof window !== 'undefined') window.__hutorPerf = { DEVICE, gateInfo, getFps, setFps, autoLevel };
 
 /* ---------------- общая геометрия у InstancedMesh ---------------- */
