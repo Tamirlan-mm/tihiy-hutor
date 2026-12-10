@@ -1741,6 +1741,7 @@ CO.init({
   goFull: () => { if (!isTouch && wantFull()) setFull(true); },
   get S() { return S; }, get P() { return P; }, get mode() { return mode; }, get animals() { return animals; }, get inter() { return inter; },
   get target() { return currentTarget ? currentTarget.id : ''; }, get approaching() { return !!(P && P.approach); },
+  BY, CR, EV, SEA,   // [fix:coop] новые модули: перерисовка по пришедшему S (syncRemote) и проверка их полей (validRemote)
 });
 
 // профиль загрузки: performance.getEntriesByType('mark') / window.__hutorBoot

@@ -8,6 +8,7 @@ import * as CA from './craftacts.js';
 import * as Y from './yard.js';
 import * as PH from './photo.js';
 import { TREES } from './orchard.js';
+import { isGuest, claim } from './coop.js';   // [fix:coop] игра вместе: мелочи у опушки раскладывает хозяин; сыр, рыбу и кучку берёт кто-то один
 
 /* =================================================================
    Новые занятия: ремёсла, украшение двора, красивые мелочи, фото.
@@ -200,12 +201,12 @@ const ACT = {
     if (n) {
       const first = C().press.findIndex(d => d < G.S.day);
       CA.setJob({ kind: 'cheese_take', press: objs.press, slot: first });
-      return G.actAnim('cheese_take', CHD('cheese_take'), () => {
+      return G.actAnim('cheese_take', CHD('cheese_take'), () => claim('cheese', () => {   // [fix:coop]
         const k = ripe(); if (!k) return;
         G.S.prod.cheese = (G.S.prod.cheese || 0) + k; C().press = C().press.filter(d => d >= G.S.day);
         const p = objs.press.position; G.popAt(p.x, 1.4, p.z, `+${k} ${G.plural(k, 'головка', 'головки', 'головок')} сыра`);
         G.sfx('coins', 0.25); refreshPress(); G.updateBar(); G.save();
-      });
+      }));
     }
     if (C().press.length >= 2 || milk() < 2) return;
     CA.setJob({ kind: 'cheese', press: objs.press, slot: C().press.length });
@@ -222,12 +223,12 @@ const ACT = {
     if (s) {
       if (s.d >= G.S.day) return;
       CA.setJob({ kind: 'smoke_take', house: objs.smoke, n: s.n });
-      return G.actAnim('smoke_take', CHD('smoke_take'), () => {
+      return G.actAnim('smoke_take', CHD('smoke_take'), () => claim('smoke', () => {   // [fix:coop]
         const sm = C().smoke; if (!sm) return;
         G.S.prod.smoked = (G.S.prod.smoked || 0) + sm.n; C().smoke = null;
         const p = objs.smoke.position; G.popAt(p.x, 1.6, p.z, `+${sm.n} копчёной рыбы`);
         refreshSmoke(); G.updateBar(); G.save();
-      });
+      }));
     }
     if (smokable().total < 2 || (G.S.prod.wood || 0) < 1) return;
     CA.setJob({ kind: 'smoke', house: objs.smoke, n: 2 });
@@ -370,7 +371,7 @@ function spawnSpots() {
   }
   C().spots = list; C().spotsDay = S.day;
 }
-function ensureSpots() { if (C().spotsDay !== G.S.day) spawnSpots(); rebuildSpots(); }
+function ensureSpots() { if (C().spotsDay !== G.S.day && !isGuest()) spawnSpots(); rebuildSpots(); }   // [fix:coop] у гостя — кучки хозяина
 const spotInter = [];
 const _m = new THREE.Matrix4(), _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _e = new THREE.Euler();
 // мелочи кучкой вокруг точки: детерминированно по зерну
@@ -409,13 +410,13 @@ function gather(idx) {
     KIT.world.add(g); hideSpot(idx);
     return g;
   } });
-  const D = G.actAnim('gather', CHD('gather'), () => {
+  const D = G.actAnim('gather', CHD('gather'), () => claim('spot' + idx, () => {   // [fix:coop] кучку подбирает кто-то один
     if (f.taken) return;
     f.taken = true; C().bits[f.k] = (C().bits[f.k] || 0) + f.n;
     G.popAt(f.x, 1.2, f.z, `+${G.ru ? G.ru(f.n, d.f) : f.n + ' ' + G.plural(f.n, d.f[0], d.f[1], d.f[2])}`);
     G.progress('cr_bits', 1); rebuildSpots(); G.updateBar();
     if (!C().gathered) { C().gathered = true; setTimeout(() => G.toast('Из шишек, камешков и перьев на верстаке во дворе собираются поделки'), 900); }
-  });
+  }, () => rebuildSpots()));   // не досталось — кучка снова видна, пока не придёт, что её взяли
   if (!D) CA.setJob(null);   // герой занят — задание не должно ждать следующего раза
 }
 function hideSpot(idx) { const f = C().spots[idx]; const was = f.taken; f.taken = true; rebuildSpots(); f.taken = was; }
@@ -431,6 +432,7 @@ export function update(dt, gdt) {
   if (glints) { const t = G.windU.value; glints.material.opacity = 0.4 + Math.sin(t * 2.6 + 1) * 0.25; glints.material.size = 0.6 + Math.sin(t * 3.7) * 0.12; }
   const night = 1 - G.dayF; if (lampHalo) for (const h of lampHalo) { h.material.opacity = night * 0.6; h.visible = night > 0.04; }
   Y.update(dt); PH.update(dt);
+  if (yardCheck && !Y.active()) { yardCheck = false; if (Y.stale()) Y.applyState(); }   // [fix:coop] двор изменил другой игрок (не посреди своей расстановки)
   // первая встреча с мастерской — подсказка
   if (!C().seen && G.P && (hintT -= dt) < 0) {
     hintT = 0.5; const p = G.P.g.position;
@@ -443,6 +445,32 @@ export const camera = dt => PH.camera(dt);
 export const frozen = () => PH.active();
 // фото-режим: точка перед камерой — центр карты теней и густоты травы/деревьев (null — как обычно, от героя)
 export const focus = () => PH.focus();
+
+/* ---------------- [fix:coop] игра вместе ---------------- */
+// S.craft изменил другой игрок (пришло по сети): сыр, коптильня, полка варенья, мелочи у опушки; двор — в update, не посреди расстановки.
+// dayCh — у гостя утро (его newDay не зовётся: кучки разложил хозяин)
+let spotsKey = '', yardCheck = false;
+export function syncRemote(dayCh) {
+  if (!objs.press || !G.S.craft) return;
+  refreshPress(); refreshSmoke(); refreshShelf();
+  const c = C(), k = c.spotsDay + '|' + c.spots.map(f => (f.taken ? '-' : '') + f.k + f.x + ',' + f.z).join(';');
+  if (k !== spotsKey || dayCh) { spotsKey = k; rebuildSpots(); }
+  yardCheck = true;
+}
+// пришедшее по сети (coop.js, known): мелочи, поделки и украшения — только известные; сколько — в пределах игры
+export function validRemote(p, v) {
+  const n = p.length, a = p[1], f = p[n - 1], rec = x => !!x && typeof x === 'object' && !Array.isArray(x), has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const max = { spots: 30, yard: 60, press: 2 }[a];
+  if (n === 1) return rec(v);
+  if (n === 2 && max) return Array.isArray(v) && v.length <= max;
+  if (n === 3 && a === 'bits') return has(BITS, f);
+  if (n === 3 && a === 'inv') return has(Y.YARD, f);
+  if (n === 3 && (a === 'spots' || a === 'yard')) return p[2] < max && rec(v);
+  if (n === 4 && a === 'spots') return f === 'k' ? has(BITS, v) : f === 'n' ? Number.isInteger(v) && v >= 0 && v <= 12 : true;
+  if (n === 4 && a === 'yard') return f === 'id' ? has(Y.YARD, v) : (f === 'x' || f === 'z') ? typeof v === 'number' && Math.abs(v) < 60 : true;
+  if (n === 3 && a === 'smoke' && f === 'n') return typeof v === 'number' && v >= 0 && v <= 50;
+  return true;
+}
 
 /* ---------------- утро ---------------- */
 export function newDay() {

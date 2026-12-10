@@ -10,6 +10,7 @@
    ================================================================= */
 import * as THREE from 'three';
 import { V, clamp, lerp, rand, angDiff, damp, piece, merged, blob, MAT, MAT2, trs, ZERO, Flock } from './critterkit.js';
+import { isGuest, keepRunning } from './coop.js';   // [fix:coop] яйца считает только хозяин
 
 let G = null, K = null;
 export const COOP = { x: 17.6, z: 0.6, r: -1.28 };     // дверца и лесенка смотрят на хутор (на запад)
@@ -115,7 +116,7 @@ export const lidObj = () => lid;
 export function showEggs(n) { if (eggsIM) eggsIM.count = clamp(n, 0, 12); }
 export function refreshNest() {
   if (!eggsIM) return;
-  const S = G.S, n = Math.min(12, (S.cr && S.cr.nest) || 0);
+  const S = G.S, n = clamp((S.cr && S.cr.nest) || 0, 0, 12);   // [fix:coop] гнездо — приращениями: в гонке сборов не уходим в минус
   eggsIM.count = n;
   grainFill.visible = !!(S.cr && S.cr.henFed);
 }
@@ -221,8 +222,8 @@ function spawn(rec, i, inside) {
   hens.push(h);
   return h;
 }
-export function add(rec) {
-  const i = G.S.cr.hens.length - 1, h = spawn(rec, i, false);
+export function add(rec, i = G.S.cr.hens.length - 1) {   // [fix:coop] i — место в стае (по сети приходят сразу несколько)
+  const h = spawn(rec, i, false);
   // новая курица выходит из-за курятника
   const p = cw(0.4, 2.2); h.x = p.x; h.z = p.z;
   flock.commit(hens.length); paint(i, rec);
@@ -268,7 +269,7 @@ export function update(dt, gdt, P, vis, hear = vis) {
     }
     if (night && h.st !== 'toCoop' && h.st !== 'out') goCoop(h, 'night');
     // яйцо: покормленная курица днём идёт в гнездо
-    if (play && !night && !h.rec.laid && G.S.min >= h.rec.layAt && h.st !== 'toCoop' && h.st !== 'out' && h.st !== 'flee') {
+    if ((play || keepRunning(G.mode)) && !isGuest() && !night && !h.rec.laid && G.S.min >= h.rec.layAt && h.st !== 'toCoop' && h.st !== 'out' && h.st !== 'flee') {   // [fix:coop] несётся только у хозяина (у гостя — то же гнездо по S.cr.nest)
       if (G.S.cr.henFed || (!h.rec.rolled && Math.random() < 0.4)) goCoop(h, 'lay');
       else { h.rec.rolled = true; h.rec.layAt = 1e9; }
     }
@@ -303,6 +304,7 @@ function crow(h, hear) {
   if (hear) K.say('rooster', h.x, h.z, 0.9);
 }
 function layEgg(h) {
+  if (h.rec.laid) return;   // [fix:coop] уже снеслась (запись общая)
   const S = G.S; h.rec.laid = true;
   if (S.cr.nest < 12) S.cr.nest++;
   refreshNest();
@@ -439,9 +441,9 @@ function pose(dt) {
 const _flip = new THREE.Vector3(-1, 1, 1);
 
 /* ---------- новый день ---------- */
-export function newDay() {
+export function newDay(view) {   // [fix:coop] view — у гостя утро: только вид (часы кладки решил хозяин)
   const early = G.S.cr.hens.some(r => r.r);   // с петухом куры встают и несутся раньше
-  for (const r of G.S.cr.hens) { r.laid = !!r.r; r.rolled = false; r.layAt = Math.round(rand(early ? 7 * 60 : 7.5 * 60, early ? 10.5 * 60 : 12 * 60)); }
+  if (!view) for (const r of G.S.cr.hens) { r.laid = !!r.r; r.rolled = false; r.layAt = Math.round(rand(early ? 7 * 60 : 7.5 * 60, early ? 10.5 * 60 : 12 * 60)); }
   // после сна все внутри — выйдут по одной
   for (const h of hens) { if (!h.inside) { h.inside = true; flock.hide(h.i); } h.why = 'night'; h.outAt = rand(1, 30); h.st = 'in'; }
   refreshNest();

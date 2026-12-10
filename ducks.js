@@ -102,8 +102,8 @@ function spawn(rec, i) {
   ducks.push(d); tintDuck(i, rec.c);
   return d;
 }
-export function add(rec) {
-  const i = G.S.cr.ducks.length - 1, d = spawn(rec, i);
+export function add(rec, i = G.S.cr.ducks.length - 1) {   // [fix:coop] i — место в стае (по сети приходят сразу несколько)
+  const d = spawn(rec, i);
   // новая утка приходит с берега и плюхается в воду
   const p = polar(FEED_A + 0.3, pondR(FEED_A + 0.3) + 1.2); d.x = p.x; d.z = p.z; d.y = 0; d.land = 1; d.st = 'toWater'; d.beach = FEED_A + 0.3;
   flock.commit(ducks.length);
