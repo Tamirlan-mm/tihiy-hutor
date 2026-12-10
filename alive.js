@@ -504,11 +504,13 @@ function buildPond(scene) {
   rings.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   rings.setColorAt(0, new THREE.Color(0)); scene.add(rings);
   const fish = new THREE.Mesh(fishGeo(), new THREE.MeshStandardMaterial({ color: '#7d8c80', roughness: 0.4, metalness: 0.15, flatShading: true }));
-  fish.visible = false; fish.castShadow = false; fish.name = 'alive_fish'; scene.add(fish);
+  fish.visible = false; fish.castShadow = false; fish.name = 'alive_fish'; fish.userData.noSnow = true; scene.add(fish);   // [fix:core] noSnow: рыба без снега (seasons.js)
   pond = { rings, R: Array.from({ length: NR }, () => ({ t: 9, D: 1, x: 0, z: 0, s: 1, a: 0 })), ri: 0, fish, jump: null, next: rand(4, 10), ringNext: rand(1, 3) };
 }
 function addRing(x, z, s, a, D) { const r = pond.R[pond.ri]; pond.ri = (pond.ri + 1) % pond.R.length; Object.assign(r, { t: 0, D, x, z, s, a }); }
 function pondPoint(m) { for (let k = 0; k < 12; k++) { const a = Math.random() * 6.283, r = Math.sqrt(Math.random()) * pondR(a) * m; if (r > 0.3) return [POND.x + Math.cos(a) * r, POND.z + Math.sin(a) * r]; } return [POND.x, POND.z]; }
+// [fix:core] зимой у берегов лёд (seasons.js: внутренний край не ближе 0,35 радиуса) — рыба и круги только в открытой середине
+const openWater = (x, z) => Math.hypot(x - POND.x, z - POND.z) < 0.32 * pondR(Math.atan2(z - POND.z, x - POND.x));
 const _rc = new THREE.Color(), _fpos = V();
 function updatePond(dt, env) {
   const Pd = pond; if (!Pd) return;
@@ -517,13 +519,15 @@ function updatePond(dt, env) {
   // круги: изредка сами по себе (рыба клюёт у поверхности), чаще в сумерки
   if (!far && T.on) {
     Pd.ringNext -= dt * (1 + smooth(17, 20, h) * (1 - smooth(22, 23, h)) + smooth(4.5, 6, h) * (1 - smooth(8, 9.5, h)));
-    if (Pd.ringNext <= 0) { Pd.ringNext = rand(...T.fish.ring); const [x, z] = pondPoint(0.8); addRing(x, z, rand(0.5, 0.8), 0.35, rand(1.6, 2.2)); if (Math.random() < 0.5) addRing(x, z, rand(0.25, 0.4), 0.3, 1.4); }
+    if (Pd.ringNext <= 0) { Pd.ringNext = rand(...T.fish.ring); const [x, z] = pondPoint(env.snow > 0.5 ? 0.3 : 0.8); addRing(x, z, rand(0.5, 0.8), 0.35, rand(1.6, 2.2)); if (Math.random() < 0.5) addRing(x, z, rand(0.25, 0.4), 0.3, 1.4); }
     // рыба выпрыгивает: днём реже, на заре и вечером чаще
     if (!Pd.jump) {
       Pd.next -= dt * (0.6 + smooth(17, 20, h) * 1.2 + smooth(4.5, 6, h) * (1 - smooth(8, 9.5, h)) * 1.2);
       if (Pd.next <= 0) {
         Pd.next = rand(...T.fish.every);
-        const [x, z] = pondPoint(0.62), a = Math.random() * 6.283, len = rand(0.5, 0.95);
+        const ice = env.snow > 0.5;   // [fix:core] зимой — в полынье: начало и конец прыжка в открытой воде
+        let [x, z] = pondPoint(ice ? 0.3 : 0.62), a = Math.random() * 6.283, len = rand(0.5, 0.95);
+        for (let k = 0; ice && k < 12 && !openWater(x + Math.cos(a) * len, z + Math.sin(a) * len); k++) { a = Math.atan2(POND.z - z, POND.x - x) + rand(-1, 1); len = rand(0.3, 0.6); }
         const x2 = x + Math.cos(a) * len, z2 = z + Math.sin(a) * len;
         Pd.jump = { t: 0, D: rand(0.5, 0.7), x, z, x2, z2, h: rand(0.22, 0.42), sc: rand(0.8, 1.25), yaw: Math.atan2(x2 - x, z2 - z), out: false, inn: false };
       }
