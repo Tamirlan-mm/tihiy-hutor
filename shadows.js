@@ -238,24 +238,28 @@ export function initShadowProxies(renderer, scene, opt = {}) {
 
   function heal() {
     // 1) склеенные: всё ли на месте
-    for (const [o, rec] of baked) {
-      if (o.castShadow || o.material !== rec.mat || o.geometry !== rec.geo || !same(o.matrixWorld.elements, rec.m) || !shown(o) ||
-        (o.isInstancedMesh && (o.instanceMatrix.version !== rec.iv || o.count !== rec.n))) release(o);
-    }
+    // [perf] forEach, а не for…of с [ключ, значение]: тот на каждый элемент создаёт массив (~40 КБ мусора на кадр)
+    baked.forEach(checkBaked);
     // 2) кандидаты: стоят ли на месте
     const now = performance.now();
     if (now - lastScan > RESCAN_MS) { lastScan = now; scan(); }
-    for (const [o, s] of pending) {
-      if (!o.castShadow || !shown(o)) { DBG.drop[!o.castShadow ? 'cast' : 'hidden']++; pending.delete(o); continue; }
-      if (!same(o.matrixWorld.elements, s.m) || (o.isInstancedMesh && o.instanceMatrix.version !== s.iv)) {   // сдвинулся: ждём заново, после трёх сдвигов считаем подвижным
-        if (++s.moves > 3) { DBG.drop.moved++; pending.delete(o); } else { Object.assign(s, snap(o), { moves: s.moves }); }
-        continue;
-      }
-      if (++s.frames >= STABLE_FRAMES) { pending.delete(o); adopt(o); }
-    }
-    for (const [k, c] of cells) if (c.dirty) buildCell(k, c);
-    for (const [k, c] of mainCells) if (c.dirty) buildMainCell(k, c);
+    if (pending.size) pending.forEach(checkPending);
+    cells.forEach(buildDirty); mainCells.forEach(buildDirtyMain);
   }
+  function checkBaked(rec, o) {
+    if (o.castShadow || o.material !== rec.mat || o.geometry !== rec.geo || !same(o.matrixWorld.elements, rec.m) || !shown(o) ||
+      (o.isInstancedMesh && (o.instanceMatrix.version !== rec.iv || o.count !== rec.n))) release(o);
+  }
+  function checkPending(s, o) {
+    if (!o.castShadow || !shown(o)) { DBG.drop[!o.castShadow ? 'cast' : 'hidden']++; pending.delete(o); return; }
+    if (!same(o.matrixWorld.elements, s.m) || (o.isInstancedMesh && o.instanceMatrix.version !== s.iv)) {   // сдвинулся: ждём заново, после трёх сдвигов считаем подвижным
+      if (++s.moves > 3) { DBG.drop.moved++; pending.delete(o); } else { Object.assign(s, snap(o), { moves: s.moves }); }
+      return;
+    }
+    if (++s.frames >= STABLE_FRAMES) { pending.delete(o); adopt(o); }
+  }
+  const buildDirty = (c, k) => { if (c.dirty) buildCell(k, c); };
+  const buildDirtyMain = (c, k) => { if (c.dirty) buildMainCell(k, c); };
 
   return {
     get enabled() { return enabled; },
