@@ -23,6 +23,7 @@ import { initSunlight } from './sunlight.js';   // [perf] солнце/луна 
 import { frameGate, getFps, capNow, setFps, FPS_CHOICES, unshareInstanced, autoLevel } from './perf.js';   // [perf] частота кадров, устройство
 import * as LIFE from './alive.js';   // [gfx] живой хутор: трава под ногами, позы, животные, птицы, рыба, окна ночью
 import * as CR from './crafts.js';   // ремёсла, украшения двора, красивые мелочи, фото-режим
+import * as EV from './events.js';   // гости и события: соседи, ярмарка, коробейник, посылки, ночные чудеса
 
 /* =================================================================
    Тихий хутор — спокойная 3D-игра про домик и огород.
@@ -1014,7 +1015,7 @@ function findTarget() {
   }
   return best;
 }
-function act() { if (X.onAct()) return; if (skillPress()) return; if (busy > 0 || !P || P.approach) return; if (actRepeat && (sitting || !currentTarget || !currentTarget.ok())) return; if (sitting) { standUp(); return; } const t = currentTarget; if (!t) return; if (!t.ok()) { sfx('click', 0.3); toast(t.label()); return; } t.act(); }
+function act() { if (X.onAct()) return; if (EV.onAct()) return; if (skillPress()) return; if (busy > 0 || !P || P.approach) return; if (actRepeat && (sitting || !currentTarget || !currentTarget.ok())) return; if (sitting) { standUp(); return; } const t = currentTarget; if (!t) return; if (!t.ok()) { sfx('click', 0.3); toast(t.label()); return; } t.act(); }
 
 /* ---------------- время, погода, свет ---------------- */
 const C = (h) => new THREE.Color(h);
@@ -1157,14 +1158,14 @@ function sleep() {
     for (const a of S.animals) { a.fed = false; a.ready = 0; a.petted = false; a.milks = 0; }
     SEA.newDay(S);   // погода на день: дождь, гроза, туман, снег (seasons.js)
     const note = (X.newDay() || '') + BY.newDay() + (CR.newDay() || '') + noteIn;   // BY — куры/утки/пчёлы, CR — ремёсла
-    newTasks(); renderTasks(); for (let i = 0; i < MAX_BEDS; i++) refreshBed(i);
+    newTasks(); const evNote = EV.newDay(); renderTasks(); for (let i = 0; i < MAX_BEDS; i++) refreshBed(i);   // EV: гости, ярмарка, посылки на сегодня
     const w = IN.inside ? IN.wakeSpot() : null;   // в доме просыпаемся у кровати
     const lying = CH.playerMode() === 'lie';      // легли в кровать — утром встаём с неё
     if (!lying) { if (w) { P.g.position.set(w.x, 0, w.z); P.g.rotation.y = w.r; } else { P.g.position.set(HOUSE.x + 1, 0, HOUSE.z + 4.6); P.g.rotation.y = 0.3; } }
     sitting = false; P.approach = null; if (!lying) CH.setPlayer(P.a); else setTimeout(() => { busy = CH.getUp() + 0.1; busyFn = null; }, 700);
     save(); updateBar(); updateHud();
     fade.style.opacity = '0';
-    info(`Утро, день ${S.day}`, `<p>Вчера сделано дел: ${ok}${forTasks ? ` (за них ${coinsW(forTasks)})` : ''}. Всего заработано за день: ${coinsW(earned)}, у тебя сейчас ${coinsW(S.coins)}.</p><p>Политые грядки за ночь подросли.${note}</p>${SEA.morningNote()}`);
+    info(`Утро, день ${S.day}`, `<p>Вчера сделано дел: ${ok}${forTasks ? ` (за них ${coinsW(forTasks)})` : ''}. Всего заработано за день: ${coinsW(earned)}, у тебя сейчас ${coinsW(S.coins)}.</p><p>Политые грядки за ночь подросли.${note}</p>${SEA.morningNote()}${evNote}`);
   }, 900);
 }
 
@@ -1191,7 +1192,7 @@ function renderShop() {
     if (items.length > 1) rows.push(row('Продать всё', '', `+${sellValue()}`, false, reg(() => { const v = sellValue(); S.coins += v; S.earned += v; S.crops = {}; S.prod = { wood: 0 }; S.dishes = {}; sfx('coins', 0.6); progress('sell'); })));
   } else if (shopTab === 'seeds') {
     rows.push({ html: '<p>Пакетик — 1 грядка. Полить можно раз в стадию; спелое собирай.</p>' });
-    for (const id of CROP_IDS) { const c = CROPS[id]; rows.push(row(`${c.name} <small style="font-weight:600;color:#6c7560">есть ${S.seeds[id] || 0}</small>`, `продаётся по ${c.sell} · растёт ${Math.round(c.grow * 3 / 60 * 10) / 10} мин`, `${c.seed} ×1`, S.coins < c.seed, reg(() => { S.coins -= c.seed; S.seeds[id] = (S.seeds[id] || 0) + 1; sfx('click', 0.4); }))); }
+    for (const id of CROP_IDS) { const c = CROPS[id]; if (c.rare) continue;   /* редкие семена — у купца и от соседей (events.js) */ rows.push(row(`${c.name} <small style="font-weight:600;color:#6c7560">есть ${S.seeds[id] || 0}</small>`, `продаётся по ${c.sell} · растёт ${Math.round(c.grow * 3 / 60 * 10) / 10} мин`, `${c.seed} ×1`, S.coins < c.seed, reg(() => { S.coins -= c.seed; S.seeds[id] = (S.seeds[id] || 0) + 1; sfx('click', 0.4); }))); }
   } else if (shopTab === 'home') {
     rows.push(...IN.homeRows(row, reg));
   } else if (shopTab === 'farm') {
@@ -1204,6 +1205,7 @@ function renderShop() {
   SEA.shopRows(shopTab, rows);   // сезонные цены и подсказки
   BY.shopRows(shopTab, rows, row, reg);
   CR.shopRows(shopTab, rows, row, reg);   // вкладка «Двор» (crafts.js → yard.js)
+  EV.shopRows(shopTab, rows, row, reg);   // ярмарка: цены выше
   body.innerHTML = rows.map(r => r.html).join('');
   body.querySelectorAll('[data-fn]').forEach(b => b.onclick = () => { shopFns[b.dataset.fn](); updateBar(); updateHud(); renderShop(); save(); });
 }
@@ -1217,7 +1219,7 @@ const setText = (id, v) => { const el = $(id); if (el.textContent !== v) el.text
 function updateHud() { setText('time', clockStr()); setText('day', `День ${S.day}`); setText('coins', coinsW(S.coins)); }
 function updateBar() {
   const bar = $('bar'); let h = '';
-  CROP_IDS.forEach((id, i) => { const n = S.seeds[id] || 0; if (!n && S.sel !== id) return; h += `<button class="chip${S.sel === id ? ' sel' : ''}" data-s="${id}"><span class="dot" style="background:${CROPS[id].color}"></span>${CROPS[id].name} <small>${n}</small>${isTouch ? '' : `<small>${i + 1}</small>`}</button>`; });
+  CROP_IDS.forEach((id, i) => { const n = S.seeds[id] || 0; if (!n && S.sel !== id) return; h += `<button class="chip${S.sel === id ? ' sel' : ''}" data-s="${id}"><span class="dot" style="background:${CROPS[id].color}"></span>${CROPS[id].name} <small>${n}</small>${isTouch || i > 9 ? '' : `<small>${(i + 1) % 10}</small>`}</button>`; });
   h += `<div class="chip static">Лейка <span class="can"><b style="width:${S.water / S.canCap * 100}%"></b></span><small>${S.water}</small></div>`;
   h += `<div class="chip static">Дрова <small>${S.prod.wood || 0}</small></div>`;
   if (S.feed) h += `<div class="chip static">Сено <small>${S.feed}</small></div>`;
@@ -1270,7 +1272,7 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyF' && !e.repeat) setFull(!fullOn(), true);
   if (e.code === 'KeyH' && !e.repeat) toggleHud();
   if (e.code === 'Tab') { e.preventDefault(); if (!e.repeat) setTasksMin(!$('tasks').classList.contains('min')); }
-  const d = parseInt(e.key, 10); if (d >= 1 && d <= 7) { const id = CROP_IDS[d - 1]; S.sel = id; updateBar(); }
+  const d = e.key === '0' ? 10 : parseInt(e.key, 10); if (d >= 1 && d <= 10 && CROP_IDS[d - 1]) { const id = CROP_IDS[d - 1]; S.sel = id; updateBar(); }   // 8, 9, 0 — редкие семена (events.js)
 });
 addEventListener('keyup', e => { keys.delete(e.code); if (e.code === 'KeyE' || e.code === 'Space' || e.code === 'Enter') keyHeld = false; });
 for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, () => { ptrHeld = false; });
@@ -1378,6 +1380,7 @@ function frameInner() {
       sky.position.copy(camera.position); stars.position.copy(camera.position);
       updateLight(MENU_HOUR); updateWorld(dt, ENV); decor.update(dt, ENV); updateAnimals(dt, 0); updateMenuPreview(dt);
       BY.update(dt, 0);
+      EV.update(dt, 0);   // гости и события (events.js)
       updateStyle(dt, ENV); amb.update(dt, ENV);
       LIFE.update(dt, ENV);   // [gfx]
       SEA.frame(dt, ENV, true);   // сезон (seasons.js)
@@ -1404,6 +1407,7 @@ function frameInner() {
   updatePlayer(dt); updateAnimals(dt, gdt); X.update(dt, gdt);
   BY.update(dt, gdt);   // куры, утки, пчёлы
   CR.update(dt, gdt);   // ремёсла, двор, фото (crafts.js)
+  EV.update(dt, gdt);   // гости и события (events.js)
   currentTarget = findTarget(); updatePrompt();
   // камера
   const pp = P.g.position;
@@ -1594,6 +1598,9 @@ const HELP_HTML = `<p>Подходи к вещам и жми <b>E</b>, проб�
   <p><b>Улучшения.</b> В лавке можно удобрить грядки, провести капельный полив, поставить парники, дождеватель, кормушку и купить удочку получше.</p>
   <p><b>Мастерская</b> (между домом и костром). Сыроварня: 2 молока — в сырницу, закрути пресс, головка зреет на полке до утра. Коптильня: 2 рыбы попроще и полено — к утру копчёная рыба. Верстак: поделки из шишек, камешков и перьев. Варенье варится дома в печи (в том же окне, что и блюда) — банки встают на полку у окна. Сыр, варенье и копчёная рыба в лавке дороже сырья.</p>
   <p><b>Красивые мелочи и двор.</b> Каждое утро у опушки поблёскивают шишки, гладкие камешки и перья. В лавке на вкладке «Двор» — горшки с цветами, клумба, скворечник, лавочка, фонарик, пугало, гирлянда: купи и поставь сам (колесо мыши или R — повернуть, клик — поставить; на телефоне — коснись земли и «Поставить»). Не ставится на тропинки, грядки и вплотную к постройкам. Переставить или убрать — там же. <b>Фото-режим</b> — кнопка с фотоаппаратом или P: свободная камера, время для кадра, «Снимок» сохраняет картинку. Пока снимаешь, время на хуторе стоит.</p>
+  <p><b>Гости.</b> Соседи — Марья, дед Михей и Степан — иногда приходят по дороге из леса, машут и садятся на лавочку у дома. Подойди и нажми E. Просьба («принести 3 морковки») попадёт в дела: отдай до вечера или, если сосед ушёл, положи в почтовый ящик у дороги — утром там будет благодарность. За помощь дарят монеты, редкие семена, новые рецепты для печи и украшения двора: пугало, скворечник, самовар, флюгер, огоньки у крыльца.</p>
+  <p><b>Ярмарка.</b> Каждый седьмой день у лавки праздник: флажки, огоньки, гармонист, соседи пляшут. Купец Савва продаёт редкие семена, украшения и рецепты, а в лавке всё покупают на четверть дороже. Иногда днём заходит коробейник Яков со своим коробом.</p>
+  <p><b>Посылки и ночи.</b> Родня присылает посылки — они стоят у крыльца. Ясной ночью подними взгляд к небу (потяни мышью или пальцем вверх) — звёзды падают, когда небо видно над лесом. Увидел звезду — жми E (на телефоне — нажми на надпись внизу) и загадай желание: утром будет маленький подарок. В тёплые ночи светлячков особенно много. Редкие семена — на поясе внизу, клавиши 8, 9 и 0.</p>
   <p><b>Сохранение.</b> Игра сохраняется сама каждые несколько секунд и когда ложишься спать. Сохранить вручную и выйти в меню — через Esc или кнопку меню.</p>
   <p><b>Графика и нагрев.</b> Игра сама подбирает графику под устройство («авто»): на телефоне — экономный режим и 30 кадров. Если телефон или ноутбук греется — в паузе выбери «Кадры: 30» или графику пониже; выбор запоминается. Пока открыта лавка или другое окно, игра сама рисует не чаще 30 кадров.</p>`;
 const CREDITS_HTML = `<p>Игра сделана для отдыха. Все готовые ресурсы — под лицензией CC0 (общественное достояние).</p>
@@ -1608,7 +1615,7 @@ $('bHelp').onclick = () => info('Как тут жить', HELP_HTML);
 if (isTouch) $('keys').textContent = 'Слева — джойстик, справа — кнопка действия. Камеру крути пальцем по правой половине экрана. Кнопка с глазом — вид от первого лица. Пауза и сохранение — кнопка меню вверху.';
 
 function applyState(d) {
-  S = IN.normalize(d); X.migrate(S); IN.leaveInstant();
+  S = IN.normalize(d); X.migrate(S); EV.migrate(S); IN.leaveInstant();
   BY.migrate(S);   // птичий двор и пасека: значения по умолчанию для старых сохранений
   SEA.apply(S);   // сезон: значения по умолчанию для старых сохранений, вид мира
   CR.migrate(S);   // S.craft (crafts.js)
@@ -1621,7 +1628,7 @@ function applyState(d) {
   if (P) scene.remove(P.g);
   makePlayer(); sitting = false; busy = 0; busyFn = null;
   camPos.set(P.g.position.x + Math.sin(camYaw) * 10, 7, P.g.position.z + Math.cos(camYaw) * 10); camLook.copy(P.g.position);
-  X.applyState();
+  X.applyState(); EV.applyState();
   BY.applyState();
   CR.applyState();   // ремёсла и двор (crafts.js)
   lastPrompt = ''; updateBar(); renderTasks(); updateHud(); IN.refresh();
@@ -1710,6 +1717,13 @@ const IN = initInterior({
   radio: { get on() { return !$('bMusic').classList.contains('off'); }, get playing() { return !$('bMusic').classList.contains('off'); }, toggle() { $('bMusic').click(); }, playNow() {} },
 });
 
+/* ---------------- гости и события (events.js) ---------------- */
+EV.init({
+  THREE, scene, camera, renderer, T, make, inter, colliders, avoid, CROPS, CROP_IDS, PRODUCTS, TASKS, HOUSE, WELL, SHOP, FIRE, PEN, K, isTouch, windU, ENV, X,
+  shadowCache, benchSeat, refreshBed, renderTasks, actAnim, sfx, toast, popAt, info, progress, done, updateBar, updateHud, save, coinsW, plural,
+  get S() { return S; }, get P() { return P; }, get mode() { return mode; }, get IN() { return IN; },
+});
+
 // профиль загрузки: performance.getEntriesByType('mark') / window.__hutorBoot
 const BOOT = {}; const bmark = (n, t0) => { const t = performance.now(); BOOT[n] = Math.round(t0 != null ? t - t0 : t); try { performance.mark('hutor:' + n); } catch (e) {} };
 const timed = (n, p) => p.then(v => { bmark(n); return v; });   // момент готовности (от начала навигации)
@@ -1727,7 +1741,7 @@ async function boot() {
   ];
   await Promise.all(jobs); loaded = TOTAL - 1; tick(); bmark('assets');
   borrowWalk('cow', 'sheep', 'WalkSlow'); borrowWalk('cow', 'pig', 'WalkSlow');
-  let t0 = performance.now(); buildWorld(); bmark('buildWorld', t0); t0 = performance.now(); annotateInter(); X.build(); CR.build(); bmark('contentBuild', t0);   // CR — мастерская, мелочи, двор (crafts.js)
+  let t0 = performance.now(); buildWorld(); bmark('buildWorld', t0); t0 = performance.now(); annotateInter(); X.build(); CR.build(); EV.build(); bmark('contentBuild', t0);   // CR — мастерская, мелочи, двор (crafts.js)
   BY.build();   // курятник, утки, пасека
   SEA.build();   // разметка материалов под сезоны, частицы, радуга, молнии (seasons.js)
   // единый стиль, тёплые окна, живой воздух (style.js, ambient.js)

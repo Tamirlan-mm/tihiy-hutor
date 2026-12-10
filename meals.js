@@ -71,7 +71,7 @@ const SOUP = (color, extra) => (g) => {
     scoop: V(0, b.top, 0),
   };
 };
-const DISHES = {
+export const DISHES = {   // [events] export — блюда новых рецептов добавляет events.js (eventprops.js: eventDishes)
   stew: SOUP({ base: '#9c4a24', rough: 0.45 }, (g, b) => bits(g, 9, i => new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.012, 0.016), M(i % 3 ? '#e98b2c' : '#d8c14a')), b.r * 0.8, b.top + 0.004)),
   porridge: SOUP({ base: '#e29b3a', rough: 0.7 }, (g, b) => { const butter = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.01, 0.024), M('#f6e27a')); butter.position.set(0.01, b.top + 0.005, -0.008); butter.rotation.y = 0.5; g.add(butter); return [butter, ...bits(g, 5, () => new THREE.Mesh(new THREE.SphereGeometry(0.006, 5, 4), M('#7a4a22')), b.r * 0.7, b.top + 0.003)]; }),
   ukha: SOUP({ base: '#d8b35a', rough: 0.15 }, (g, b) => [
