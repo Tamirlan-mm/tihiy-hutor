@@ -333,7 +333,7 @@ let yardFixDone = false;
 function yardMigrate() {
   const ev = EV(), c = G.S.craft; yardFixDone = true;
   if (!c || !Array.isArray(c.yard) || ev.yardV >= 1) return;
-  const moved = [], stored = [];
+  const moved = [], stored = [], nofit = [];
   for (const rec of [...c.yard]) {
     const f = Y.footOf(rec.id); let why = '';
     for (const [lx, lz, fr] of f) { const px = rec.x + lx * Math.cos(rec.r || 0) + lz * Math.sin(rec.r || 0), pz = rec.z - lx * Math.sin(rec.r || 0) + lz * Math.cos(rec.r || 0); why = why || reservedWhy(px, pz, fr); }
@@ -341,13 +341,15 @@ function yardMigrate() {
   }
   for (const id of ev.decor) {
     if (!isYardGift(id)) continue;
-    const y = DECOR[id].yard;
-    if (Y.autoPlace(y, OLD_SPOT[id] ? OLD_SPOT[id]() : [])) moved.push(DECOR[id].name);
-    else { c.inv[y] = (c.inv[y] || 0) + 1; stored.push(DECOR[id].name); }
+    const y = DECOR[id].yard, sp = OLD_SPOT[id] ? OLD_SPOT[id]() : [];
+    // [fix:content] прежнее место бывает занято камнем или деревом (их раскладка своя при каждой загрузке) — ищем рядом, до 2 м
+    const s0 = sp[0]; if (s0) for (const rr of [0.5, 0.9, 1.4, 2]) for (let k = 0; k < 8; k++) sp.push({ x: s0.x + Math.cos(k * Math.PI / 4) * rr, z: s0.z + Math.sin(k * Math.PI / 4) * rr, r: s0.r });
+    if (Y.autoPlace(y, sp)) moved.push(DECOR[id].name);
+    else { c.inv[y] = (c.inv[y] || 0) + 1; nofit.push(DECOR[id].name); }
   }
   ev.yardV = 1;
-  if (moved.length || stored.length) {
-    G.info('Украшения двора', `<p>Подарки соседей теперь можно переставлять, как и украшения из лавки: лавка → «Двор» или кнопка «Украшения» на поясе.</p>${moved.length ? `<p>Стоят на прежних местах: ${moved.join(', ')}.</p>` : ''}${stored.length ? `<p>Убраны в запас (тут бывают ярмарка, дорога или гости): ${stored.join(', ')}.</p>` : ''}`);
+  if (moved.length || stored.length || nofit.length) {
+    G.info('Украшения двора', `<p>Подарки соседей теперь можно переставлять, как и украшения из лавки: лавка → «Двор» или кнопка «Украшения» на поясе.</p>${moved.length ? `<p>Стоят на прежних местах (или совсем рядом): ${moved.join(', ')}.</p>` : ''}${stored.length ? `<p>Убраны в запас (тут бывают ярмарка, дорога или гости): ${stored.join(', ')}.</p>` : ''}${nofit.length ? `<p>Ждут в запасе — у прежнего места не нашлось свободного уголка: ${nofit.join(', ')}.</p>` : ''}`);
     G.updateBar(); G.save();
   }
 }
@@ -519,8 +521,8 @@ function restore() {
   }
   if (p.fair) for (const k of castKeys()) {
     const c = CAST[k];
-    if (m >= c.until) p.cast[k] = 'done';
-    else if (m >= c.at + 40 || ['come', 'here'].includes(p.cast[k])) { p.cast[k] = 'plan'; spawnCast(k, true); }
+    if (m >= c.until || ['leave', 'done'].includes(p.cast[k])) p.cast[k] = 'done';   // [fix:content] ушедшие раньше срока (от грозы) после загрузки не возвращаются
+    else if ((m >= c.at + 40 || ['come', 'here'].includes(p.cast[k])) && wxNow() !== 'storm') { p.cast[k] = 'plan'; spawnCast(k, true); }   // [fix:content] в грозу на ярмарке никого
     else p.cast[k] = 'plan';
   }
 }
