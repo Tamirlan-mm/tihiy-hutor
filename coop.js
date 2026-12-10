@@ -45,7 +45,7 @@ const ADD1 = new Set(['coins', 'earned', 'taskCoins', 'feed', 'chops']);
 const ADD2 = new Set(['seeds', 'crops', 'prod', 'saplings', 'dishes', 'stats', 'fishLog']);
 // [fix:coop] счётчики новых модулей: зерно и яйца в гнезде (S.cr), мелочи, поделки, «сделано» (S.craft), соседи и события (S.ev)
 const ADD_CR = new Set(['grain', 'nest']), NO = new Set();
-const ADD3 = { craft: new Set(['bits', 'inv', 'made']), ev: new Set(['rep', 'given', 'stats']) };
+const ADD3 = Object.assign(Object.create(null), { craft: new Set(['bits', 'inv', 'made']), ev: new Set(['rep', 'given', 'stats']) });   // [fix:coop] без прототипа: путь «toString»/«valueOf» из сети не роняет проверку
 const TOL = 3;                          // таймеры грядок и животных тикают у всех; пересылаем только скачки
 const BAD = new Set(['__proto__', 'prototype', 'constructor']);
 const HOST_ONLY = new Set(['day', 'totalDays', 'seaD0', 'wx', 'wxNext']);   // [fix:coop] ход времени и погода — только от хозяина
@@ -299,8 +299,11 @@ function validOp(op) {
 function validState(st) { return isObj(st) && cleanVal(st, 0) && known([], st); }
 // вид значения не меняется: число остаётся числом, список — списком, запись — записью
 const kindOf = v => (typeof v === 'number' ? 1 : Array.isArray(v) ? 2 : isObj(v) ? 3 : 0);
-// [fix:coop] запись или список может стать null (посылку открыли, просьбу выполнили, рыбу забрали) — иначе у других она оставалась и награду брали дважды
-const sameKind = (cur, v) => { const a = kindOf(cur); return !a || a === kindOf(v) || (v === null && a > 1); };
+// [fix:coop] запись может стать null (посылку открыли, просьбу выполнили, рыбу забрали) — иначе у других она оставалась и награду брали дважды.
+// Только там, где игра сама так убирает запись: грядка, запасы, курица, счётчики событий… из сети в null не превращаются (иначе чужой пакет роняет кадр)
+const NULLABLE = new Set(['ev.req', 'ev.box', 'ev.parcel', 'ev.wish', 'ev.plan', 'ev.stock', 'ev.plan.visit', 'ev.plan.merchant', 'ev.plan.visit.req',
+  'ev.req.special', 'ev.plan.visit.req.special', 'ev.box.gift', 'craft.smoke']);
+const sameKind = (cur, v, p) => { const a = kindOf(cur); return !a || a === kindOf(v) || (v === null && a === 3 && NULLABLE.has(p.join('.'))); };
 // своё изменение уже в S — запоминаем в base
 function applyBase(op) {
   const p = op[0]; let b = C.base;
@@ -314,7 +317,8 @@ function applyBase(op) {
 function applyRemote(op) {
   const p = op[0], [s, b] = parents(p), k = p[p.length - 1], v = op[1];
   if (op[2] === 1) { if (kindOf(s[k]) > 1) return; s[k] = (+s[k] || 0) + v; b[k] = (+b[k] || 0) + v; return; }
-  if (op[2] !== 2 && !sameKind(s[k], v)) return;
+  if (op[2] !== 2 && !sameKind(s[k], v, p)) return;
+  if (op[2] === 2 && (p.length < 2 || (p.length === 2 && isBox(s[k])))) return;   // [fix:coop] разделы (запасы, грядки) и их части (ev.rep, craft.bits, cr.hens) из сети не удаляются; поля записей (вчерашняя просьба гостя) — да
   if (typeof k === 'number' && Array.isArray(s) && k > s.length) return;   // списки растут только по одному
   const mine = !noisy(p) && !isBox(s[k]) && !isBox(b[k]) && s[k] !== b[k] && !(s[k] !== s[k] && b[k] !== b[k]);
   if (op[2] === 2) { if (!mine && !Array.isArray(s)) delete s[k]; if (!Array.isArray(b)) delete b[k]; return; }
