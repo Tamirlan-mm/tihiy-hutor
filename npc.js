@@ -163,8 +163,20 @@ export function standUp(n, then) {
 }
 
 /* ---------- кадр ---------- */
+// [fix:core] LOD анимации: вне кадра или дальше LOD_FAR — клипы раз в 3 кадра (накопленным dt) и без IK;
+// сидит без дела (дальше 8 м) и не смотрит на героя — раз в 2 кадра; в доме — раз в 4. Вблизи в кадре — каждый кадр, как было
+const LOD_FAR = 20, _fr = new THREE.Frustum(), _pm = new THREE.Matrix4(), _sph = new THREE.Sphere();
+let lodN = 0;
+function lodEvery(n, camD, inside) {
+  if (inside) return 4;
+  const m = n.inst.mesh;
+  if (camD > LOD_FAR || (m.boundingSphere && !_fr.intersectsSphere(_sph.copy(m.boundingSphere).applyMatrix4(m.matrixWorld)))) return 3;
+  if (camD > 8 && n.mode === 'sit' && n.seat && n.seat.phase === 'idle' && !n.once && n.lookW < 0.05 && n.waveW < 0.01 && !n.hold) return 2;
+  return 1;
+}
 export function update(dt) {
   const P = G.P(), inside = G.inside();
+  lodN++; G.camera.updateMatrixWorld(); _fr.setFromProjectionMatrix(_pm.multiplyMatrices(G.camera.projectionMatrix, G.camera.matrixWorldInverse));
   for (let i = LIST.length - 1; i >= 0; i--) step(LIST[i], dt, P, inside);
 }
 function gait(n) { const c = CH.getClip(n.inst.proto, 'walk'); return Math.max(0.2, c.userData.speed * n.inst.scale * n.k * (CH.GAIT_FIX.walk || 1)); }
@@ -185,15 +197,17 @@ function step(n, dt, P, inside) {
     p.y = heightAt(p.x, p.z);
   }
   if (n.once > 0) { n.once -= dt; if (n.once <= 0) { n.once = 0; const b = n.mode === 'sit' ? (n.seat && n.seat.phase === 'idle' ? n.base : null) : n.base; if (b) CH.play(n.inst, b, { fade: 0.35, speed: n.baseSpeed || 1 }); } }
-  if (inside) { n.inst.mixer.update(dt); if (n.bub) n.bub.style.opacity = '0'; return; }   // в доме: только часы клипов
-  CH.updateCharacter(n.inst, dt);
+  const camD = G.camera.position.distanceTo(p), every = lodEvery(n, camD, inside);   // [fix:core] LOD
+  n.lodT = (n.lodT || 0) + dt; if (n.lodPh == null) n.lodPh = (Math.random() * 12) | 0;
+  const full = every === 1 || (lodN + n.lodPh) % every === 0;
+  if (inside) { if (full) { n.inst.mixer.update(n.lodT); n.lodT = 0; } if (n.bub) n.bub.style.opacity = '0'; return; }   // в доме: только часы клипов
+  if (full) { CH.updateCharacter(n.inst, n.lodT); n.lodT = 0; }
   // поверх клипа: помахать, смотреть на героя, держать вещь
-  const camD = G.camera.position.distanceTo(p);
   n.wave = Math.max(0, n.wave - dt);
   n.waveW += ((n.wave > 0 ? 1 : 0) - n.waveW) * Math.min(1, dt * 5);
   const near = P && Math.hypot(P.g.position.x - p.x, P.g.position.z - p.z) < 7.5;
   n.lookW += ((near && n.lookOn ? 0.8 : 0) - n.lookW) * Math.min(1, dt * 3);
-  if (camD < 40 && (n.waveW > 0.01 || n.lookW > 0.01 || n.hold)) overlay(n, dt, P);
+  if ((every === 1 || (full && n.hold)) && camD < 40 && (n.waveW > 0.01 || n.lookW > 0.01 || n.hold)) overlay(n, dt, P);   // вещь в руках (гармонь) — вместе с клипом
   n.col.x = p.x; n.col.z = p.z;
   bubble(n, dt, camD);
 }
