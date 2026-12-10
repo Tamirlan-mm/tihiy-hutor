@@ -63,17 +63,20 @@ export function bakeStatic(root, keep = [], opt = {}) {
       if (ownShader(mat)) mat = stillMat(mat);
       const end = Math.min(gr.start + gr.count, idx ? idx.count : P.count), n = end - gr.start; if (n < 3) continue;
       const plain = isPlain(mat);
+      // текстурный материал с цветом в вершинах (модели GLB: цветы, листва) — переносим и их цвет, иначе шейдер возьмёт пустой атрибут и выйдет чёрное
+      const vcol = !plain && !!mat.vertexColors, CA = vcol ? geo.attributes.color : null;
       const key = (plain ? 'vc|' + vcMat(mat).uuid : 'm|' + mat.uuid) + `|${o.castShadow ? 1 : 0}${o.receiveShadow ? 1 : 0}`;
       let b = B.get(key);
-      if (!b) B.set(key, b = { mat: plain ? vcMat(mat) : mat, plain, cast: o.castShadow, recv: o.receiveShadow, parts: [], uv: !plain, n: 0 });
-      const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), uv = UV && !plain ? new Float32Array(n * 2) : null, col = plain ? new Float32Array(n * 3) : null;
+      if (!b) B.set(key, b = { mat: plain ? vcMat(mat) : mat, plain, col: plain || vcol, cast: o.castShadow, recv: o.receiveShadow, parts: [], uv: !plain, n: 0 });
+      const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), uv = UV && !plain ? new Float32Array(n * 2) : null, col = b.col ? new Float32Array(n * 3) : null;
       for (let k = 0; k < n; k++) {
         const kk = flip ? k - (k % 3) + [0, 2, 1][k % 3] : k;   // зеркальный масштаб — разворачиваем обход треугольника
         const vi = idx ? idx.getX(gr.start + kk) : gr.start + kk;
         v.fromBufferAttribute(P, vi).applyMatrix4(M); v.toArray(pos, k * 3);
         if (NA) { v.fromBufferAttribute(NA, vi).applyMatrix3(N3).normalize(); v.toArray(nor, k * 3); }
         if (uv) { uv[k * 2] = UV.getX(vi); uv[k * 2 + 1] = UV.getY(vi); }
-        if (col) mat.color.toArray(col, k * 3);
+        if (plain) mat.color.toArray(col, k * 3);
+        else if (col) { col[k * 3] = CA ? CA.getX(vi) : 1; col[k * 3 + 1] = CA ? CA.getY(vi) : 1; col[k * 3 + 2] = CA ? CA.getZ(vi) : 1; }   // нет атрибута — белый (цвет не меняется)
       }
       if (!NA) { const t = new THREE.BufferGeometry(); t.setAttribute('position', new THREE.BufferAttribute(pos, 3)); t.computeVertexNormals(); nor.set(t.attributes.normal.array); }
       if (!uv) b.uv = false;
@@ -83,7 +86,7 @@ export function bakeStatic(root, keep = [], opt = {}) {
   for (const o of list) o.removeFromParent();
   (function prune(o) { for (let i = o.children.length - 1; i >= 0; i--) { const c = o.children[i]; if (skip.has(c)) continue; prune(c); if (!c.children.length && (c.type === 'Group' || c.type === 'Object3D')) c.removeFromParent(); } })(root);
   for (const b of B.values()) {
-    const pos = new Float32Array(b.n * 3), nor = new Float32Array(b.n * 3), uv = b.uv ? new Float32Array(b.n * 2) : null, col = b.plain ? new Float32Array(b.n * 3) : null;
+    const pos = new Float32Array(b.n * 3), nor = new Float32Array(b.n * 3), uv = b.uv ? new Float32Array(b.n * 2) : null, col = b.col ? new Float32Array(b.n * 3) : null;
     let off = 0; for (const p of b.parts) { pos.set(p.pos, off * 3); nor.set(p.nor, off * 3); if (uv) uv.set(p.uv, off * 2); if (col) col.set(p.col, off * 3); off += p.n; }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));

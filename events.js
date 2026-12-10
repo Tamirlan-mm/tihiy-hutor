@@ -66,10 +66,10 @@ const ITEMS = {
   carrot:   { src: 'crop', f: ['морковку', 'морковки', 'морковок'], n: [2, 4], why: 'внуки приехали, хочу пирог с морковкой испечь' },
   wheat:    { src: 'crop', f: ['сноп пшеницы', 'снопа пшеницы', 'снопов пшеницы'], n: [3, 5], why: 'мука кончилась, а хлеб печь надо' },
   lettuce:  { src: 'crop', f: ['кочан салата', 'кочана салата', 'кочанов салата'], n: [1, 2], why: 'к обеду зелени бы свеженькой' },
-  tomato:   { src: 'crop', f: ['помидор', 'помидора', 'помидоров'], n: [2, 3], why: 'засолить на зиму задумал', day: 2 },
+  tomato:   { src: 'crop', f: ['помидор', 'помидора', 'помидоров'], n: [2, 3], why: 'засолить на зиму задумал', whyOf: { marya: 'засолить на зиму задумала' }, day: 2 },
   corn:     { src: 'crop', f: ['початок кукурузы', 'початка кукурузы', 'початков кукурузы'], n: [1, 2], why: 'курам на корм', day: 3 },
   pumpkin:  { src: 'crop', f: ['тыкву', 'тыквы', 'тыкв'], n: [1, 1], why: 'кашу тыквенную захотелось', day: 3 },
-  milk:     { src: 'prod', f: ['кувшин молока', 'кувшина молока', 'кувшинов молока'], n: [1, 2], why: 'Зорька моя приболела, а без молока как?', need: () => G.S.animals.some(a => a.k === 'cow') },
+  milk:     { src: 'prod', f: ['кувшин молока', 'кувшина молока', 'кувшинов молока'], n: [1, 2], why: 'Зорька моя приболела, а без молока как?', whyOf: { stepan: 'дочка кашу на молоке просит, а своей коровы у меня нет' }, need: () => G.S.animals.some(a => a.k === 'cow') },
   wool:     { src: 'prod', f: ['моток шерсти', 'мотка шерсти', 'мотков шерсти'], n: [1, 1], why: 'носки внукам связать', need: () => G.S.animals.some(a => a.k === 'sheep') },
   wood:     { src: 'prod', f: ['полено', 'полена', 'поленьев'], n: [4, 6], why: 'баньку истопить нечем' },
   fish:     { src: 'fish', f: ['рыбу', 'рыбы', 'рыб'], n: [1, 2], why: 'кот третий день без рыбы ходит, обиделся' },
@@ -132,7 +132,9 @@ const CAST = {
 };
 const isFair = d => d > 0 && d % 7 === 0;
 // на телефоне на ярмарке на одного человека меньше (дед Михей сидит дома)
-const castKeys = () => Object.keys(CAST).filter(k => !(G.isTouch && k === 'mikhey'));
+// список считается один раз в init — без новых массивов каждый кадр
+let CAST_KEYS = Object.keys(CAST);
+const castKeys = () => CAST_KEYS;
 
 /* ---------------- состояние ---------------- */
 const DEF = () => ({
@@ -163,6 +165,7 @@ const g2 = (f, m) => (CH.templateOf((G.S.look || {}).t).sex === 'f' ? f : m);   
 let root = null, ui = {};
 export function init(ctx) {
   G = ctx;
+  CAST_KEYS = Object.keys(CAST).filter(k => !(G.isTouch && k === 'mikhey'));
   for (const id in RARE) { const r = RARE[id]; G.CROPS[id] = { name: r.name, model: r.model, seed: r.seed, sell: r.sell, grow: r.grow, color: r.color, rare: true }; if (!G.CROP_IDS.includes(id)) G.CROP_IDS.push(id); }
   Object.assign(G.TASKS, {
     ask:  { t: () => 'Просьба соседа', n: () => 1 },
@@ -337,14 +340,20 @@ function fairTask() {
   const p = plan(), T = G.S.tasks;
   if (p && p.fair && T && T.length && !T.some(t => t.k === 'fair') && !T.every(t => t.c >= t.n)) { T.push({ k: 'fair', n: 1, c: 0, text: 'Заглянуть на ярмарку у лавки' }); G.renderTasks(); }
 }
-// в ярмарочный день в лавке всё дороже на четверть
+// в ярмарочный день в лавке всё дороже на четверть.
+// Обычную цену запоминаем заново при каждом включении (sell0 живёт только в ярмарочный день),
+// а возвращаем, только если цену за день никто не трогал (sell === sellF): если другой модуль
+// переписал .sell, его цена остаётся. При слиянии веток лучше завести общий множитель цены.
 let boosted = false;
 function boost(on) {
   if (on === boosted) return; boosted = on;
-  const k = on ? 1.25 : 1;
-  for (const tab of [G.CROPS, G.PRODUCTS]) for (const id in tab) { const c = tab[id]; if (c.sell0 === undefined) c.sell0 = c.sell; c.sell = Math.round(c.sell0 * k); }
+  for (const tab of [G.CROPS, G.PRODUCTS]) for (const id in tab) {
+    const c = tab[id]; if (typeof c.sell !== 'number') continue;
+    if (on) { c.sell0 = c.sell; c.sell = c.sellF = Math.round(c.sell * 1.25); }
+    else { if (c.sellF !== undefined && c.sell === c.sellF) c.sell = c.sell0; delete c.sell0; delete c.sellF; }
+  }
 }
-const baseSell = c => (c.sell0 ?? c.sell);
+const baseSell = c => (boosted && c.sellF !== undefined && c.sell === c.sellF ? c.sell0 : c.sell);
 
 /* =================================================================
    день: план, утро, загрузка
@@ -799,7 +808,8 @@ function talkVisitor(v) {
   // просьба
   const q = v.req, it = ITEMS[q.id], h = have(q.id);
   const hello = ev.rep[v.who] > 0 ? pick(['Снова я к тебе с просьбой, не серчай.', 'Опять выручай, соседушка!']) : pick(['Не выручишь ли?', 'Есть у меня к тебе дело.']);
-  dialog(p, say(`${hello} Нужно мне ${qty(q.id, q.n)} — ${it.why}.`) +
+  const why = (it.whyOf && it.whyOf[v.who]) || it.why;   // у кого-то своя причина; точку не ставим, если фраза уже кончается знаком
+  dialog(p, say(`${hello} Нужно мне ${qty(q.id, q.n)} — ${why}${/[.!?…]$/.test(why) ? '' : '.'}`) +
     giftBox(`Принести: ${qty(q.id, q.n)}`, [`у тебя есть: ${h}`, `благодарность: ${rewardText(q)}`]),
     [h >= q.n ? { t: 'Отдать сейчас', cls: 'honey', fn: () => { accept(v, q); deliver(v); } } : null,
       { t: h >= q.n ? 'Принесу позже' : 'Принесу до вечера', cls: h >= q.n ? '' : 'honey', fn: () => accept(v, q, true) },
@@ -902,16 +912,18 @@ function openTrade(kind, keepIntro) {
   talkPose(n);
   if (kind === 'fair') G.done('fair');
   const rows = items.map((it, i) => {
-    const sold = it.n <= 0, dis = sold || G.S.coins < it.price;
-    return `<div class="row"><div class="n"><b>${itemTitle(it)}${it.n > 1 ? ` <small style="font-weight:600;color:#6c7560">осталось ${it.n}</small>` : ''}</b><small>${itemSub(it)}</small></div><button class="btn${dis ? '' : ' honey'}" ${dis ? 'disabled' : ''} data-buy="${i}">${sold ? 'Продано' : it.price}</button></div>`;
+    const sold = it.n <= 0, got = !sold && owned(it), dis = sold || got || G.S.coins < it.price;
+    return `<div class="row"><div class="n"><b>${itemTitle(it)}${it.n > 1 ? ` <small style="font-weight:600;color:#6c7560">осталось ${it.n}</small>` : ''}</b><small>${itemSub(it)}</small></div><button class="btn${dis ? '' : ' honey'}" ${dis ? 'disabled' : ''} data-buy="${i}">${sold ? 'Продано' : got ? 'Уже есть' : it.price}</button></div>`;
   }).join('');
   const intro = keepIntro || (kind === 'fair' ? say(pick(['Товар редкий, с самой столицы! А урожай свой неси в лавку — сегодня там всё дороже на четверть.', 'Подходи, честной народ! Что глянется — бери, не стесняйся.']))
     : say(pick(['Семена заморские, украшения, рецепты — всё в коробе! Выбирай, пока не ушёл.', 'Иду из дальнего села, несу что получше. Гляди!'])));
   dialog(p, intro + `<div style="margin-top:6px">${rows}</div><p style="margin-top:10px">У тебя ${G.coinsW(G.S.coins)}.</p>`, [{ t: 'Пока!', cls: 'ghost' }]);
   ui.body.querySelectorAll('[data-buy]').forEach(b => b.onclick = () => { const y = ui.body.scrollTop; buy(items[+b.dataset.buy], n); openTrade(kind, intro); ui.body.scrollTop = y; });
 }
+// украшение или рецепт уже есть (мог прийти подарком от соседа в тот же день) — второй раз не продаём
+function owned(it) { const ev = EV(); return (it.k === 'decor' && ev.decor.includes(it.id)) || (it.k === 'recipe' && ev.recipes.includes(it.id)); }
 function buy(it, n) {
-  const S = G.S; if (!it || it.n <= 0 || S.coins < it.price) return;
+  const S = G.S; if (!it || it.n <= 0 || owned(it) || S.coins < it.price) return;
   S.coins -= it.price; it.n--; G.sfx('coins', 0.5);
   const at = n ? n.g.position : G.P.g.position;
   if (it.k === 'rare') applyGift({ rare: it.id, n: 1 }, at, true);
@@ -1019,7 +1031,7 @@ function giftLines(g) {
   return out;
 }
 function specialNote(g) {
-  if (g.rare) return '<p>Редкие семена — на поясе внизу, сажай как обычные. В лавке за урожай дают втрое больше обычного.</p>';
+  if (g.rare) return '<p>Редкие семена — на поясе внизу, сажай как обычные. В лавке за урожай дают примерно вдвое больше обычного.</p>';
   if (g.recipe) return '<p>Рецепт — в печи, дома.</p>';
   if (g.decor) return '<p>Загляни — украшение уже на месте.</p>';
   return '';
@@ -1058,8 +1070,10 @@ function makeParcel() {
 }
 function openParcel() {
   const ev = EV(), pc = ev.parcel; if (!pc || P.parcelBusy) return;
-  P.parcelBusy = true;
+  // занято ставим только когда посылка уже открывается: если герой сошёл с подхода, then не вызовут — посылка остаётся доступной
   const go = () => {
+    if (P.parcelBusy || ev.parcel !== pc) return;
+    P.parcelBusy = true;
     P.parcel.open(true); SND.chime('parcel'); G.sfx('collect', 0.6);
     const k = KIN[pc.kin] || KIN[0], gifts = { ...pc.gifts };
     if (gifts.dish && !RECIPES[gifts.dish]) delete gifts.dish;
