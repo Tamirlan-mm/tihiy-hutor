@@ -83,11 +83,21 @@ function bakeColors(inst, key) {
     for (const gr of src.groups) { const c = mats[gr.materialIndex].color; for (let i = gr.start, e = Math.min(idx.length, gr.start + gr.count); i < e; i++) { const v = idx[i] * 3; col[v] = c.r; col[v + 1] = c.g; col[v + 2] = c.b; } }
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     geo.addGroup(0, idx.length, 0);
-    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.9, metalness: 0, name: 'npc' });
+    const mat = npcMat();
     b = baked[key] = { geo, mat };
   }
   mesh.material.forEach(m => m.dispose());
   mesh.geometry = b.geo; mesh.material = [b.mat];
+}
+// [fix:core] материал человека и образец для прекомпайла шейдеров (warm.js): крошечный SkinnedMesh с тем же материалом —
+// программа «сосед» собирается при загрузке, а не в момент прихода гостя
+const npcMat = () => new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.9, metalness: 0, name: 'npc' });
+export function shaderSample() {
+  const g = new THREE.BufferGeometry(), f = (a, n) => new THREE.Float32BufferAttribute(a, n);
+  g.setAttribute('position', f([0, 0, 0, 0.01, 0, 0, 0, 0.01, 0], 3)); g.setAttribute('normal', f([0, 0, 1, 0, 0, 1, 0, 0, 1], 3)); g.setAttribute('color', f([1, 1, 1, 1, 1, 1, 1, 1, 1], 3));
+  g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(new Array(12).fill(0), 4)); g.setAttribute('skinWeight', f([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0], 4)); g.addGroup(0, 3, 0);
+  const m = new THREE.SkinnedMesh(g, [npcMat()]), b = new THREE.Bone(); m.add(b); m.bind(new THREE.Skeleton([b])); m.visible = false; m.userData.dyn = true;
+  return m;
 }
 export function removeAll() { while (LIST.length) remove(LIST[0]); }
 
@@ -153,8 +163,20 @@ export function standUp(n, then) {
 }
 
 /* ---------- кадр ---------- */
+// [fix:core] LOD анимации: вне кадра или дальше LOD_FAR — клипы раз в 3 кадра (накопленным dt) и без IK;
+// сидит без дела (дальше 8 м) и не смотрит на героя — раз в 2 кадра; в доме — раз в 4. Вблизи в кадре — каждый кадр, как было
+const LOD_FAR = 20, _fr = new THREE.Frustum(), _pm = new THREE.Matrix4(), _sph = new THREE.Sphere();
+let lodN = 0;
+function lodEvery(n, camD, inside) {
+  if (inside) return 4;
+  const m = n.inst.mesh;
+  if (camD > LOD_FAR || (m.boundingSphere && !_fr.intersectsSphere(_sph.copy(m.boundingSphere).applyMatrix4(m.matrixWorld)))) return 3;
+  if (camD > 8 && n.mode === 'sit' && n.seat && n.seat.phase === 'idle' && !n.once && n.lookW < 0.05 && n.waveW < 0.01 && !n.hold) return 2;
+  return 1;
+}
 export function update(dt) {
   const P = G.P(), inside = G.inside();
+  lodN++; G.camera.updateMatrixWorld(); _fr.setFromProjectionMatrix(_pm.multiplyMatrices(G.camera.projectionMatrix, G.camera.matrixWorldInverse));
   for (let i = LIST.length - 1; i >= 0; i--) step(LIST[i], dt, P, inside);
 }
 function gait(n) { const c = CH.getClip(n.inst.proto, 'walk'); return Math.max(0.2, c.userData.speed * n.inst.scale * n.k * (CH.GAIT_FIX.walk || 1)); }
@@ -175,15 +197,17 @@ function step(n, dt, P, inside) {
     p.y = heightAt(p.x, p.z);
   }
   if (n.once > 0) { n.once -= dt; if (n.once <= 0) { n.once = 0; const b = n.mode === 'sit' ? (n.seat && n.seat.phase === 'idle' ? n.base : null) : n.base; if (b) CH.play(n.inst, b, { fade: 0.35, speed: n.baseSpeed || 1 }); } }
-  if (inside) { n.inst.mixer.update(dt); if (n.bub) n.bub.style.opacity = '0'; return; }   // в доме: только часы клипов
-  CH.updateCharacter(n.inst, dt);
+  const camD = G.camera.position.distanceTo(p), every = lodEvery(n, camD, inside);   // [fix:core] LOD
+  n.lodT = (n.lodT || 0) + dt; if (n.lodPh == null) n.lodPh = (Math.random() * 12) | 0;
+  const full = every === 1 || (lodN + n.lodPh) % every === 0;
+  if (inside) { if (full) { n.inst.mixer.update(n.lodT); n.lodT = 0; } if (n.bub) n.bub.style.opacity = '0'; return; }   // в доме: только часы клипов
+  if (full) { CH.updateCharacter(n.inst, n.lodT); n.lodT = 0; }
   // поверх клипа: помахать, смотреть на героя, держать вещь
-  const camD = G.camera.position.distanceTo(p);
   n.wave = Math.max(0, n.wave - dt);
   n.waveW += ((n.wave > 0 ? 1 : 0) - n.waveW) * Math.min(1, dt * 5);
   const near = P && Math.hypot(P.g.position.x - p.x, P.g.position.z - p.z) < 7.5;
   n.lookW += ((near && n.lookOn ? 0.8 : 0) - n.lookW) * Math.min(1, dt * 3);
-  if (camD < 40 && (n.waveW > 0.01 || n.lookW > 0.01 || n.hold)) overlay(n, dt, P);
+  if ((every === 1 || (full && n.hold)) && camD < 40 && (n.waveW > 0.01 || n.lookW > 0.01 || n.hold)) overlay(n, dt, P);   // вещь в руках (гармонь) — вместе с клипом
   n.col.x = p.x; n.col.z = p.z;
   bubble(n, dt, camD);
 }

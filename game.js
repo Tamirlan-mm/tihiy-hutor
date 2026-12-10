@@ -25,6 +25,7 @@ import * as LIFE from './alive.js';   // [gfx] живой хутор: трава
 import * as CR from './crafts.js';   // ремёсла, украшения двора, красивые мелочи, фото-режим
 import * as EV from './events.js';   // гости и события: соседи, ярмарка, коробейник, посылки, ночные чудеса
 import * as CO from './coop.js';   // игра вместе по сети: комнаты по коду, аватары, общий хутор (coop.js)
+import * as WARM from './warm.js';   // [fix:core] шейдеры заранее: в HDR-буфер post.js, с лампами и без
 
 /* =================================================================
    Тихий хутор — спокойная 3D-игра про домик и огород.
@@ -788,6 +789,7 @@ const SKILLS = {
   fill:    { type: 'hold',   a: 0.35, b: 1.95,                                title: 'Крутим ворот', hint: `держи ${KEY_E}` },
 };
 let milkGame = null;   // дойка мышью: { pull 0..1, armed, hand, strokes, squirt, n, view }
+const SKILL_IDLE = 2.5;   // [fix:core] не держит E / не доит столько секунд — дело доделывается само, как обычно (без бонуса)
 // потянуть: вниз — сжать и потянуть сосок; полный ход вниз после подъёма — струйка в ведро
 function milkPull(dy) {
   const m = milkGame; if (!m) return;
@@ -820,8 +822,11 @@ function skillRate(dt) {
     // дойка от первого лица: часы действия стоят, пока игрок сам не надоит ведро мышью
     if (!milkGame) { milkGame = { pull: 0, armed: true, hand: 0, strokes: 0, squirt: 0, n: k.n, view: null, t0: performance.now() }; CH.setFirstPerson(true); }
     $('skP').style.width = (milkGame.strokes / k.n * 100).toFixed(1) + '%';
-    if (milkGame.strokes < k.n) return 0;
-    const fast = (performance.now() - milkGame.t0) / 1000 < k.n * 1.6;   // ровный уверенный ритм
+    if (milkGame.strokes < k.n) {   // [fix:core] не тянет вымя SKILL_IDLE·1,6 с — доим «по времени», как обычно
+      if (milkGame.pull !== k.p0) { k.p0 = milkGame.pull; k.idle = 0; return 0; }
+      if ((k.idle = (k.idle || 0) + dt) < SKILL_IDLE * 1.6) return 0;
+    }
+    const fast = milkGame.strokes >= k.n && (performance.now() - milkGame.t0) / 1000 < k.n * 1.6;   // ровный уверенный ритм
     milkGame = null; CH.setFirstPerson(firstPerson); skillFinish(fast);
     busy = Math.min(busy, k.D - k.b);   // остаток «дойки по времени» пропускаем: сразу убираем ведро
     return 1;
@@ -834,10 +839,19 @@ function skillRate(dt) {
   }
   $('skP').style.width = (p * 100).toFixed(1) + '%';
   if (p >= 1) { skillFinish(false); return 1; }
-  if (actHeld()) { k.wasHeld = true; return 1; }
+  if (actHeld()) { k.wasHeld = true; k.idle = 0; return 1; }
   if (k.zone && k.wasHeld && p >= k.zone[0]) { skillFinish(p <= k.zone[1]); return 1; }   // отпустил в зелёной
+  if ((k.idle = (k.idle || 0) + dt) > SKILL_IDLE) { skillFinish(false); return 1; }   // [fix:core] не держит — доделываем как обычно
   return 0;
 }
+// [fix:core] ходьба или Esc во время ловкости — бросить дело (ничего не теряется, можно начать снова)
+function skillCancel() {
+  if (!skill || !skill.on || skill.done || busy <= 0) return false;
+  if (milkGame) { milkGame = null; CH.setFirstPerson(firstPerson); }
+  skillShow(false); skill = null; busy = 0; busyFn = null; CH.stopAction();
+  return true;
+}
+const moveInput = () => Math.hypot(input.x + (keys.has('KeyD') || keys.has('ArrowRight')) - (keys.has('KeyA') || keys.has('ArrowLeft')), input.z + (keys.has('KeyS') || keys.has('ArrowDown')) - (keys.has('KeyW') || keys.has('ArrowUp')));
 // нажатие во время замаха/рывка
 function skillPress() {
   if (!skill || !skill.on || skill.done || skill.type !== 'timing' || actRepeat) return false;
@@ -948,6 +962,7 @@ function surfaceAt(x, z) {
   return 'grass';
 }
 function updatePlayer(dt) {
+  if (busy > 0 && skill && skill.on && !skill.done) { if (moveInput() < 0.2) skill.still = true; else if (skill.still) skillCancel(); }   // [fix:core] пошёл — бросил дело (кто шёл ещё до начала — сперва отпустит)
   if (busy > 0 && skill) dt *= skillRate(dt);   // ловкость: часы действия идут, пока игрок его ведёт
   else if (skill) { skillShow(false); skill = null; }
   CH.updatePlayer(dt);
@@ -999,7 +1014,7 @@ function updatePlayer(dt) {
     v = Math.hypot(p.x - ox, p.z - oz) / dt;
   }
   if (firstPerson && CH.playerMode() === 'loco') turnTo(P.g, camYaw + Math.PI, dt * 14);
-  P.vel += (v - P.vel) * Math.min(1, dt * 14);
+  P.vel += (v - P.vel) * Math.min(1, dt * 14); if (!Number.isFinite(P.vel)) P.vel = 0;   // [fix:core] после кадра с dt = 0 не застревать в NaN
   if (CH.playerMode() === 'loco') { CH.locomote(P.vel < 0.15 && m < 0.1 ? 0 : P.vel, dt); P.g.position.y += (surfaceY(P.g.position.x, P.g.position.z) - P.g.position.y) * Math.min(1, dt * 14); }
 }
 
@@ -1153,10 +1168,13 @@ function hudFrame(dt) {
 function toggleHud() { hudOff = !hudOff; $('ui').classList.toggle('hud-off', hudOff); toast(hudOff ? 'Интерфейс спрятан. H — вернуть' : 'Интерфейс на месте'); }
 
 /* ---------------- сон, новый день ---------------- */
+let sleeping = 0;   // [fix:core] идёт затемнение сна: время стоит, второй sleep() не меняет день ещё раз
 function sleep() {
   if (CO.isGuest()) return;   // coop: ночь наступает, когда ложится хозяин хутора
+  if (sleeping) return; const tok = sleeping = performance.now();   // [fix:core]
   const fade = $('fade'); fade.style.opacity = '1'; busy = 2.2; busyFn = null;
   setTimeout(() => {
+    if (sleeping !== tok) { if (!sleeping) fade.style.opacity = '0'; return; } sleeping = 0;   // [fix:core] за время затемнения вышли в меню или загрузили другую игру
     const ok = S.tasks.filter(t => t.c >= t.n).length, earned = S.earned, forTasks = S.taskCoins || 0; S.taskCoins = 0;
     const noteIn = IN.newDay(ok, earned) || '';
     S.day++; S.totalDays++; S.min = DAY_START; S.fire = false; S.earned = 0;
@@ -1270,7 +1288,8 @@ CH.onFootstep((foot, gait) => { if (P) onFootstep(surfaceAt(P.g.position.x, P.g.
 /* ---------------- управление ---------------- */
 addEventListener('keydown', e => {
   if (mode === 'menu') return;
-  if (e.code === 'Escape') { if (mode === 'pause') closePause(); else if (document.querySelector('.modal.show')) document.querySelectorAll('.modal.show').forEach(m => m.classList.remove('show')); else openPause(); return; }
+  if (e.code === 'Escape') { if (mode === 'play' && !document.querySelector('.modal.show') && skillCancel()) return;   // [fix:core] Esc — бросить дело
+    if (mode === 'pause') closePause(); else if (document.querySelector('.modal.show')) document.querySelectorAll('.modal.show').forEach(m => m.classList.remove('show')); else openPause(); return; }
   if (document.querySelector('.modal.show')) return;
   keys.add(e.code);
   if (e.code === 'KeyE' || e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); keyHeld = true; actRepeat = e.repeat; act(); actRepeat = false; }
@@ -1289,7 +1308,7 @@ $('act').addEventListener('pointerdown', e => { e.stopPropagation(); ptrHeld = t
 let drag = null, joyId = null, joyO = null;
 canvas.addEventListener('pointerdown', e => {
   canvas.setPointerCapture(e.pointerId);
-  if (isTouch && e.clientX < innerWidth * 0.5 && joyId === null) { joyId = e.pointerId; joyO = { x: e.clientX, y: e.clientY }; const j = $('joy'); j.style.display = 'block'; j.style.left = (e.clientX - 60) + 'px'; j.style.top = (e.clientY - 60) + 'px'; return; }
+  if (isTouch && !milkGame /* [fix:core] при дойке весь экран — вымя, не джойстик */ && e.clientX < innerWidth * 0.5 && joyId === null) { joyId = e.pointerId; joyO = { x: e.clientX, y: e.clientY }; const j = $('joy'); j.style.display = 'block'; j.style.left = (e.clientX - 60) + 'px'; j.style.top = (e.clientY - 60) + 'px'; return; }
   drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
 });
 canvas.addEventListener('pointermove', e => {
@@ -1377,7 +1396,7 @@ function frameInner() {
   if (treeLod) treeLod.update(CR.focus() || (P && mode !== 'menu' ? P.g.position : camera.position));   // CR.focus — фото-режим (crafts.js)
   if (detailLod) detailLod.update(CR.focus() || (P && mode !== 'menu' ? P.g.position : camera.position));   // от героя, не от камеры: при вращении камеры трава не меняется
   qualityFrame(mode === 'pause' ? QF_PAUSE : undefined);   // карта теней не каждый кадр на слабых уровнях, адаптивное разрешение ([perf] на паузе не мерим)
-  const dt = stepDt ?? Math.min(0.05, clk.getDelta());
+  const dt = Math.max(1e-4, stepDt ?? Math.min(0.05, clk.getDelta()));   // [fix:core] dt = 0 даёт NaN в костях (делим на dt)
   if (mode !== 'play' && !CO.keepRunning(mode)) {   // coop: в игре вместе пауза мир не останавливает
     windU.value += dt;
     if (mode === 'menu') {
@@ -1397,9 +1416,9 @@ function frameInner() {
     post.render(dt); return;
   }
   const speed = CO.timeSpeed(sitting ? 8 : 1);   // coop: у костра быстрее, только если сидят все
-  const gdt = CR.frozen() ? 0 : dt * speed;   // фото-режим: игровое время стоит (crafts.js)
+  const gdt = CR.frozen() || sleeping ? 0 : dt * speed;   // фото-режим: игровое время стоит (crafts.js); [fix:core] и пока засыпаем
   S.min += gdt * MIN_PER_SEC;
-  if (S.min >= 26 * 60 && !CO.isGuest()) { toast(IN.inside ? 'Глаза слипаются — пора спать…' : 'Ты задремал(а) прямо на улице…'); sleep(); S.min = 26 * 60 - 1; }
+  if (S.min >= 26 * 60 && !sleeping && !CO.isGuest()) { toast(IN.inside ? 'Глаза слипаются — пора спать…' : 'Ты задремал(а) прямо на улице…'); sleep(); S.min = 26 * 60 - 1; }
   windU.value += dt;
   // рост
   for (let i = 0; i < S.beds; i++) {
@@ -1635,7 +1654,7 @@ function applyState(d) {
   for (let i = 0; i < MAX_BEDS; i++) { bedObjs[i].key = '#'; refreshBed(i); }
   if (!S.tasks.length) newTasks();
   if (P) scene.remove(P.g);
-  makePlayer(); sitting = false; busy = 0; busyFn = null;
+  makePlayer(); sitting = false; busy = 0; busyFn = null; sleeping = 0;   // [fix:core] sleeping
   camPos.set(P.g.position.x + Math.sin(camYaw) * 10, 7, P.g.position.z + Math.cos(camYaw) * 10); camLook.copy(P.g.position);
   X.applyState(); EV.applyState();
   BY.applyState();
@@ -1782,13 +1801,13 @@ async function boot() {
   treeLod = initTreeLod(scene, { radius: TREE_R[getQuality().level] || 26, onChange: () => shadowCache.invalidate() }); treeLod.update(camera.position, true);   // дальние деревья — упрощёнными копиями
   unshareInstanced(scene);   // [perf] у InstancedMesh с общей геометрией — свой VAO (иначе ~880 перенастроек атрибутов на кадр)
   // шейдеры заранее в обоих вариантах — с уличными лампами и без, чтобы в сумерках и у костра не было подвисания
-  t0 = performance.now(); setOutdoorLights(true); renderer.compile(scene, camera); setOutdoorLights(false); renderer.compile(scene, camera); bmark('compile', t0);
+  t0 = performance.now(); WARM.initWarm({ renderer, scene, camera, post, lamps: [lantern, fireLight], hero: () => P && P.g }); WARM.boot(EV.warmRoots()); bmark('compile', t0);   // [fix:core] было renderer.compile без цели — программы «под экран» в кадре не пригождались
   $('progWrap').style.display = 'none'; bmark('menu');
   ['mContinue', 'mNew', 'mLoad'].forEach(id => $(id).disabled = false);
   renderMenu();
   document.addEventListener('pointerdown', startAudio, { once: true });
   clk.getDelta(); requestAnimationFrame(frame);
-  IN.load().then(() => { stylize(scene); unshareInstanced(scene); }).catch(() => {});   // дом изнутри грузится в фоне, меню уже доступно
+  IN.load().then(() => { stylize(scene); unshareInstanced(scene); WARM.warmInside(); /* [fix:core] шейдеры дома заранее */ }).catch(() => {});   // дом изнутри грузится в фоне, меню уже доступно
 }
 boot().catch(e => { console.error(e); $('mContinue').style.display = ''; $('mContinue').textContent = 'Ошибка загрузки: ' + e.message; });
 

@@ -7,7 +7,7 @@
    ================================================================= */
 import * as THREE from 'three';
 import { PLOTS } from './orchard.js';
-import { V, clamp, lerp, rand, damp, piece, merged, join, blob, MAT, trs, ZERO } from './critterkit.js';
+import { V, clamp, lerp, rand, damp, piece, merged, join, blob, MAT, MAT_STATIC, trs, ZERO } from './critterkit.js';
 
 let G = null, K = null;
 export const SLOTS = [{ x: -19.7, z: 15.3 }, { x: -17.5, z: 15.6 }, { x: -15.3, z: 15.3 }];
@@ -34,13 +34,13 @@ function hive(color) {
   // верх ящика с рамками (видно, когда крышка открыта)
   L.push(box(0.46, 0.006, 0.4, '#3a2a18', [0, 0.906, 0]));
   for (let i = 0; i < 8; i++) L.push(box(0.022, 0.014, 0.42, '#c9a76a', [-0.19 + i * 0.054, 0.912, 0]));
-  const body = new THREE.Mesh(merged(L), MAT); body.castShadow = body.receiveShadow = true;
+  const body = new THREE.Mesh(merged(L), MAT_STATIC /* [fix:core] снег */); body.castShadow = body.receiveShadow = true;
   const g = new THREE.Group(); g.add(body);
   // крышка: откидывается назад на петле у задней кромки
   const lid = new THREE.Group(); lid.position.set(0, 0.905, -0.235); g.add(lid);
   const ang = 0.22, RF = '#ece4d2';
   const lg = merged([box(0.58, 0.05, 0.52, RF, [0, 0.03, 0.235]), box(0.6, 0.035, 0.29, '#b9ad98', [0, 0.075, 0.235 - 0.13], [ang, 0, 0]), box(0.6, 0.035, 0.29, '#b9ad98', [0, 0.075, 0.235 + 0.13], [-ang, 0, 0]), box(0.62, 0.03, 0.04, '#8c8172', [0, 0.11, 0.235])]);
-  const lm = new THREE.Mesh(lg, MAT); lm.castShadow = true; lid.add(lm);
+  const lm = new THREE.Mesh(lg, MAT_STATIC); lm.castShadow = true; lid.add(lm);
   g.userData.lid = lid;
   return g;
 }
@@ -58,7 +58,7 @@ function buildGarden() {
     let x, z; if (s < BED.w) { x = -BED.w / 2 + s; z = -BED.d / 2; } else if (s < BED.w + BED.d) { x = BED.w / 2; z = -BED.d / 2 + s - BED.w; } else if (s < 2 * BED.w + BED.d) { x = BED.w / 2 - (s - BED.w - BED.d); z = BED.d / 2; } else { x = -BED.w / 2; z = BED.d / 2 - (s - 2 * BED.w - BED.d); }
     stones.push(piece(blob(0), i % 3 ? '#9a978e' : '#b3afa4', { s: [rand(0.07, 0.1), rand(0.05, 0.07), rand(0.07, 0.1)], p: [BED.x + x, 0.04, BED.z + z], r: [0, rand(0, 3), 0] }));
   }
-  const st = new THREE.Mesh(merged(stones), MAT); st.receiveShadow = true; st.castShadow = true; sc.add(st);
+  const st = new THREE.Mesh(merged(stones), MAT_STATIC); st.receiveShadow = true; st.castShadow = true; sc.add(st);
   const stemG = merged([piece(new THREE.CylinderGeometry(0.008, 0.01, 0.42, 4), '#4f8a3a', { p: [0, 0.21, 0] }), piece(blob(0), '#5a9a40', { s: [0.05, 0.008, 0.02], p: [0.03, 0.14, 0], r: [0, 0, 0.4] }), piece(blob(0), '#5a9a40', { s: [0.045, 0.008, 0.018], p: [-0.028, 0.22, 0], r: [0, 0, -0.4] })]);
   const petals = []; for (let k = 0; k < 6; k++) { const a = k / 6 * 6.283; petals.push(piece(blob(0), '#ffffff', { s: [0.03, 0.008, 0.014], p: [Math.cos(a) * 0.03, 0.43, Math.sin(a) * 0.03], r: [0, -a, 0.15] })); }
   petals.push(piece(blob(0), '#e8b830', { s: [0.016, 0.012, 0.016], p: [0, 0.436, 0], shade: () => 1 / 0.92 }));

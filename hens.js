@@ -9,7 +9,7 @@
    все уходят на насест, утром выходят по одной.
    ================================================================= */
 import * as THREE from 'three';
-import { V, clamp, lerp, rand, angDiff, damp, piece, merged, blob, MAT, MAT2, trs, ZERO, Flock } from './critterkit.js';
+import { V, clamp, lerp, rand, angDiff, damp, piece, merged, blob, MAT, MAT2, MAT_STATIC, trs, ZERO, Flock } from './critterkit.js';
 
 let G = null, K = null;
 export const COOP = { x: 17.6, z: 0.6, r: -1.28 };     // дверца и лесенка смотрят на хутор (на запад)
@@ -76,7 +76,7 @@ function buildCoop() {
   const strawL = () => { const st = []; for (let i = 0; i < 40; i++) { const a = rand(0, 6.28), r = Math.sqrt(Math.random()) * 2.1; st.push(box(0.012, 0.006, rand(0.08, 0.15), i % 3 ? C.straw : '#c9a947', [0.1 + Math.cos(a) * r, 0.018, 1.0 + Math.sin(a) * r], [0, rand(0, 6), 0])); } return st; };   // соломинки на вытоптанной земле
   // крышка гнезда — отдельно: откидывается, когда собираем яйца
   lid = new THREE.Group(); lid.position.set(0.935, 1.18, 0); g.add(lid);
-  const lm = new THREE.Mesh(merged([box(0.52, 0.04, 1.02, C.roof, [0.25, 0, 0]), box(0.04, 0.06, 0.2, C.dark, [0.47, -0.02, 0])]), MAT); lm.castShadow = true; lid.add(lm);
+  const lm = new THREE.Mesh(merged([box(0.52, 0.04, 1.02, C.roof, [0.25, 0, 0]), box(0.04, 0.06, 0.2, C.dark, [0.47, -0.02, 0])]), MAT_STATIC /* [fix:core] снег */); lm.castShadow = true; lid.add(lm);
   lid.rotation.z = -0.41;
   // яйца в гнезде
   const eg = new THREE.SphereGeometry(0.03, 8, 6); eg.scale(1, 1.3, 1);
@@ -93,7 +93,7 @@ function buildCoop() {
   vaneL.push(piece(new THREE.CylinderGeometry(0.012, 0.012, 0.34, 5), VC, { p: [vx, vy + 0.17, 0] }),
     piece(new THREE.ExtrudeGeometry(sh, { depth: 0.012, bevelEnabled: false }), VC, { p: [vx, vy + 0.34, -0.008], s: 1.3 }),
     piece(new THREE.BoxGeometry(0.3, 0.012, 0.012), VC, { p: [vx, vy + 0.3, 0] }), piece(new THREE.BoxGeometry(0.012, 0.012, 0.22), VC, { p: [vx, vy + 0.3, 0] }));
-  coop = new THREE.Mesh(merged([...L, ...vaneL, ...strawL()]), MAT); coop.castShadow = coop.receiveShadow = true; coop.name = 'coop'; g.add(coop);
+  coop = new THREE.Mesh(merged([...L, ...vaneL, ...strawL()]), MAT_STATIC /* [fix:core] снег на крыше */); coop.castShadow = coop.receiveShadow = true; coop.name = 'coop'; g.add(coop);
   // вытоптанная земля вокруг с соломинками
   const R = 2.5, seg = 36, pos = [], col = [], idx = [];
   pos.push(0, 0, 0); col.push(0.42, 0.33, 0.22, 0.9);

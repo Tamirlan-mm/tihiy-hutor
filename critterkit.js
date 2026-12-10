@@ -45,6 +45,8 @@ export const blob = (detail = 1) => new THREE.IcosahedronGeometry(1, detail);
 /* ---------- материалы ---------- */
 export const MAT = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0 });
 export const MAT2 = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0, side: THREE.DoubleSide });   // зеркальные части (крылья, лапы)
+// [fix:core] неподвижные постройки (курятник, ульи, камни пасеки) — свой материал: MAT у кур и пчёл seasons.js метит NO_SNOW, а крыши зимой должны быть в снегу
+export const MAT_STATIC = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0 });
 
 /* ---------- матрицы ---------- */
 export function trs(out, x, y, z, rx = 0, ry = 0, rz = 0, s = 1, order = 'YXZ') {

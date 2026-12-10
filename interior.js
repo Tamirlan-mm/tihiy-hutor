@@ -498,7 +498,7 @@ export function initInterior(G) {
   function bedAct() {
     // сначала лечь под одеяло, потом уже затемнение
     const lay = G.lieDown && parts.BD ? G.lieDown(bedSpot()) : 0;
-    if (S().min >= 18 * 60) { snd('bed', 'click', 0.4); G.lock(lay + 0.5); setTimeout(() => G.sleep(), lay * 1000 + 350); return; }
+    if (S().min >= 18 * 60) { snd('bed', 'click', 0.4); G.lock(lay + 0.5); const d0 = S().totalDays; setTimeout(() => { if (S().totalDays === d0) G.sleep(); }, lay * 1000 + 350); return; }   // [fix:core] пока ложились, 26:00 уже сменило день — второй раз не спим
     snd('bed', 'click', 0.4);
     const f = G.fade; G.lock(lay + 2.2); setTimeout(() => { f.style.opacity = '1'; }, lay * 1000 + 200);
     setTimeout(() => {

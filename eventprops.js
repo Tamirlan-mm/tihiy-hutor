@@ -43,7 +43,9 @@ const vcMat = s => { const k = `${s.flatShading ? 1 : 0}|${s.roughness.toFixed(2
 const ownShader = m => m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile || m.isShaderMaterial;
 // копия материала без своего шейдера (ветра) — для склеенного неподвижного
 const STILL = new Map();
-const stillMat = m => { let c = STILL.get(m); if (!c) { c = m.clone(); c.onBeforeCompile = THREE.Material.prototype.onBeforeCompile; c.customProgramCacheKey = THREE.Material.prototype.customProgramCacheKey; c.userData = { ...m.userData }; STILL.set(m, c); } return c; };
+const stillMat = m => { let c = STILL.get(m); if (!c) { c = m.clone(); c.onBeforeCompile = THREE.Material.prototype.onBeforeCompile; c.customProgramCacheKey = THREE.Material.prototype.customProgramCacheKey; c.userData = { ...m.userData };
+  c.defines = Object.assign({}, m.defines); Object.defineProperty(c, 'visible', { get: () => m.visible, set() {} });   // [fix:core] сезоны: clone() сбрасывает define'ы (листва, цветение, снег), а цветы зимой seasons.js прячет у оригинала
+  STILL.set(m, c); } return c; };
 const isPlain = m => m.isMeshStandardMaterial && !m.map && !m.transparent && m.opacity === 1 && !m.vertexColors && !m.alphaTest && !m.normalMap && !m.emissiveMap && (!m.emissive || m.emissive.getHex() === 0) && !m.userData.winK;
 // opt.still — и материалы со своим шейдером (ветер) склеить, уже без качания (копия материала без шейдера)
 export function bakeStatic(root, keep = [], opt = {}) {
@@ -59,7 +61,7 @@ export function bakeStatic(root, keep = [], opt = {}) {
     M.multiplyMatrices(inv, o.matrixWorld); N3.getNormalMatrix(M);
     const flip = M.determinant() < 0;
     for (const gr of groups) {
-      let mat = mats[gr.materialIndex]; if (!mat || !mat.visible) continue;
+      let mat = mats[gr.materialIndex]; if (!mat || (!mat.visible && !(opt.still && ownShader(mat)))) continue;   // [fix:core] цветы, спрятанные сезоном (бочку дарят зимой), — всё равно в склейку: копия видна вместе с оригиналом
       if (ownShader(mat)) mat = stillMat(mat);
       const end = Math.min(gr.start + gr.count, idx ? idx.count : P.count), n = end - gr.start; if (n < 3) continue;
       const plain = isPlain(mat);

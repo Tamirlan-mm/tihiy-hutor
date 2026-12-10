@@ -390,7 +390,7 @@ export function build() {
   // грядки сада (холмики земли) и урожай на грядках — без снега: видно, полито ли
   scene.traverse(o => { if (o.isMesh && PLOTS.some(([x, z]) => Math.abs(o.position.x - x) < 0.01 && Math.abs(o.position.z - z) < 0.01)) [].concat(o.material).forEach(m => noSnow.add(m)); });
   for (const id in G.CROPS) for (const suf of ['_1', '_2', '_3', '_4', '_Crop']) { const t = G.T[G.CROPS[id].model + suf]; if (t) t.obj.traverse(o => { if (o.isMesh) [].concat(o.material).forEach(m => noSnow.add(m)); }); }
-  scene.traverse(o => {
+  const rule = o => {   // [fix:core] правило вынесено: ещё и для шаблонов паков (ниже)
     if (!o.isMesh) return;
     for (const m of [].concat(o.material)) {
       if (!m || seen.has(m)) continue; seen.add(m);
@@ -406,7 +406,10 @@ export function build() {
       if (o.name === 'ground' || o.name === 'groundFar') def(m, 'SEA_GROUND');
       if (m === path) def(m, 'SEA_PATH');
     }
-  });
+  };
+  scene.traverse(rule);
+  // [fix:core] шаблоны паков: что ставится позже через make() (бочка с цветами, двор, мастерская), — по тем же правилам
+  for (const k in G.T) if (G.T[k] && G.T[k].obj) G.T[k].obj.traverse(rule);
   // урожай (шаблоны ещё не в сцене)
   for (const m of noSnow) if (m.isMeshStandardMaterial) def(m, 'NO_SNOW');
   // деревья сада (шаблоны orchard.js; make() делит с ними материалы): листва цветёт весной, желтеет осенью
