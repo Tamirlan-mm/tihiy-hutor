@@ -85,6 +85,11 @@
 | bird_9, bird_10 | 515291 — European singing birds — Breviceps |
 | owl_1, owl_2, owl_3 | 558396 и 558397 — owl_hooting — Gerent; 465697 — Owl Hoot — Breviceps |
 
+## Сделано в коде (без готовых файлов)
+
+- Гром — синтезирован прямо в игре (`seasons.js`: шум через фильтры с огибающей раскатов), записей нет.
+- Снег, лепестки, листопад, радуга, молнии, лёд на пруду — процедурно, в шейдерах `seasons.js`.
+
 ## Код
 
 three.js r170 (MIT) — https://threejs.org

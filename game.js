@@ -3,6 +3,7 @@ import { GLTFLoader } from './lib/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from './lib/addons/utils/SkeletonUtils.js';
 import * as CH from './character.js';
 import * as X from './content.js';   // пруд и рыбалка, сад, дары леса, улучшения
+import * as SEA from './seasons.js';   // времена года и погода
 import { SND, setLoop, initAudio, loadAudio, startAudio, sfx, onFootstep, animalCall, updateAudio, paintAudio, bindAudioUI } from './audio.js';
 import { heightAt, buildTerrain, buildForest, buildClouds, updateWorld, spinMill, pathMaterial, pathGeometry, isReserved, RESERVED } from './world.js';
 import { createFire } from './fire.js';
@@ -1038,14 +1039,14 @@ function updateLight(hOverride) {
   const ang = Math.PI * (h - 5) / 15, elev = Math.sin(ang);
   dayF = smooth(-0.05, 0.3, elev);
   palK = [smooth(-0.26, -0.02, elev), smooth(-0.04, 0.12, elev), smooth(0.14, 0.55, elev)];
-  const rainK = S.rain > 0 ? 0.55 : 0;
+  const rainK = SEA.rainK(S);   // 0…0,55 плавно: небо сереет до дождя и проясняется после (seasons.js)
   const top = pal('top'), hor = pal('hor'), sc = pal('sun');
   if (rainK) { const grey = _grey.copy(RAIN_GREY).multiplyScalar(0.35 + 0.65 * dayF); top.lerp(grey, rainK); hor.lerp(grey, rainK); }
   const golden = (1 - smooth(0.08, 0.5, elev)) * smooth(-0.12, 0.02, elev);
   skyU.top.value.copy(top); skyU.hor.value.copy(hor); skyU.sunCol.value.copy(sc).multiplyScalar(smooth(-0.06, 0.04, elev) * Math.max(0, 1 - rainK * 1.5));
   skyU.uGold.value = golden * (1 - rainK); skyU.uMoon.value = (1 - smooth(-0.2, 0.05, elev)) * (1 - rainK);
-  scene.fog.color.copy(hor); scene.fog.near = rainK ? 14 : 35; scene.fog.far = rainK ? 170 : 470;
-  ENV.hor.copy(hor); ENV.sun.copy(sc); ENV.dayF = dayF; ENV.rain = rainK > 0;
+  scene.fog.color.copy(hor); scene.fog.near = lerp(35, 14, rainK / 0.55); scene.fog.far = lerp(470, 170, rainK / 0.55);   // плавно (seasons.js)
+  ENV.hor.copy(hor); ENV.sun.copy(sc); ENV.dayF = dayF; ENV.rain = S.rain > 0;
   // [perf] направление света, плавная смена солнце→луна, перезапекание тени без рывков — sunlight.js
   const lit = sunlight.update(ang, elev, P ? P.g.position : MENU_FOCUS, skyU.moonDir.value, !IN.inside), sd = lit.dir;   // в доме свет ставит interior.js (placeSun)
   sunlight.skyDir(ang, elev, skyU.sunDir.value);
@@ -1058,7 +1059,8 @@ function updateLight(hOverride) {
   flies.material.opacity = smooth(0.4, 0.9, night) * (1 - rainK) * 0.95;
   ENV.golden = golden; ENV.night = 1 - smooth(-0.22, 0.04, elev); ENV.elev = elev; ENV.sunDir = sd; ENV.hour = h; ENV.rainK = rainK;
   ENV.inside = IN.inside; ENV.focus = P && mode !== 'menu' ? P.g.position : MENU_FOCUS; ENV.hearth = !!(S.house && S.house.fire);
-  post.setEnv({ golden: golden * (1 - rainK), night: ENV.night, rain: rainK > 0, inside: IN.inside, menu: mode === 'menu' });
+  const oc = ENV.ocK || 0;   // пасмурность: туман, снегопад, гроза (seasons.js, прошлый кадр); rain — вес 0…1, а не да/нет
+  post.setEnv({ golden: golden * (1 - rainK) * (1 - oc), night: ENV.night, rain: Math.max(rainK / 0.55, oc), inside: IN.inside, menu: mode === 'menu' });
 }
 function clockStr() { const m = Math.floor(S.min) % (24 * 60); return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(Math.floor(m % 60 / 10) * 10).padStart(2, '0'); }
 
@@ -1149,7 +1151,7 @@ function sleep() {
     S.day++; S.totalDays++; S.min = DAY_START; S.fire = false; S.earned = 0;
     for (const b of S.bed) { if (b.c && b.w && b.st < 3) { b.st++; b.w = X.stageUp(b); b.t = 0; } else b.w = false; }
     for (const a of S.animals) { a.fed = false; a.ready = 0; a.petted = false; a.milks = 0; }
-    S.rain = Math.random() < 0.28 ? rand(90, 200) : 0;
+    SEA.newDay(S);   // погода на день: дождь, гроза, туман, снег (seasons.js)
     const note = (X.newDay() || '') + noteIn;
     newTasks(); renderTasks(); for (let i = 0; i < MAX_BEDS; i++) refreshBed(i);
     const w = IN.inside ? IN.wakeSpot() : null;   // в доме просыпаемся у кровати
@@ -1158,7 +1160,7 @@ function sleep() {
     sitting = false; P.approach = null; if (!lying) CH.setPlayer(P.a); else setTimeout(() => { busy = CH.getUp() + 0.1; busyFn = null; }, 700);
     save(); updateBar(); updateHud();
     fade.style.opacity = '0';
-    info(`Утро, день ${S.day}`, `<p>Вчера сделано дел: ${ok}${forTasks ? ` (за них ${coinsW(forTasks)})` : ''}. Всего заработано за день: ${coinsW(earned)}, у тебя сейчас ${coinsW(S.coins)}.</p><p>Политые грядки за ночь подросли.${S.rain ? ' Сегодня будет дождь: он польёт грядки сам.' : ''}${note}</p>`);
+    info(`Утро, день ${S.day}`, `<p>Вчера сделано дел: ${ok}${forTasks ? ` (за них ${coinsW(forTasks)})` : ''}. Всего заработано за день: ${coinsW(earned)}, у тебя сейчас ${coinsW(S.coins)}.</p><p>Политые грядки за ночь подросли.${note}</p>${SEA.morningNote()}`);
   }, 900);
 }
 
@@ -1168,8 +1170,8 @@ function openShop() { $('shop').classList.add('show'); renderShop(); sfx('door',
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('.modal').classList.remove('show'));
 $('shopTabs').onclick = e => { const t = e.target.dataset.t; if (!t) return; shopTab = t; [...$('shopTabs').children].forEach(b => b.classList.toggle('on', b.dataset.t === t)); renderShop(); };
 function sellValue() {
-  let v = 0; for (const id in S.crops) v += (S.crops[id] || 0) * CROPS[id].sell;
-  for (const id in S.prod) v += (S.prod[id] || 0) * PRODUCTS[id].sell; return v + IN.dishesValue();
+  let v = 0; for (const id in S.crops) v += (S.crops[id] || 0) * SEA.sell(id, CROPS[id].sell);
+  for (const id in S.prod) v += (S.prod[id] || 0) * SEA.sell(id, PRODUCTS[id].sell); return v + IN.dishesValue();
 }
 function row(name, sub, btn, dis, fn) { return { html: `<div class="row"><div class="n"><b>${name}</b><small>${sub}</small></div><button class="btn${dis ? '' : ' honey'}" ${dis ? 'disabled' : ''} data-fn="${fn}">${btn}</button></div>` }; }
 const shopFns = {};
@@ -1177,8 +1179,8 @@ function renderShop() {
   const body = $('shopBody'); const rows = []; let k = 0; const reg = (fn) => { const id = 'f' + (k++); shopFns[id] = fn; return id; };
   if (shopTab === 'sell') {
     const items = [];
-    for (const id in S.crops) if (S.crops[id] > 0) items.push([CROPS[id].name, S.crops[id], CROPS[id].sell, () => { S.crops[id] = 0; }]);
-    for (const id in S.prod) if (S.prod[id] > 0) items.push([PRODUCTS[id].name, S.prod[id], PRODUCTS[id].sell, () => { S.prod[id] = 0; }]);
+    for (const id in S.crops) if (S.crops[id] > 0) items.push([CROPS[id].name, S.crops[id], SEA.sell(id, CROPS[id].sell), () => { S.crops[id] = 0; }]);
+    for (const id in S.prod) if (S.prod[id] > 0) items.push([PRODUCTS[id].name, S.prod[id], SEA.sell(id, PRODUCTS[id].sell), () => { S.prod[id] = 0; }]);
     for (const it of IN.dishItems()) items.push(it);
     if (!items.length) rows.push({ html: '<p>Пока нечего продать. Урожай, молоко, шерсть, дрова, рыбу, фрукты, грибы, ягоды и блюда из печи принимают здесь.</p>' });
     items.forEach(([n, c, p, clear]) => rows.push(row(`${n} × ${c}`, `по ${coinsW(p)}`, `+${c * p}`, false, reg(() => { S.coins += c * p; S.earned += c * p; clear(); sfx('coins', 0.6); progress('sell'); }))));
@@ -1195,6 +1197,7 @@ function renderShop() {
     for (const k in ANIMALS) { const d = ANIMALS[k], have = S.animals.filter(a => a.k === k).length; if (have >= 3) continue; rows.push(row(d.name, d.product ? `даёт: ${PRODUCTS[d.product].name.toLowerCase()} · есть ${have}` : `просто радует · есть ${have}`, `${d.price}`, S.coins < d.price || S.animals.length >= 8, reg(() => { S.coins -= d.price; const rec = { k, fed: false, ready: 0, petted: false }; S.animals.push(rec); spawnAnimal(rec, S.animals.length - 1); sfx('coins', 0.5); toast(`${d.name} уже в загоне`); }))); }
   }
   X.shopRows(shopTab, rows, row, reg);
+  SEA.shopRows(shopTab, rows);   // сезонные цены и подсказки
   body.innerHTML = rows.map(r => r.html).join('');
   body.querySelectorAll('[data-fn]').forEach(b => b.onclick = () => { shopFns[b.dataset.fn](); updateBar(); updateHud(); renderShop(); save(); });
 }
@@ -1367,6 +1370,7 @@ function frameInner() {
       updateLight(MENU_HOUR); updateWorld(dt, ENV); decor.update(dt, ENV); updateAnimals(dt, 0); updateMenuPreview(dt);
       updateStyle(dt, ENV); amb.update(dt, ENV);
       LIFE.update(dt, ENV);   // [gfx]
+      SEA.frame(dt, ENV, true);   // сезон (seasons.js)
       fireMesh.visible = false; fireUnlit.visible = true; fireLight.intensity = 0; fire.update(dt, false); rain.material.opacity = 0;
     }
     updateAudio(dt, audioState());
@@ -1382,7 +1386,7 @@ function frameInner() {
   for (let i = 0; i < S.beds; i++) {
     const b = S.bed[i]; if (!b.c) continue;
     if (S.rain > 0 && !b.w && b.st < 3) { b.w = true; X.watered(b); refreshBed(i); }
-    if (b.w && b.st < 3) { b.t += gdt * X.growMul(b); if (b.t >= CROPS[b.c].grow) { b.st++; b.t = 0; b.w = X.stageUp(b); refreshBed(i); bedObjs[i].holder.userData.pop = 0; } }
+    if (b.w && b.st < 3) { b.t += gdt * X.growMul(b) * SEA.growMul(b); if (b.t >= CROPS[b.c].grow) { b.st++; b.t = 0; b.w = X.stageUp(b); refreshBed(i); bedObjs[i].holder.userData.pop = 0; } }
     const h = bedObjs[i].holder; if (h.userData.pop !== undefined && h.userData.pop < 1) { h.userData.pop = Math.min(1, h.userData.pop + dt * 3); const k = h.userData.pop; h.scale.setScalar(0.6 + 0.4 * (1 - Math.pow(1 - k, 3)) + Math.sin(k * Math.PI) * 0.08); }
     if (b.st >= 3) h.rotation.y = Math.sin(windU.value * 2 + i) * 0.04;
   }
@@ -1398,6 +1402,7 @@ function frameInner() {
   { const on = !firstPerson && !IN.inside && !milkGame; NEAR_FADE.set(on ? 2.6 : 0, on ? 1.1 : 0, 0, 0); }   // кроны и стены у самой камеры растворяются
   updateStyle(dt, ENV); amb.update(dt, ENV);   // туман, окна, пылинки, листья, дым, лучи…
   LIFE.update(dt, ENV);   // [gfx] птицы, рыба, окна ночью, трава под ногами (alive.js)
+  SEA.frame(dt, ENV);   // сезон и погода: снег, листва, гроза, туман, радуга (seasons.js)
   styleT -= dt; if (styleT < 0) { styleT = 3; stylize(scene); }   // новые предметы (урожай, мебель) — в общий стиль
   // костёр
   fireMesh.visible = S.fire; fireUnlit.visible = !S.fire;
@@ -1413,7 +1418,7 @@ function frameInner() {
     flies.geometry.attributes.position.needsUpdate = true;
   }
   // дождь
-  rain.material.opacity = S.rain > 0 ? 0.45 : Math.max(0, rain.material.opacity - dt);
+  rain.material.opacity = S.rain > 0 ? Math.min(0.45, rain.material.opacity + dt * 0.3) : Math.max(0, rain.material.opacity - dt);   // струи появляются за полторы секунды
   if (rain.material.opacity > 0) {
     rain.position.set(pp.x, 0, pp.z); const p = rain.geometry.attributes.position.array;
     for (let i = 0; i < p.length; i += 6) { p[i + 1] -= dt * 16; p[i + 4] -= dt * 16; if (p[i + 4] < 0) { p[i + 1] += 22; p[i + 4] += 22; } }
@@ -1569,6 +1574,8 @@ const HELP_HTML = `<p>Подходи к вещам и жми <b>E</b>, проб�
   <p><b>Сад.</b> Саженцы яблони и апельсина продаются в лавке. Сад — за поленницей. Посади и поливай: за пару дней вырастет дерево, потом оно даёт плоды. Полил — созреют быстрее.</p>
   <p><b>Дары леса.</b> Каждое утро у опушки вырастают грибы, ягоды и цветы. После дождя грибов больше.</p>
   <p><b>Хутор живёт сам.</b> Трава приминается под ногами, на бегу из-под ног летит пыль, а после дождя — брызги. Постой без дела — герой потянется или посмотрит на небо. Корова и овца ложатся отдохнуть, а ночью спят; подойдёшь — встанут. Над поляной пролетают птицы, в сумерках у дома носятся летучие мыши, в пруду плещется рыба, бабочки садятся на цветы.</p>
+  <p><b>Времена года.</b> Каждые 7 дней — новый сезон: весна, лето, осень, зима (сезон виден у часов). Весной сады цветут и грядки растут чуть быстрее. Летом много бабочек и бывают грозы. Осенью листва желтеет и опадает, а урожай с грядок на ярмарке дороже на четверть. Зимой лежит снег, у берегов пруда лёд (середина открыта — рыба клюёт): обычные грядки растут вдвое медленнее, в парнике — как летом; шерсть и молоко дороже.</p>
+  <p><b>Погода.</b> Прогноз на сегодня и завтра — в утренней сводке. Дождь и гроза сами поливают грядки; после дождя бывает радуга. По утрам случаются густые туманы, зимой — снегопады.</p>
   <p><b>Улучшения.</b> В лавке можно удобрить грядки, провести капельный полив, поставить парники, дождеватель, кормушку и купить удочку получше.</p>
   <p><b>Сохранение.</b> Игра сохраняется сама каждые несколько секунд и когда ложишься спать. Сохранить вручную и выйти в меню — через Esc или кнопку меню.</p>
   <p><b>Графика и нагрев.</b> Игра сама подбирает графику под устройство («авто»): на телефоне — экономный режим и 30 кадров. Если телефон или ноутбук греется — в паузе выбери «Кадры: 30» или графику пониже; выбор запоминается. Пока открыта лавка или другое окно, игра сама рисует не чаще 30 кадров.</p>`;
@@ -1585,6 +1592,7 @@ if (isTouch) $('keys').textContent = 'Слева — джойстик, спра�
 
 function applyState(d) {
   S = IN.normalize(d); X.migrate(S); IN.leaveInstant();
+  SEA.apply(S);   // сезон: значения по умолчанию для старых сохранений, вид мира
   for (const an of animals) scene.remove(an.a.g);
   animals.length = 0;
   for (let i = inter.length - 1; i >= 0; i--) if (inter[i].animal) inter.splice(i, 1);
@@ -1650,6 +1658,12 @@ X.init({
   get camYaw() { return camYaw; }, set camYaw(v) { camYaw = v; },
 });
 
+// времена года и погода (seasons.js)
+SEA.init({
+  scene, camera, renderer, ENV, skyU, sun, hemi, stars, post, T, CROPS, soilMat, isTouch, DAY_START, MIN_PER_SEC, toast,
+  get S() { return S; }, get mode() { return mode; }, get P() { return P; },
+});
+
 /* ---------------- дом изнутри (interior.js) ---------------- */
 const IN = initInterior({
   scene, camera, T, make, loadPack, inter, CROPS, PRODUCTS, SND, coinsW, plural, clockStr, $, fade: $('fade'),
@@ -1680,6 +1694,7 @@ async function boot() {
   await Promise.all(jobs); loaded = TOTAL - 1; tick(); bmark('assets');
   borrowWalk('cow', 'sheep', 'WalkSlow'); borrowWalk('cow', 'pig', 'WalkSlow');
   let t0 = performance.now(); buildWorld(); bmark('buildWorld', t0); t0 = performance.now(); annotateInter(); X.build(); bmark('contentBuild', t0);
+  SEA.build();   // разметка материалов под сезоны, частицы, радуга, молнии (seasons.js)
   // единый стиль, тёплые окна, живой воздух (style.js, ambient.js)
   scene.traverse(o => { const c = o.children && o.children[0], k = c && { House_1: 1, Mill: 0.6, Stable: 0.55 }[c.name]; if (o.isGroup && k) lightWindows(o, k); });
   stylize(scene);

@@ -236,6 +236,8 @@ function play(buf, vol, o, b) {
   s.onended = () => { s.disconnect(); g.disconnect(); if (p) p.disconnect(); };
   return s;
 }
+/** [сезоны] Свой готовый буфер (гром из seasons.js): playBuffer(buf, vol, {x, y, z, ref, rate, delay, bus}) */
+export function playBuffer(buf, vol = 1, o = {}) { return buf ? play(buf, vol, o, null) : null; }
 
 /** Шаг. Вызывается из анимации ходьбы: surface = 'grass' | 'dirt' | 'wood' */
 export function onFootstep(surface = 'grass', o = {}) {
